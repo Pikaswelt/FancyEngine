@@ -25,6 +25,7 @@ public partial class App : Application
         ("clock", "Uhr & Datum", () => new ClockWidget()),
         ("calendar", "Kalender", () => new CalendarWidget()),
         ("visualizer", "Audio-Welle", () => new VisualizerWidget()),
+        ("media", "Spotify / Musik", () => new MediaWidget()),
         ("dock", "Dock", () => new DockWidget()),
     ];
 
@@ -94,8 +95,14 @@ public partial class App : Application
         ApplySettings();
         if (Config.Current.LockOnStart) Lock();
         if (!Config.HasPin && Config.Current.LockOnStart) OpenSettings(page: "lock");
-        _ = AppIndex.GetAsync(); // App-Liste vorwärmen
-        Dispatcher.BeginInvoke(Native.TrimMemory, DispatcherPriority.ApplicationIdle);
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (Environment.GetEnvironmentVariable("NOVASHELL_TRACE") == "1")
+                System.IO.File.WriteAllText(System.IO.Path.Combine(Config.Dir, "startup.txt"),
+                    $"{(DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime).TotalMilliseconds:0} ms");
+            _ = AppIndex.GetAsync(); // App-Liste erst nach dem Start vorwärmen
+            Native.TrimMemory();
+        }, DispatcherPriority.ApplicationIdle);
     }
 
     /// <summary>Übernimmt geänderte Einstellungen sofort, ohne Neustart.</summary>
@@ -138,6 +145,9 @@ public partial class App : Application
             }
         }
         DesktopLayer.SetHideIcons(s.HideDesktopIcons);
+        DesktopLayer.EnsureHooks();
+        WallpaperEngine.Apply();
+        TaskbarEngine.Apply();
 
         _kb!.WinOpensLauncher = s.WinKeyOpensLauncher;
         _kb.Update();
@@ -425,6 +435,8 @@ public partial class App : Application
         Exiting = true;
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         AudioMonitor.Instance.Stop();
+        TaskbarEngine.Stop();         // Taskleiste wieder normal
+        WallpaperEngine.Shutdown();
         DesktopLayer.RestoreIcons(); // Windows-Symbole wieder einblenden
         DesktopLayer.Shutdown();
         _kb?.Dispose();

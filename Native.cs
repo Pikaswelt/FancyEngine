@@ -137,6 +137,47 @@ internal static class Native
     [DllImport("user32.dll")] public static extern bool UnhookWinEvent(IntPtr hook);
     [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr w, IntPtr l);
 
+    [DllImport("user32.dll")] public static extern IntPtr SetParent(IntPtr child, IntPtr parent);
+    [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool ScreenToClient(IntPtr hWnd, ref POINT p);
+    [DllImport("user32.dll")] public static extern IntPtr MonitorFromWindow(IntPtr hWnd, uint flags);
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern IntPtr SendMessageTimeout(IntPtr hWnd, int msg, IntPtr w, IntPtr l, uint flags, uint timeout, out IntPtr result);
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, int msg, IntPtr w, IntPtr l);
+    [StructLayout(LayoutKind.Sequential)] public struct POINT { public int x, y; }
+
+    // ---------- Taskleisten-Effekte (wie TranslucentTB) ----------
+    [StructLayout(LayoutKind.Sequential)]
+    public struct AccentPolicy { public int AccentState, AccentFlags; public uint GradientColor; public int AnimationId; }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct WinCompAttrData { public int Attribute; public IntPtr Data; public int SizeOfData; }
+    [DllImport("user32.dll")] public static extern int SetWindowCompositionAttribute(IntPtr hWnd, ref WinCompAttrData data);
+
+    public static void SetAccent(IntPtr hwnd, int state, uint abgr)
+    {
+        var policy = new AccentPolicy { AccentState = state, AccentFlags = 2, GradientColor = abgr };
+        int size = Marshal.SizeOf<AccentPolicy>();
+        IntPtr p = Marshal.AllocHGlobal(size);
+        try
+        {
+            Marshal.StructureToPtr(policy, p, false);
+            var data = new WinCompAttrData { Attribute = 19 /* WCA_ACCENT_POLICY */, Data = p, SizeOfData = size };
+            SetWindowCompositionAttribute(hwnd, ref data);
+        }
+        finally { Marshal.FreeHGlobal(p); }
+    }
+
+    // ---------- Sonstiges ----------
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool SystemParametersInfo(uint action, uint param, string? pv, uint winIni);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SYSTEM_POWER_STATUS { public byte ACLineStatus, BatteryFlag, BatteryLifePercent, SystemStatusFlag; public int BatteryLifeTime, BatteryFullLifeTime; }
+    [DllImport("kernel32.dll")] public static extern bool GetSystemPowerStatus(out SYSTEM_POWER_STATUS status);
+
+    public static bool BatterySaverOn() => GetSystemPowerStatus(out var s) && s.SystemStatusFlag == 1;
+
     /// <summary>Abgerundete Ecken (Windows 11) für normale Fenster.</summary>
     public static void RoundCorners(Window w)
     {

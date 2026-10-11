@@ -21,6 +21,8 @@ public partial class SettingsWindow : Window
         ("desktop", "", "Desktop"),
         ("apps", "", "Desktop-Apps"),
         ("dock", "", "Dock"),
+        ("wallpaper", "", "Hintergrund"),
+        ("taskbar", "", "Taskleiste"),
         ("look", "", "Aussehen"),
         ("lock", "", "Sperrbildschirm"),
         ("boot", "", "Start-Animation"),
@@ -67,6 +69,8 @@ public partial class SettingsWindow : Window
         {
             "dock" => DockPage(),
             "apps" => AppsPage(),
+            "wallpaper" => WallpaperPage(),
+            "taskbar" => TaskbarPage(),
             "look" => LookPage(),
             "lock" => LockPage(),
             "boot" => BootPage(),
@@ -127,6 +131,7 @@ public partial class SettingsWindow : Window
                 "clock" => ("", "Wochentag, Uhrzeit und Datum"),
                 "calendar" => ("", "Monatsübersicht mit dem heutigen Tag"),
                 "visualizer" => ("", "Reagiert live auf den Sound deines PCs"),
+                "media" => ("", "Song, Cover, Künstler und Steuerung"),
                 _ => ("", "Deine Lieblings-Apps zum Starten"),
             };
 
@@ -149,6 +154,10 @@ public partial class SettingsWindow : Window
                     rows.Add(Row("Empfindlichkeit", "Höher = stärkere Ausschläge", SliderBox(0.3, 3, s.VisualizerSensitivity, v => $"{v:0.0}×", v => s.VisualizerSensitivity = v)));
                     rows.Add(Row("Breite", null, SliderBox(150, 900, s.VisualizerWidth, v => $"{v:0} px", v => s.VisualizerWidth = v, snap: 10)));
                     rows.Add(Row("Detail", "Anzahl der Zacken", SliderBox(30, 240, s.VisualizerPoints, v => $"{v:0}", v => s.VisualizerPoints = (int)v, snap: 2)));
+                    break;
+                case "media":
+                    rows.Add(Row("Nur Spotify", "Aus = auch andere Player (Browser, YouTube, …)", Toggle(s.MediaSpotifyOnly, v => s.MediaSpotifyOnly = v)));
+                    rows.Add(Row("Ausblenden, wenn nichts läuft", null, Toggle(s.MediaHideWhenIdle, v => s.MediaHideWhenIdle = v)));
                     break;
                 case "dock":
                     rows.Add(Row("Start-Knopf anzeigen", "Öffnet das NovaShell-Startmenü", Toggle(s.DockShowStart, v => s.DockShowStart = v)));
@@ -289,6 +298,137 @@ public partial class SettingsWindow : Window
 
         p.Children.Add(Section("Andere App hinzufügen"));
         p.Children.Add(AppPicker("Klicke auf eine App, um sie auf den Desktop zu legen.", App.Current.AddDesktopApp));
+        return p;
+    }
+
+    FrameworkElement WallpaperPage()
+    {
+        var p = Page("Hintergrund", "Videos als animierter Hintergrund – oder ein Bild. Videos pausieren automatisch, sobald ein Fenster den Desktop verdeckt.");
+        var s = Config.Current;
+
+        void Use(string? file)
+        {
+            s.WallpaperFile = file;
+            SaveNow();
+            WallpaperEngine.Apply();
+            RefreshPage("wallpaper");
+        }
+
+        var add = Btn("Video oder Bild hinzufügen …", () =>
+        {
+            var d = new OpenFileDialog
+            {
+                Filter = "Videos & Bilder|*.mp4;*.m4v;*.wmv;*.mov;*.avi;*.mkv;*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.jfif|Alle Dateien|*.*",
+                Multiselect = true
+            };
+            if (d.ShowDialog(this) != true) return;
+            string? last = null;
+            foreach (var f in d.FileNames)
+            {
+                try { last = WallpaperEngine.Import(f); }
+                catch (Exception ex) { Config.Log(ex); }
+            }
+            if (last != null) Use(last);
+        }, accent: true);
+        var folder = Btn("Ordner öffnen", () =>
+        {
+            System.IO.Directory.CreateDirectory(Config.WallpaperDir);
+            Process.Start(new ProcessStartInfo(Config.WallpaperDir) { UseShellExecute = true })?.Dispose();
+        });
+
+        // ---- Galerie ----
+        var gallery = new WrapPanel { Margin = new Thickness(0, 6, 0, 10) };
+        gallery.Children.Add(Tile(null, "Windows-Standard", s.WallpaperFile == null));
+        foreach (var f in WallpaperEngine.Library())
+            gallery.Children.Add(Tile(f, System.IO.Path.GetFileNameWithoutExtension(f), string.Equals(f, s.WallpaperFile, StringComparison.OrdinalIgnoreCase)));
+
+        p.Children.Add(Card(Row("Deine Hintergründe", "Klicke auf ein Video oder Bild, um es zu verwenden. Rechtsklick = entfernen.", Buttons(folder, add), ""), gallery));
+
+        p.Children.Add(Card(
+            Row("Ton aus", "Video-Hintergründe laufen stumm", Toggle(s.WallpaperMuted, v => { s.WallpaperMuted = v; WallpaperEngine.Apply(); }), ""),
+            Row("Pausieren, wenn verdeckt", "Spart Leistung: Video stoppt, sobald ein maximiertes Fenster oder Spiel den Desktop verdeckt",
+                Toggle(s.WallpaperPauseWhenCovered, v => s.WallpaperPauseWhenCovered = v), "")));
+        return p;
+
+        FrameworkElement Tile(string? file, string name, bool selected)
+        {
+            var thumb = file == null ? null : IconLoader.Thumbnail(file, 256);
+            var img = new Border
+            {
+                Height = 96, CornerRadius = new CornerRadius(8),
+                Background = thumb != null ? new ImageBrush(thumb) { Stretch = Stretch.UniformToFill } : new SolidColorBrush(Color.FromArgb(0x18, 255, 255, 255)),
+                Child = thumb == null
+                    ? new TextBlock { Text = file == null ? "" : "", FontFamily = (FontFamily)FindResource("IconFont"), FontSize = 24, Foreground = Subtle, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
+                    : null
+            };
+            var badge = file != null && WallpaperEngine.IsVideo(file)
+                ? new Border { CornerRadius = new CornerRadius(4), Padding = new Thickness(6, 2, 6, 2), Margin = new Thickness(6), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Background = new SolidColorBrush(Color.FromArgb(0xB0, 0, 0, 0)), Child = new TextBlock { Text = "VIDEO", FontSize = 9.5, FontWeight = FontWeights.Bold, Foreground = Brushes.White } }
+                : null;
+            var top = new Grid { Children = { img } };
+            if (badge != null) top.Children.Add(badge);
+            var tile = new Border
+            {
+                Width = 172, Margin = new Thickness(0, 0, 12, 12), Padding = new Thickness(4), CornerRadius = new CornerRadius(11), Cursor = Cursors.Hand,
+                BorderThickness = new Thickness(2), BorderBrush = Brushes.Transparent,
+                Child = new StackPanel { Children = { top, new TextBlock { Text = name, Foreground = Brushes.White, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(2, 6, 2, 2) } } }
+            };
+            if (selected) tile.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
+            tile.MouseLeftButtonUp += (_, _) => Use(file);
+            if (file != null)
+            {
+                var del = new MenuItem { Header = "Aus der Bibliothek entfernen" };
+                del.Click += (_, _) =>
+                {
+                    if (string.Equals(s.WallpaperFile, file, StringComparison.OrdinalIgnoreCase)) { s.WallpaperFile = null; WallpaperEngine.Apply(); }
+                    try { System.IO.File.Delete(file); } catch (Exception ex) { Config.Log(ex); }
+                    SaveNow();
+                    RefreshPage("wallpaper");
+                };
+                tile.ContextMenu = new ContextMenu { Items = { del } };
+            }
+            return tile;
+        }
+    }
+
+    FrameworkElement TaskbarPage()
+    {
+        var p = Page("Taskleiste", "Durchsichtige, unscharfe oder Acryl-Taskleiste – je nach Situation anders. Übernommen aus deiner TranslucentTB-Einstellung.");
+        var s = Config.Current;
+
+        var import = Btn("TranslucentTB-Einstellung laden", () =>
+        {
+            var backup = System.IO.Path.Combine(Config.Dir, "Backup", "translucenttb-settings.json");
+            if (System.IO.File.Exists(backup) && TaskbarEngine.ImportTranslucentTB(backup)) { Changed(); RefreshPage("taskbar"); }
+        });
+        import.IsEnabled = System.IO.File.Exists(System.IO.Path.Combine(Config.Dir, "Backup", "translucenttb-settings.json"));
+        p.Children.Add(Card(
+            Row("Taskleiste anpassen", "Aus = normales Windows-Aussehen", Toggle(s.TaskbarEnabled, v => s.TaskbarEnabled = v), ""),
+            Row("Gesicherte Einstellung", "Deine alte TranslucentTB-Konfiguration erneut übernehmen", import, "")));
+
+        string[] accents = ["normal", "opaque", "clear", "blur", "acrylic"];
+        string[] labels = ["Normal", "Deckend", "Klar", "Unscharf", "Acryl"];
+        foreach (var (key, name, desc) in TaskbarAppearance.States)
+        {
+            var a = s.TaskbarStates.TryGetValue(key, out var x) ? x : s.TaskbarStates[key] = new TaskbarAppearance();
+            var seg = new StackPanel { Orientation = Orientation.Horizontal };
+            for (int i = 0; i < accents.Length; i++)
+            {
+                var acc = accents[i];
+                var b = new Button { Content = labels[i], Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(i == 0 ? 0 : 4, 0, 0, 0) };
+                b.Style = (Style)FindResource(a.Accent == acc ? "AccentButton" : "FlatButton");
+                b.Click += (_, _) => { a.Accent = acc; Changed(); RefreshPage("taskbar"); };
+                seg.Children.Add(b);
+            }
+            var color = Input(a.Color, v => { if (Theme.TryParse(v, out _)) a.Color = v.Trim(); }, 120);
+            var rows = new List<UIElement>
+            {
+                Row(name, desc.Length > 0 ? desc : null, key == "desktop" ? null : Toggle(a.Enabled, v => a.Enabled = v)),
+                Row("Effekt", null, seg),
+            };
+            if (a.Accent != "normal")
+                rows.Add(Row("Farbe", "#AARRGGBB – AA = Deckkraft (00 = ganz durchsichtig)", color));
+            p.Children.Add(Card(rows.ToArray()));
+        }
         return p;
     }
 

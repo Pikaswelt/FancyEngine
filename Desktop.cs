@@ -26,6 +26,9 @@ internal static class DesktopLayer
     public static bool Covered { get; private set; }
     public static event Action<bool>? CoveredChanged;
 
+    /// <summary>Fenster wurden geöffnet, verschoben, minimiert oder gewechselt.</summary>
+    public static event Action? WindowsChanged;
+
     public static void Attach(Window w)
     {
         if (!Attached.Contains(w)) Attached.Add(w);
@@ -35,12 +38,12 @@ internal static class DesktopLayer
 
     public static void Detach(Window w) => Attached.Remove(w);
 
-    static void EnsureHooks()
+    public static void EnsureHooks()
     {
         if (_proc != null) return;
         _proc = OnEvent;
         _debounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
-        _debounce.Tick += (_, _) => { _debounce.Stop(); Restack(); UpdateCovered(); };
+        _debounce.Tick += (_, _) => { _debounce.Stop(); Restack(); UpdateCovered(); WindowsChanged?.Invoke(); };
         const uint flags = Native.WINEVENT_OUTOFCONTEXT | Native.WINEVENT_SKIPOWNPROCESS;
         foreach (var (min, max) in new[]
                  {
@@ -58,7 +61,11 @@ internal static class DesktopLayer
         if (idObject != 0 || idChild != 0 || hwnd == IntPtr.Zero) return; // nur ganze Fenster
         if (evt == Native.EVENT_OBJECT_LOCATIONCHANGE && Native.GetWindow(hwnd, 4 /* GW_OWNER */) == IntPtr.Zero
             && GetParent(hwnd) != IntPtr.Zero) return; // Kind-Fenster ignorieren
-        if (evt == Native.EVENT_SYSTEM_FOREGROUND) Restack(); // sofort, z. B. bei Win+D
+        if (evt == Native.EVENT_SYSTEM_FOREGROUND)
+        {
+            Restack(); // sofort, z. B. bei Win+D
+            WindowsChanged?.Invoke(); // Taskleiste ohne Verzögerung (Startmenü auf/zu)
+        }
         _debounce!.Stop();
         _debounce.Start();
     }

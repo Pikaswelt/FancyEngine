@@ -72,9 +72,13 @@ public static class IconLoader
     static readonly ConcurrentDictionary<string, ImageSource?> Cache = new();
 
     public static ImageSource? Load(string target, int size) =>
-        Cache.GetOrAdd(size + "|" + target, _ => LoadCore(target, size));
+        Cache.GetOrAdd(size + "|" + target, _ => LoadCore(target, size, SIIGBF_ICONONLY));
 
-    static ImageSource? LoadCore(string target, int size)
+    /// <summary>Vorschaubild (z. B. erstes Bild eines Videos) statt Icon.</summary>
+    public static ImageSource? Thumbnail(string path, int size) =>
+        Cache.GetOrAdd("t" + size + "|" + path, _ => LoadCore(path, size, 0));
+
+    static ImageSource? LoadCore(string target, int size, int flags)
     {
         var path = Environment.ExpandEnvironmentVariables(target);
         if (!path.StartsWith("shell:", StringComparison.OrdinalIgnoreCase) && !File.Exists(path) && !Directory.Exists(path))
@@ -85,7 +89,7 @@ public static class IconLoader
         {
             var iid = typeof(IShellItemImageFactory).GUID;
             SHCreateItemFromParsingName(path, IntPtr.Zero, ref iid, out var factory);
-            int hr = factory.GetImage(new SIZE { cx = size, cy = size }, SIIGBF_ICONONLY, out hbmp);
+            int hr = factory.GetImage(new SIZE { cx = size, cy = size }, flags, out hbmp);
             Marshal.ReleaseComObject(factory);
             return hr == 0 && hbmp != IntPtr.Zero ? FromHBitmap(hbmp) : null;
         }

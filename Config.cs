@@ -25,6 +25,39 @@ public sealed class DesktopApp
     public string Path { get; set; } = "";
 }
 
+/// <summary>Aussehen der Taskleiste in einem Zustand (Desktop, Fenster maximiert, Start offen …).</summary>
+public sealed class TaskbarAppearance
+{
+    public bool Enabled { get; set; } = true;
+    /// <summary>normal, opaque, clear, blur, acrylic</summary>
+    public string Accent { get; set; } = "clear";
+    /// <summary>#AARRGGBB</summary>
+    public string Color { get; set; } = "#00000000";
+
+    public static readonly (string Key, string Name, string Desc)[] States =
+    [
+        ("desktop", "Desktop", "Standard, wenn kein Fenster offen ist"),
+        ("visible", "Fenster sichtbar", "Mindestens ein Fenster ist offen"),
+        ("maximized", "Fenster maximiert", "Ein Fenster füllt den Bildschirm"),
+        ("start", "Startmenü offen", ""),
+        ("search", "Suche offen", ""),
+        ("taskview", "Aufgabenansicht offen", "Win+Tab"),
+        ("battery", "Energiesparmodus", "Wenn der Energiesparmodus aktiv ist"),
+    ];
+
+    /// <summary>Entspricht deiner bisherigen TranslucentTB-Einstellung.</summary>
+    public static Dictionary<string, TaskbarAppearance> Defaults() => new()
+    {
+        ["desktop"] = new() { Enabled = true, Accent = "clear" },
+        ["visible"] = new() { Enabled = false, Accent = "clear" },
+        ["maximized"] = new() { Enabled = false, Accent = "acrylic" },
+        ["start"] = new() { Enabled = false, Accent = "normal" },
+        ["search"] = new() { Enabled = false, Accent = "normal" },
+        ["taskview"] = new() { Enabled = true, Accent = "normal" },
+        ["battery"] = new() { Enabled = false, Accent = "opaque" },
+    };
+}
+
 /// <summary>Gemeinsame Einstellungen jedes Desktop-Widgets.</summary>
 public sealed class WidgetConfig
 {
@@ -58,6 +91,19 @@ public sealed class ShellSettings
     public bool HideDesktopIcons { get; set; } = true;
     public double DesktopIconSize { get; set; } = 46;
     public List<DesktopApp> DesktopApps { get; set; } = new();
+
+    // Animierter Hintergrund
+    public string? WallpaperFile { get; set; }
+    public bool WallpaperMuted { get; set; } = true;
+    public bool WallpaperPauseWhenCovered { get; set; } = true;
+
+    // Musik-Widget
+    public bool MediaSpotifyOnly { get; set; } = true;
+    public bool MediaHideWhenIdle { get; set; }
+
+    // Taskleiste (wie TranslucentTB)
+    public bool TaskbarEnabled { get; set; } = true;
+    public Dictionary<string, TaskbarAppearance> TaskbarStates { get; set; } = TaskbarAppearance.Defaults();
 
     // Start-Animation
     public bool BootAnimation { get; set; } = true;
@@ -164,6 +210,9 @@ public static class Config
         Current.DockItems ??= ShellSettings.DefaultDockItems();
         Current.Widgets ??= new();
         Current.DesktopApps ??= new();
+        Current.TaskbarStates ??= TaskbarAppearance.Defaults();
+        foreach (var (k, v) in TaskbarAppearance.Defaults())
+            Current.TaskbarStates.TryAdd(k, v);
 
         if (Current.Version < CurrentVersion)
         {
@@ -175,6 +224,8 @@ public static class Config
             try { Save(); } catch { }
         }
     }
+
+    public static string WallpaperDir => Path.Combine(Dir, "Wallpapers");
 
     public static void ResetAll()
     {

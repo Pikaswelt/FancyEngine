@@ -1,0 +1,211 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.Json;
+using System.Windows.Media;
+using System.Windows.Threading;
+
+namespace NovaShell;
+
+/// <summary>
+/// Taskleiste durchsichtig / Unschärfe / Acryl – wie TranslucentTB.
+/// Der Zustand wird bei Fensterereignissen neu bestimmt; ein leichter Timer setzt den
+/// Effekt erneut, weil Explorer ihn sonst bei manchen Aktionen zurücksetzt.
+/// </summary>
+public static class TaskbarEngine
+{
+    static readonly DispatcherTimer Timer = new() { Interval = TimeSpan.FromMilliseconds(100) };
+    static bool _running;
+    static readonly Dictionary<IntPtr, string> CurrentState = new();
+
+    public static void Apply()
+    {
+        if (Config.Current.TaskbarEnabled)
+        {
+            if (!_running)
+            {
+                _running = true;
+                Timer.Tick += (_, _) => Reapply();
+                DesktopLayer.WindowsChanged += Update;
+            }
+            Update();
+            Timer.Start();
+        }
+        else Stop();
+    }
+
+    public static void Stop()
+    {
+        Timer.Stop();
+        if (_running) DesktopLayer.WindowsChanged -= Update;
+        _running = false;
+        foreach (var tb in Taskbars()) Restore(tb);
+        CurrentState.Clear();
+    }
+
+    /// <summary>Zustand jeder Taskleiste bestimmen (Start offen, maximiert, …).</summary>
+    static void Update()
+    {
+        if (!_running) return;
+        var fgKind = ForegroundKind();
+        bool battery = Native.BatterySaverOn();
+        foreach (var tb in Taskbars())
+        {
+            string state = Pick(fgKind, battery, tb);
+            if (!CurrentState.TryGetValue(tb, out var old) || old != state)
+            {
+                CurrentState[tb] = state;
+                if (Appearance(state).Accent == "normal") Restore(tb);
+            }
+        }
+        Reapply();
+    }
+
+    static void Reapply()
+    {
+        foreach (var (tb, state) in CurrentState)
+        {
+            var a = Appearance(state);
+            if (a.Accent == "normal" || !Native.IsWindow(tb)) continue;
+            Native.SetAccent(tb, AccentCode(a.Accent), Abgr(a.Color, a.Accent));
+        }
+    }
+
+    static TaskbarAppearance Appearance(string state) =>
+        Config.Current.TaskbarStates.TryGetValue(state, out var a) ? a : new TaskbarAppearance { Accent = "normal" };
+
+    /// <summary>Reihenfolge wie TranslucentTB: Start/Suche/Aufgabenansicht vor Energiesparen vor maximiert vor sichtbar vor Desktop.</summary>
+    static string Pick(string fgKind, bool battery, IntPtr taskbar)
+    {
+        var s = Config.Current.TaskbarStates;
+        bool On(string k) => s.TryGetValue(k, out var a) && a.Enabled;
+        if (fgKind != "" && On(fgKind)) return fgKind;
+        if (battery && On("battery")) return "battery";
+        if (On("maximized") || On("visible"))
+        {
+            var (visible, maximized) = WindowsOnMonitor(taskbar);
+            if (maximized && On("maximized")) return "maximized";
+            if (visible && On("visible")) return "visible";
+        }
+        return "desktop";
+    }
+
+    static string ForegroundKind()
+    {
+        var fg = Native.GetForegroundWindow();
+        if (fg == IntPtr.Zero) return "";
+        var cls = ClassName(fg);
+        if (cls is "XamlExplorerHostIslandWindow" or "MultitaskingViewFrame") return "taskview";
+        Native.GetWindowThreadProcessId(fg, out var pid);
+        try
+        {
+            using var p = Process.GetProcessById((int)pid);
+            return p.ProcessName switch
+            {
+                "StartMenuExperienceHost" => "start",
+                "SearchHost" or "SearchApp" or "SearchUI" => "search",
+                _ => ""
+            };
+        }
+        catch { return ""; }
+    }
+
+    static (bool visible, bool maximized) WindowsOnMonitor(IntPtr taskbar)
+    {
+        var mon = Native.MonitorFromWindow(taskbar, 2);
+        uint me = (uint)Environment.ProcessId;
+        bool visible = false, maximized = false;
+        Native.EnumWindows((h, _) =>
+        {
+            if (!Native.IsWindowVisible(h) || Native.IsIconic(h)) return true;
+            if (Native.DwmGetWindowAttribute(h, 14, out int cloaked, sizeof(int)) == 0 && cloaked != 0) return true;
+            int ex = Native.GetWindowLong(h, Native.GWL_EXSTYLE);
+            if ((ex & Native.WS_EX_TOOLWINDOW) != 0) return true;
+            int style = Native.GetWindowLong(h, -16 /* GWL_STYLE */);
+            if ((style & 0x00C00000 /* WS_CAPTION */) == 0 && !Native.IsZoomed(h)) return true;
+            Native.GetWindowThreadProcessId(h, out var pid);
+            if (pid == me) return true;
+            if (Native.MonitorFromWindow(h, 2) != mon) return true;
+            var cls = ClassName(h);
+            if (cls is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd") return true;
+            visible = true;
+            if (Native.IsZoomed(h)) { maximized = true; return false; }
+            return true;
+        }, IntPtr.Zero);
+        return (visible, maximized);
+    }
+
+    static IEnumerable<IntPtr> Taskbars()
+    {
+        var main = Native.FindWindow("Shell_TrayWnd", null);
+        if (main != IntPtr.Zero) yield return main;
+        IntPtr sec = IntPtr.Zero;
+        while ((sec = Native.FindWindowEx(IntPtr.Zero, sec, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero)
+            yield return sec;
+    }
+
+    /// <summary>Explorer sein normales Aussehen zurückgeben lassen.</summary>
+    static void Restore(IntPtr tb)
+    {
+        Native.SetAccent(tb, 0, 0);
+        Native.PostMessage(tb, 0x031E /* WM_DWMCOMPOSITIONCHANGED */, new IntPtr(1), IntPtr.Zero);
+    }
+
+    static int AccentCode(string accent) => accent switch
+    {
+        "opaque" => 1,  // ACCENT_ENABLE_GRADIENT
+        "clear" => 2,   // ACCENT_ENABLE_TRANSPARENTGRADIENT
+        "blur" => 3,    // ACCENT_ENABLE_BLURBEHIND
+        "acrylic" => 4, // ACCENT_ENABLE_ACRYLICBLURBEHIND
+        _ => 0
+    };
+
+    static uint Abgr(string hex, string accent)
+    {
+        if (!Theme.TryParse(hex, out var c)) c = Colors.Transparent;
+        byte a = c.A;
+        if (accent == "acrylic" && a == 0) a = 1; // Acryl braucht etwas Deckkraft
+        return (uint)(a << 24 | c.B << 16 | c.G << 8 | c.R);
+    }
+
+    static string ClassName(IntPtr h)
+    {
+        var sb = new StringBuilder(64);
+        Native.GetClassName(h, sb, sb.Capacity);
+        return sb.ToString();
+    }
+
+    /// <summary>Übernimmt eine TranslucentTB-settings.json (Farben dort: #RRGGBBAA).</summary>
+    public static bool ImportTranslucentTB(string path)
+    {
+        try
+        {
+            var text = string.Join('\n', File.ReadAllLines(path).Where(l => !l.TrimStart().StartsWith("//")));
+            using var doc = JsonDocument.Parse(text);
+            var map = new Dictionary<string, string>
+            {
+                ["desktop_appearance"] = "desktop", ["visible_window_appearance"] = "visible",
+                ["maximized_window_appearance"] = "maximized", ["start_opened_appearance"] = "start",
+                ["search_opened_appearance"] = "search", ["task_view_opened_appearance"] = "taskview",
+                ["battery_saver_appearance"] = "battery",
+            };
+            foreach (var (json, key) in map)
+            {
+                if (!doc.RootElement.TryGetProperty(json, out var e)) continue;
+                var a = new TaskbarAppearance
+                {
+                    Enabled = !e.TryGetProperty("enabled", out var en) || en.GetBoolean(),
+                    Accent = e.TryGetProperty("accent", out var ac) ? ac.GetString() ?? "normal" : "normal",
+                };
+                if (e.TryGetProperty("color", out var col) && col.GetString() is { Length: 9 } rgba)
+                    a.Color = "#" + rgba[7..9] + rgba[1..7];
+                Config.Current.TaskbarStates[key] = a;
+            }
+            return true;
+        }
+        catch (Exception ex) { Config.Log(ex); return false; }
+    }
+}
