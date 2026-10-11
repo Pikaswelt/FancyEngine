@@ -110,6 +110,11 @@ public sealed class ShellSettings
     public bool BootAnimation { get; set; } = true;
     public string? BootVideoPath { get; set; }
     public string BootSubtitle { get; set; } = "Willkommen zurück, {user}";
+    public bool BootOverlayEnabled { get; set; } = true;
+    public string BootOverlayText { get; set; } = "{title}\n{greeting}, {user}\n{os} · {day}, {time}";
+    /// <summary>top, center, bottom</summary>
+    public string BootOverlayPosition { get; set; } = "center";
+    public double BootOverlaySize { get; set; } = 48;
 
     // Sperrbildschirm
     public bool LockOnStart { get; set; } = true;

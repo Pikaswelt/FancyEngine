@@ -119,13 +119,14 @@
       <Setter Property="Background" Value="#1AFFFFFF"/>
       <Setter Property="Foreground" Value="{StaticResource TextBrush}"/>
       <Setter Property="CaretBrush" Value="White"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
       <Setter Property="Padding" Value="10,8"/>
       <Setter Property="FontSize" Value="14"/>
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="TextBox">
             <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="8" BorderThickness="1" BorderBrush="#22FFFFFF">
-              <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" Focusable="False" VerticalAlignment="Center"/>
+              <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" Focusable="False" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/></Trigger>
@@ -139,13 +140,14 @@
       <Setter Property="Background" Value="#1AFFFFFF"/>
       <Setter Property="Foreground" Value="{StaticResource TextBrush}"/>
       <Setter Property="CaretBrush" Value="White"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
       <Setter Property="Padding" Value="10,8"/>
       <Setter Property="FontSize" Value="14"/>
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="PasswordBox">
             <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="8" BorderThickness="1" BorderBrush="#22FFFFFF">
-              <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" Focusable="False" VerticalAlignment="Center"/>
+              <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" Focusable="False" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/></Trigger>

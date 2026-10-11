@@ -606,13 +606,80 @@ public partial class SettingsWindow : Window
         p.Children.Add(Card(
             Row("Start-Animation abspielen", null, Toggle(s.BootAnimation, v => s.BootAnimation = v), ""),
             Row("Name", "Großer Schriftzug in der Animation", Input(s.Title, v => s.Title = v.Trim().Length > 0 ? v.Trim() : "NovaShell"), ""),
-            Row("Untertitel", "{user} wird durch deinen Namen ersetzt", Input(s.BootSubtitle, v => s.BootSubtitle = v), ""),
+            Row("Untertitel", "Platzhalter wie {user} oder {os} erlaubt (siehe unten)", Input(s.BootSubtitle, v => s.BootSubtitle = v), ""),
             Row("Eigenes Video", "Optional: .mp4 / .wmv statt der eingebauten Animation", Buttons(video, Btn("…", () =>
             {
                 var d = new OpenFileDialog { Filter = "Videos|*.mp4;*.wmv;*.avi;*.mov|Alle Dateien|*.*" };
                 if (d.ShowDialog(this) == true) video.Text = d.FileName;
             })), ""),
             Row("Vorschau", null, Btn("Abspielen", () => { SaveNow(); App.Current.PlayBoot(null); }, accent: true), "")));
+
+        // ---- Text über dem Video ----
+        p.Children.Add(Section("Text über dem Video"));
+        var text = new TextBox
+        {
+            Text = s.BootOverlayText, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 96,
+            VerticalContentAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 4, 0, 10)
+        };
+        var preview = new TextBlock { Foreground = Subtle, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 0, 0, 12) };
+        void UpdatePreview() => preview.Text = "Vorschau: " + Txt.Expand(text.Text).Replace("\r", "").Replace("\n", "  ·  ");
+        text.TextChanged += (_, _) => { s.BootOverlayText = text.Text; UpdatePreview(); Changed(); };
+        UpdatePreview();
+
+        var chips = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
+        foreach (var (key, desc) in Txt.Placeholders)
+        {
+            var chip = new Border
+            {
+                CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 5, 10, 5), Margin = new Thickness(0, 0, 8, 8), Cursor = Cursors.Hand,
+                Background = new SolidColorBrush(Color.FromArgb(0x14, 255, 255, 255)), ToolTip = desc + " – klicken zum Einfügen",
+                Child = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Children =
+                    {
+                        new TextBlock { Text = key, Foreground = Brushes.White, FontSize = 12.5, FontFamily = new FontFamily("Cascadia Mono, Consolas") },
+                        new TextBlock { Text = desc, Foreground = Subtle, FontSize = 11.5, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center }
+                    }
+                }
+            };
+            chip.MouseLeftButtonUp += (_, _) =>
+            {
+                int at = text.CaretIndex;
+                text.Text = text.Text.Insert(at, key);
+                text.CaretIndex = at + key.Length;
+                text.Focus();
+            };
+            chips.Children.Add(chip);
+        }
+
+        string[] posKeys = ["top", "center", "bottom"];
+        string[] posNames = ["Oben", "Mitte", "Unten"];
+        var pos = new StackPanel { Orientation = Orientation.Horizontal };
+        for (int i = 0; i < posKeys.Length; i++)
+        {
+            var k = posKeys[i];
+            var b = new Button { Content = posNames[i], Padding = new Thickness(14, 6, 14, 6), Margin = new Thickness(i == 0 ? 0 : 4, 0, 0, 0) };
+            b.Style = (Style)FindResource(s.BootOverlayPosition == k ? "AccentButton" : "FlatButton");
+            b.Click += (_, _) => { s.BootOverlayPosition = k; Changed(); RefreshPage("boot"); };
+            pos.Children.Add(b);
+        }
+
+        p.Children.Add(Card(
+            Row("Text anzeigen", "Wird über deinem eigenen Start-Video eingeblendet. Erste Zeile = groß, weitere Zeilen = klein.",
+                Toggle(s.BootOverlayEnabled, v => s.BootOverlayEnabled = v), ""),
+            new StackPanel
+            {
+                Margin = new Thickness(0, 8, 0, 4),
+                Children =
+                {
+                    text, preview,
+                    new TextBlock { Text = "Platzhalter (klicken zum Einfügen):", Foreground = Subtle, FontSize = 12, Margin = new Thickness(2, 0, 0, 8) },
+                    chips
+                }
+            },
+            Row("Position", null, pos, ""),
+            Row("Schriftgröße", "Größe der ersten Zeile", SliderBox(20, 120, s.BootOverlaySize, v => $"{v:0} px", v => s.BootOverlaySize = v, snap: 2), "")));
         return p;
     }
 

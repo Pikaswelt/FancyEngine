@@ -7,6 +7,14 @@
   <Grid x:Name="Root">
     <MediaElement x:Name="Video" LoadedBehavior="Manual" UnloadedBehavior="Close" Stretch="UniformToFill" Visibility="Collapsed"/>
 
+    <!-- Text über dem eigenen Video (mit Platzhaltern) -->
+    <StackPanel x:Name="Overlay" Visibility="Collapsed" HorizontalAlignment="Center" Margin="40,90" Opacity="0">
+      <StackPanel.Effect>
+        <DropShadowEffect BlurRadius="18" ShadowDepth="0" Opacity="0.85"/>
+      </StackPanel.Effect>
+      <StackPanel.RenderTransform><TranslateTransform x:Name="OverlayShift" Y="18"/></StackPanel.RenderTransform>
+    </StackPanel>
+
     <Grid x:Name="Anim">
       <Ellipse x:Name="Glow" Width="1100" Height="460" Opacity="0" IsHitTestVisible="False"/>
 

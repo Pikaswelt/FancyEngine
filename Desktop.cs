@@ -29,9 +29,14 @@ internal static class DesktopLayer
     /// <summary>Fenster wurden geöffnet, verschoben, minimiert oder gewechselt.</summary>
     public static event Action? WindowsChanged;
 
-    public static void Attach(Window w)
+    /// <param name="bottom">true = ganz unten in unserer Ebene (Video-Hintergrund unter den Widgets)</param>
+    public static void Attach(Window w, bool bottom = false)
     {
-        if (!Attached.Contains(w)) Attached.Add(w);
+        if (!Attached.Contains(w))
+        {
+            if (bottom) Attached.Insert(0, w);
+            else Attached.Add(w);
+        }
         EnsureHooks();
         Restack();
     }
@@ -82,8 +87,17 @@ internal static class DesktopLayer
         if (after != IntPtr.Zero && after != Native.HWND_BOTTOM &&
             (Native.GetWindowLong(after, Native.GWL_EXSTYLE) & 0x8 /* WS_EX_TOPMOST */) != 0)
             after = IntPtr.Zero; // nie hinter ein "immer oben"-Fenster hängen
-        foreach (var h in mine)
-            Native.SetWindowPos(h, after, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
+        // Reihenfolge: das zuerst gesetzte Fenster landet ganz unten (Video-Hintergrund zuerst)
+        const uint flags = Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE;
+        foreach (var w in Attached)
+        {
+            var h = Native.Handle(w);
+            // WPF hängt solche Fenster an ein unsichtbares Besitzer-Fenster; ein Fenster bleibt immer
+            // über seinem Besitzer -> den Besitzer zuerst mit nach unten nehmen
+            var owner = Native.GetWindow(h, 4 /* GW_OWNER */);
+            if (owner != IntPtr.Zero) Native.SetWindowPos(owner, after, 0, 0, 0, 0, flags);
+            Native.SetWindowPos(h, after, 0, 0, 0, 0, flags);
+        }
     }
 
     /// <summary>Das Fenster, das die Desktop-Symbole enthält (Progman oder WorkerW).</summary>
@@ -340,4 +354,50 @@ internal static class Txt
     public static string Spaced(string s, string gap = " ") => string.Join(gap, s.ToCharArray());
 
     public static FontFamily Font => new(Config.Current.Font + ", Segoe UI");
+
+    /// <summary>Alle Platzhalter mit Beschreibung (für die Einstellungen).</summary>
+    public static readonly (string Key, string Desc)[] Placeholders =
+    [
+        ("{user}", "Benutzername"), ("{pc}", "PC-Name"), ("{os}", "Windows-Version"), ("{osversion}", "z. B. 24H2"),
+        ("{time}", "Uhrzeit"), ("{date}", "Datum"), ("{day}", "Wochentag"), ("{greeting}", "Guten Morgen/Tag/Abend"),
+        ("{title}", "Name aus „Aussehen“"),
+    ];
+
+    static string? _os, _osVersion;
+
+    /// <summary>Ersetzt Platzhalter wie {user} oder {os} durch die echten Werte.</summary>
+    public static string Expand(string text)
+    {
+        if (string.IsNullOrEmpty(text) || !text.Contains('{')) return text;
+        if (_os == null) LoadOs();
+        var now = DateTime.Now;
+        int h = now.Hour;
+        var greeting = h < 5 ? "Gute Nacht" : h < 11 ? "Guten Morgen" : h < 18 ? "Guten Tag" : "Guten Abend";
+        return text
+            .Replace("{user}", Environment.UserName, StringComparison.OrdinalIgnoreCase)
+            .Replace("{pc}", Environment.MachineName, StringComparison.OrdinalIgnoreCase)
+            .Replace("{osversion}", _osVersion, StringComparison.OrdinalIgnoreCase)
+            .Replace("{os}", _os, StringComparison.OrdinalIgnoreCase)
+            .Replace("{time}", now.ToString("HH:mm"), StringComparison.OrdinalIgnoreCase)
+            .Replace("{date}", now.ToString("d. MMMM yyyy"), StringComparison.OrdinalIgnoreCase)
+            .Replace("{day}", now.ToString("dddd"), StringComparison.OrdinalIgnoreCase)
+            .Replace("{greeting}", greeting, StringComparison.OrdinalIgnoreCase)
+            .Replace("{title}", Config.Current.Title, StringComparison.OrdinalIgnoreCase);
+    }
+
+    static void LoadOs()
+    {
+        _os = "Windows";
+        _osVersion = "";
+        try
+        {
+            using var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion");
+            var name = k?.GetValue("ProductName") as string ?? "Windows";
+            // Windows 11 meldet sich in der Registry noch als "Windows 10"
+            if (Environment.OSVersion.Version.Build >= 22000) name = name.Replace("Windows 10", "Windows 11");
+            _os = name;
+            _osVersion = k?.GetValue("DisplayVersion") as string ?? "";
+        }
+        catch { }
+    }
 }

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Linq;
 using System.Windows;
@@ -101,7 +101,11 @@ public static class WallpaperEngine
     }
 }
 
-/// <summary>Vollbild-Videofenster, eingehängt in die Desktop-Ebene von Explorer.</summary>
+
+/// <summary>
+/// Vollbild-Videofenster ganz unten in NovaShells Desktop-Ebene (unter allen Widgets und Fenstern).
+/// Ein normales Fenster statt Einhängen in Explorer – Windows 11 24H2 zeichnet fremde Fenster dort nicht mehr.
+/// </summary>
 public sealed class VideoWallpaperWindow : Window
 {
     readonly MediaElement _video = new()
@@ -109,7 +113,6 @@ public sealed class VideoWallpaperWindow : Window
         LoadedBehavior = MediaState.Manual, UnloadedBehavior = MediaState.Close,
         Stretch = Stretch.UniformToFill, ScrubbingEnabled = false, IsMuted = true
     };
-    IntPtr _parent, _defView;
     bool _paused;
 
     public VideoWallpaperWindow()
@@ -126,12 +129,46 @@ public sealed class VideoWallpaperWindow : Window
 
         _video.MediaEnded += (_, _) => { _video.Position = TimeSpan.Zero; _video.Play(); }; // Endlosschleife
         _video.MediaFailed += (_, e) => Config.Log(e.ErrorException);
-        SourceInitialized += (_, _) => AttachToDesktop();
-        // Show() holt das Fenster nach oben -> danach wieder unter die Symbol-Ebene
-        Loaded += (_, _) => Place();
-        ContentRendered += (_, _) => Place();
+        _video.MediaOpened += (_, _) =>
+        {
+            if (Environment.GetEnvironmentVariable("NOVASHELL_TRACE") == "1")
+                File.AppendAllText(Path.Combine(Config.Dir, "startup.txt"), $"\nVideo geöffnet: {_video.NaturalVideoWidth}x{_video.NaturalVideoHeight}");
+        };
+
+        SourceInitialized += (_, _) =>
+        {
+            Native.AddExStyle(this, Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE);
+            Native.PlaceOn(this, WF.Screen.PrimaryScreen!.Bounds, topmost: false);
+            DesktopLayer.Attach(this, bottom: true);
+        };
+        Loaded += (_, _) => { Native.PlaceOn(this, WF.Screen.PrimaryScreen!.Bounds, topmost: false); DesktopLayer.Restack(); };
         DesktopLayer.CoveredChanged += OnCovered;
-        Closed += (_, _) => DesktopLayer.CoveredChanged -= OnCovered;
+        Closed += (_, _) => { DesktopLayer.CoveredChanged -= OnCovered; DesktopLayer.Detach(this); };
+
+        // Rechtsklick auf den Desktop -> eigenes Menü (das Video liegt über dem Windows-Desktop)
+        ContextMenu = BuildMenu();
+    }
+
+    static ContextMenu BuildMenu()
+    {
+        MenuItem Item(string text, Action a)
+        {
+            var m = new MenuItem { Header = text };
+            m.Click += (_, _) => a();
+            return m;
+        }
+        return new ContextMenu
+        {
+            Items =
+            {
+                Item("Hintergrund ändern …", () => App.Current.OpenSettings(page: "wallpaper")),
+                Item("Widgets anordnen", () => App.Current.SetEditMode(true)),
+                Item("NovaShell-Einstellungen", () => App.Current.OpenSettings()),
+                new Separator(),
+                Item("Anzeigeeinstellungen", () => Launch.Start("ms-settings:display")),
+                Item("Personalisieren", () => Launch.Start("ms-settings:personalization")),
+            }
+        };
     }
 
     public void Play(string file, bool muted)
@@ -149,47 +186,5 @@ public sealed class VideoWallpaperWindow : Window
         if (!Config.Current.WallpaperPauseWhenCovered) covered = false;
         if (covered && !_paused) { _video.Pause(); _paused = true; }
         else if (!covered && _paused) { _video.Play(); _paused = false; }
-    }
-
-    void AttachToDesktop()
-    {
-        var hwnd = Native.Handle(this);
-        var progman = Native.FindWindow("Progman", null);
-        // Explorer anweisen, die Hintergrund-Ebene (WorkerW) anzulegen
-        Native.SendMessageTimeout(progman, 0x052C, new IntPtr(0xD), new IntPtr(1), 0, 1000, out _);
-        Native.SendMessageTimeout(progman, 0x052C, IntPtr.Zero, IntPtr.Zero, 0, 1000, out _);
-
-        var innerWorker = Native.FindWindowEx(progman, IntPtr.Zero, "WorkerW", null);
-        if (innerWorker != IntPtr.Zero)
-        {
-            // Windows 11 24H2+: WorkerW liegt in Progman -> wir kommen zwischen Symbole und WorkerW
-            _parent = progman;
-            _defView = Native.FindWindowEx(progman, IntPtr.Zero, "SHELLDLL_DefView", null);
-        }
-        else
-        {
-            // Älteres Windows: eigenes WorkerW hinter dem Fenster mit den Symbolen
-            IntPtr worker = IntPtr.Zero;
-            Native.EnumWindows((h, _) =>
-            {
-                if (Native.FindWindowEx(h, IntPtr.Zero, "SHELLDLL_DefView", null) == IntPtr.Zero) return true;
-                worker = Native.FindWindowEx(IntPtr.Zero, h, "WorkerW", null);
-                return false;
-            }, IntPtr.Zero);
-            _parent = worker != IntPtr.Zero ? worker : progman;
-        }
-
-        Native.SetParent(hwnd, _parent);
-        Place();
-    }
-
-    void Place()
-    {
-        if (_parent == IntPtr.Zero) return;
-        var b = WF.Screen.PrimaryScreen!.Bounds;
-        var p = new Native.POINT { x = b.X, y = b.Y };
-        Native.ScreenToClient(_parent, ref p);
-        var after = _defView != IntPtr.Zero ? _defView : IntPtr.Zero; // direkt unter die Symbol-Ebene
-        Native.SetWindowPos(Native.Handle(this), after, p.x, p.y, b.Width, b.Height, Native.SWP_NOACTIVATE);
     }
 }

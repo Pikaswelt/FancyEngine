@@ -33,7 +33,7 @@ public partial class BootWindow : Window
         TopText.FontFamily = font;
         TopText.Text = Txt.Spaced($"{now:dddd} · {now:HH:mm}".ToUpper());
         SubText.FontFamily = font;
-        SubText.Text = (s.BootSubtitle ?? "").Replace("{user}", Environment.UserName);
+        SubText.Text = Txt.Expand(s.BootSubtitle ?? "");
 
         foreach (var ch in s.Title.ToUpper())
         {
@@ -64,14 +64,52 @@ public partial class BootWindow : Window
             Video.MediaFailed += (_, _) =>
             {
                 Video.Visibility = Visibility.Collapsed;
+                Overlay.Visibility = Visibility.Collapsed;
                 Anim.Visibility = Visibility.Visible;
                 PlayIntro();
             };
             Video.Source = new Uri(video);
             Video.Play();
+            ShowOverlay();
             return;
         }
         PlayIntro();
+    }
+
+    /// <summary>Text über dem Video: erste Zeile groß, weitere Zeilen kleiner. Platzhalter werden ersetzt.</summary>
+    void ShowOverlay()
+    {
+        var s = Config.Current;
+        if (!s.BootOverlayEnabled || string.IsNullOrWhiteSpace(s.BootOverlayText)) return;
+        var font = Txt.Font;
+        double size = Math.Clamp(s.BootOverlaySize, 16, 140);
+        var lines = Txt.Expand(s.BootOverlayText).Replace("\r", "").Split('\n');
+        for (int i = 0; i < lines.Length; i++)
+        {
+            bool first = i == 0;
+            Overlay.Children.Add(new TextBlock
+            {
+                Text = first ? Txt.Spaced(lines[i].ToUpper(), "  ") : lines[i],
+                FontFamily = font,
+                FontSize = first ? size : size * 0.36,
+                FontWeight = first ? FontWeights.Light : FontWeights.Normal,
+                Foreground = first ? Brushes.White : new SolidColorBrush(Color.FromArgb(0xE0, 255, 255, 255)),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                TextAlignment = TextAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, first ? 0 : size * 0.18, 0, 0)
+            });
+        }
+        Overlay.VerticalAlignment = s.BootOverlayPosition switch
+        {
+            "top" => VerticalAlignment.Top,
+            "bottom" => VerticalAlignment.Bottom,
+            _ => VerticalAlignment.Center
+        };
+        Overlay.Visibility = Visibility.Visible;
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        Overlay.BeginAnimation(OpacityProperty, A(0, 1, 0.5, 0.9));
+        OverlayShift.BeginAnimation(TranslateTransform.YProperty, A(18, 0, 0.5, 1.0, ease));
     }
 
     void PlayIntro()
