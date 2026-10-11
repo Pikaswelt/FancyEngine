@@ -36,6 +36,9 @@ internal static class DesktopLayer
         {
             if (bottom) Attached.Insert(0, w);
             else Attached.Add(w);
+            // WPF zeigt das Fenster erst nach Loaded an und schiebt es dabei nach oben -> danach neu einreihen
+            w.ContentRendered += (_, _) => Restack();
+            w.IsVisibleChanged += (_, _) => w.Dispatcher.BeginInvoke(Restack, DispatcherPriority.Background);
         }
         EnsureHooks();
         Restack();
@@ -88,16 +91,30 @@ internal static class DesktopLayer
             (Native.GetWindowLong(after, Native.GWL_EXSTYLE) & 0x8 /* WS_EX_TOPMOST */) != 0)
             after = IntPtr.Zero; // nie hinter ein "immer oben"-Fenster hängen
         // Reihenfolge: das zuerst gesetzte Fenster landet ganz unten (Video-Hintergrund zuerst)
-        const uint flags = Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE;
+        if (host != IntPtr.Zero && InOrder(host)) return; // nichts zu tun -> kein Flackern
+        // von oben nach unten einreihen: oberstes Widget direkt unter "after", jedes weitere darunter,
+        // der Video-Hintergrund (Attached[0]) landet ganz unten direkt über dem Desktop
+        const uint flags = Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE | Native.SWP_NOOWNERZORDER;
+        IntPtr prev = after == IntPtr.Zero ? IntPtr.Zero /* HWND_TOP */ : after;
+        for (int i = Attached.Count - 1; i >= 0; i--)
+        {
+            var h = Native.Handle(Attached[i]);
+            Native.SetWindowPos(h, prev, 0, 0, 0, 0, flags);
+            prev = h;
+        }
+    }
+
+    /// <summary>Liegen unsere Fenster schon lückenlos und richtig sortiert direkt über dem Desktop?</summary>
+    static bool InOrder(IntPtr host)
+    {
+        var h = host;
         foreach (var w in Attached)
         {
-            var h = Native.Handle(w);
-            // WPF hängt solche Fenster an ein unsichtbares Besitzer-Fenster; ein Fenster bleibt immer
-            // über seinem Besitzer -> den Besitzer zuerst mit nach unten nehmen
-            var owner = Native.GetWindow(h, 4 /* GW_OWNER */);
-            if (owner != IntPtr.Zero) Native.SetWindowPos(owner, after, 0, 0, 0, 0, flags);
-            Native.SetWindowPos(h, after, 0, 0, 0, 0, flags);
+            do h = Native.GetWindow(h, Native.GW_HWNDPREV);
+            while (h != IntPtr.Zero && !Native.IsWindowVisible(h) && h != Native.Handle(w));
+            if (h != Native.Handle(w)) return false;
         }
+        return true;
     }
 
     /// <summary>Das Fenster, das die Desktop-Symbole enthält (Progman oder WorkerW).</summary>
@@ -227,6 +244,7 @@ public abstract class WidgetWindow : Window
         SourceInitialized += (_, _) =>
         {
             Native.AddExStyle(this, Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE);
+            Native.ClearOwner(this);
             DesktopLayer.Attach(this);
         };
         Loaded += (_, _) => { ApplyConfig(); DesktopLayer.Restack(); };

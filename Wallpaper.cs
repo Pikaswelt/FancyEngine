@@ -138,6 +138,7 @@ public sealed class VideoWallpaperWindow : Window
         SourceInitialized += (_, _) =>
         {
             Native.AddExStyle(this, Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE);
+            Native.ClearOwner(this);
             Native.PlaceOn(this, WF.Screen.PrimaryScreen!.Bounds, topmost: false);
             DesktopLayer.Attach(this, bottom: true);
         };

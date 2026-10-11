@@ -11,7 +11,7 @@ internal static class Native
     // ---------- Fenster ----------
     public static readonly IntPtr HWND_TOPMOST = new(-1);
     public static readonly IntPtr HWND_BOTTOM = new(1);
-    public const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOZORDER = 0x4, SWP_NOACTIVATE = 0x10;
+    public const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOZORDER = 0x4, SWP_NOACTIVATE = 0x10, SWP_NOOWNERZORDER = 0x200;
     public const int GWL_EXSTYLE = -20;
     public const int WS_EX_TOOLWINDOW = 0x80, WS_EX_NOACTIVATE = 0x08000000;
     public const int WM_ACTIVATE = 0x0006, WM_WINDOWPOSCHANGED = 0x0047, WM_DISPLAYCHANGE = 0x007E, WM_DPICHANGED = 0x02E0;
@@ -34,6 +34,14 @@ internal static class Native
         var h = Handle(w);
         SetWindowLong(h, GWL_EXSTYLE, GetWindowLong(h, GWL_EXSTYLE) | style);
     }
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int index, IntPtr value);
+
+    /// <summary>
+    /// Löst das unsichtbare WPF-Besitzerfenster (ShowInTaskbar=False). Ein besessenes Fenster klebt immer
+    /// über seinem Besitzer – das bringt die Reihenfolge auf dem Desktop durcheinander.
+    /// </summary>
+    public static void ClearOwner(Window w) => SetWindowLongPtr(Handle(w), -8 /* GWLP_HWNDPARENT */, IntPtr.Zero);
 
     /// <summary>Positioniert ein Fenster in physischen Pixeln – klappt auch bei Monitoren mit unterschiedlicher Skalierung.</summary>
     public static void PlaceOn(Window w, System.Drawing.Rectangle r, bool topmost = true) =>
