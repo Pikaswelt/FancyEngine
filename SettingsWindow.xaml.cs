@@ -151,7 +151,8 @@ public partial class SettingsWindow : Window
                     rows.Add(Row("Sekunden anzeigen", null, Toggle(s.ClockShowSeconds, v => s.ClockShowSeconds = v)));
                     break;
                 case "visualizer":
-                    rows.Add(Row("Empfindlichkeit", "Höher = stärkere Ausschläge", SliderBox(0.3, 3, s.VisualizerSensitivity, v => $"{v:0.0}×", v => s.VisualizerSensitivity = v)));
+                    rows.Add(Row("Bewegen, wenn keine Musik läuft", "Ruhige, gleichmäßige Welle statt Stillstand", Toggle(s.VisualizerIdleMotion, v => s.VisualizerIdleMotion = v)));
+                    rows.Add(Row("Empfindlichkeit", "Leise Musik wird automatisch verstärkt – hier zusätzlich anpassen", SliderBox(0.3, 3, s.VisualizerSensitivity, v => $"{v:0.0}×", v => s.VisualizerSensitivity = v)));
                     rows.Add(Row("Breite", null, SliderBox(150, 900, s.VisualizerWidth, v => $"{v:0} px", v => s.VisualizerWidth = v, snap: 10)));
                     rows.Add(Row("Detail", "Anzahl der Zacken", SliderBox(30, 240, s.VisualizerPoints, v => $"{v:0}", v => s.VisualizerPoints = (int)v, snap: 2)));
                     break;

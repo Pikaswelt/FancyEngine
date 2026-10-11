@@ -13,10 +13,22 @@ namespace NovaShell;
 /// </summary>
 internal static class Preview
 {
+    public static bool Active { get; private set; }
+
     public static async void Run(string dir, Func<WidgetWindow[]> widgets, SettingsWindow settings)
     {
+        Active = true;
         Directory.CreateDirectory(dir);
         await Wait(2500);
+
+        // Audio-Welle zweimal kurz hintereinander -> zeigt, ob sie sich bewegt
+        foreach (var w in widgets())
+        {
+            if (w.Key != "visualizer" || VisualTreeHelper.GetChildrenCount(w) == 0 || VisualTreeHelper.GetChild(w, 0) is not FrameworkElement v) continue;
+            Save(Snap(v, Brushes.Black), Path.Combine(dir, "wave-a.png"));
+            await Wait(450);
+            Save(Snap(v, Brushes.Black), Path.Combine(dir, "wave-b.png"));
+        }
 
         // Desktop-Komposition aus allen Widgets
         var wa = SystemParameters.PrimaryScreenWidth;

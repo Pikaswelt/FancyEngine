@@ -85,6 +85,7 @@ public sealed class ShellSettings
     public double VisualizerSensitivity { get; set; } = 1.0;
     public int VisualizerPoints { get; set; } = 110;
     public double VisualizerWidth { get; set; } = 300;
+    public bool VisualizerIdleMotion { get; set; } = true;
     public bool DockShowStart { get; set; }
 
     // Desktop-Symbole

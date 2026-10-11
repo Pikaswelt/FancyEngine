@@ -50,6 +50,14 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        if (e.Args.Contains("--uninstall"))
+        {
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            Install.Uninstall();
+            Shutdown();
+            return;
+        }
+
         _mutex = new Mutex(true, @"Local\NovaShell.SingleInstance", out _ownsMutex);
         var openSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\NovaShell.OpenSettings");
         if (!_ownsMutex)
@@ -61,6 +69,9 @@ public partial class App : Application
         }
         ThreadPool.RegisterWaitForSingleObject(openSignal,
             (_, _) => Dispatcher.BeginInvoke(() => OpenSettings()), null, Timeout.Infinite, executeOnlyOnce: false);
+        var quitSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\NovaShell.Quit");
+        ThreadPool.RegisterWaitForSingleObject(quitSignal,
+            (_, _) => Dispatcher.BeginInvoke(() => { if (!IsLocked) { Exiting = true; Shutdown(); } }), null, Timeout.Infinite, executeOnlyOnce: false);
 
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
         DispatcherUnhandledException += (_, ex) => { Config.Log(ex.Exception); ex.Handled = true; };
@@ -101,6 +112,7 @@ public partial class App : Application
                 System.IO.File.WriteAllText(System.IO.Path.Combine(Config.Dir, "startup.txt"),
                     $"{(DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime).TotalMilliseconds:0} ms");
             _ = AppIndex.GetAsync(); // App-Liste erst nach dem Start vorwärmen
+            Install.EnsureRegistered(); // Startmenü + "Installierte Apps"
             Native.TrimMemory();
         }, DispatcherPriority.ApplicationIdle);
     }

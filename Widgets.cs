@@ -221,7 +221,8 @@ public sealed class VisualizerWidget : WidgetWindow
         else AudioMonitor.Instance.Start();
     }
 
-    void UpdateRendering() => SetRendering(!DesktopLayer.Covered && (AudioMonitor.Instance.IsActive || !_wave.Settled));
+    void UpdateRendering() => SetRendering((!DesktopLayer.Covered || Preview.Active) &&
+        (Config.Current.VisualizerIdleMotion || AudioMonitor.Instance.IsActive || !_wave.Settled));
 
     void SetRendering(bool on)
     {
@@ -234,10 +235,14 @@ public sealed class VisualizerWidget : WidgetWindow
     void OnFrame(object? sender, EventArgs e)
     {
         var t = ((RenderingEventArgs)e).RenderingTime;
-        if (t - _lastFrame < TimeSpan.FromMilliseconds(15)) return; // max. ~60 FPS
+        bool active = AudioMonitor.Instance.IsActive;
+        // mit Musik ~60 FPS, Ruhe-Animation ~30 FPS (spart Leistung)
+        if (t - _lastFrame < TimeSpan.FromMilliseconds(active ? 15 : 32)) return;
+        double dt = Math.Min(0.1, (t - _lastFrame).TotalSeconds);
         _lastFrame = t;
-        _wave.Update(AudioMonitor.Instance);
-        if (!AudioMonitor.Instance.IsActive && _wave.Settled) SetRendering(false);
+        bool idleMotion = Config.Current.VisualizerIdleMotion;
+        _wave.Update(AudioMonitor.Instance, dt, idleMotion);
+        if (!active && !idleMotion && _wave.Settled) SetRendering(false);
     }
 
     protected override Point DefaultPosition(Rect wa, Size s) =>
@@ -297,23 +302,47 @@ public sealed class WaveView : FrameworkElement
         return b;
     }
 
-    /// <summary>Echte Audiodaten: Spitzenwerte pro Abschnitt, schnell rauf, langsam runter.</summary>
-    public void Update(AudioMonitor m)
+    double _gain = 0.05;   // automatische Lautstärke-Anpassung (gleitender Spitzenwert)
+    double _phase;         // Phase der Ruhe-Animation
+    double _idleBlend = 1; // 1 = Ruhe-Animation voll sichtbar, 0 = nur Musik
+
+    /// <summary>
+    /// Echte Audiodaten: Spitzenwerte pro Abschnitt. Die automatische Verstärkung sorgt dafür,
+    /// dass auch leise Musik deutlich ausschlägt. Ohne Ton läuft eine ruhige, gleichmäßige Welle weiter.
+    /// </summary>
+    public void Update(AudioMonitor m, double dt, bool idleMotion)
     {
-        int n = m.CopyLatest(_samples);
-        int pts = _amp.Length, seg = Math.Max(1, n / pts);
+        bool active = m.IsActive;
+        int pts = _amp.Length;
+        _phase += dt;
+        _idleBlend = Math.Clamp(_idleBlend + (active ? -dt * 3 : dt * 1.5), 0, 1);
+
+        double frameMax = 0;
+        var peaks = new double[pts];
+        if (active)
+        {
+            int n = m.CopyLatest(_samples), seg = Math.Max(1, n / pts);
+            for (int i = 0; i < pts; i++)
+            {
+                double peak = 0;
+                for (int j = i * seg, end = Math.Min(n, j + seg); j < end; j++)
+                    peak = Math.Max(peak, Math.Abs(_samples[j]));
+                peaks[i] = peak;
+                frameMax = Math.Max(frameMax, peak);
+            }
+            // schnell rauf bei lauten Stellen, langsam runter (~3 s) -> leise Lieder werden hochgezogen
+            _gain = frameMax > _gain ? frameMax : Math.Max(0.004, _gain * 0.992);
+        }
+
         bool settled = true;
         for (int i = 0; i < pts; i++)
         {
-            double peak = 0;
-            for (int j = i * seg, end = Math.Min(n, j + seg); j < end; j++)
-                peak = Math.Max(peak, Math.Abs(_samples[j]));
-            double target = Math.Min(1, Math.Sqrt(peak) * _sensitivity);
+            double target = active ? Math.Min(1, Math.Pow(peaks[i] / _gain, 0.75) * 0.95 * _sensitivity) : 0;
             double v = target > _amp[i] ? target : _amp[i] * 0.86;
             if (Math.Abs(v - _amp[i]) > 0.002 || v > 0.01) settled = false;
             _amp[i] = v < 0.002 ? 0 : v;
         }
-        Settled = settled;
+        Settled = settled && (!idleMotion || IdleLevel <= 0);
         InvalidateVisual();
     }
 
@@ -337,7 +366,9 @@ public sealed class WaveView : FrameworkElement
             {
                 double t = (double)i / (n - 1);
                 double env = Math.Pow(Math.Sin(Math.PI * t), 1.3);
-                double a = Math.Max(_amp[i], _base[i] * IdleLevel);
+                // Ruhe-Welle: läuft gleichmäßig von links nach rechts durch
+                double idle = _base[i] * IdleLevel * (0.55 + 0.45 * Math.Sin(_phase * 2.2 - i * 0.21)) * _idleBlend;
+                double a = Math.Max(_amp[i], idle);
                 double y = mid + (i % 2 == 0 ? -1 : 1) * Math.Min(1, a) * env * half;
                 var p = new Point(t * w, y);
                 if (i == 0) ctx.BeginFigure(p, false, false);
@@ -430,7 +461,7 @@ public sealed class AudioMonitor : IMMNotificationClient
                 float m = 0;
                 for (int c = 0; c < ch; c++) m += f[i + c];
                 m /= ch;
-                if (Math.Abs(m) > 0.004f) loud = true;
+                if (Math.Abs(m) > 0.0003f) loud = true; // auch sehr leise Musik erkennen
                 _ring[_pos] = m;
                 _pos = (_pos + 1) % _ring.Length;
             }
