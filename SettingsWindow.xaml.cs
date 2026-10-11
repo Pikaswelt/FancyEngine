@@ -132,6 +132,8 @@ public partial class SettingsWindow : Window
                 "calendar" => ("", "Monatsübersicht mit dem heutigen Tag"),
                 "visualizer" => ("", "Reagiert live auf den Sound deines PCs"),
                 "media" => ("", "Song, Cover, Künstler und Steuerung"),
+                "weather" => ("\uE753", "Aktuelles Wetter und die nächsten Tage"),
+                "system" => ("\uE7F4", "CPU, Arbeitsspeicher und Akku"),
                 _ => ("", "Deine Lieblings-Apps zum Starten"),
             };
 
@@ -154,11 +156,17 @@ public partial class SettingsWindow : Window
                     rows.Add(Row("Bewegen, wenn keine Musik läuft", "Ruhige, gleichmäßige Welle statt Stillstand", Toggle(s.VisualizerIdleMotion, v => s.VisualizerIdleMotion = v)));
                     rows.Add(Row("Empfindlichkeit", "Leise Musik wird automatisch verstärkt – hier zusätzlich anpassen", SliderBox(0.3, 3, s.VisualizerSensitivity, v => $"{v:0.0}×", v => s.VisualizerSensitivity = v)));
                     rows.Add(Row("Breite", null, SliderBox(150, 900, s.VisualizerWidth, v => $"{v:0} px", v => s.VisualizerWidth = v, snap: 10)));
-                    rows.Add(Row("Detail", "Anzahl der Zacken", SliderBox(30, 240, s.VisualizerPoints, v => $"{v:0}", v => s.VisualizerPoints = (int)v, snap: 2)));
+                    rows.Add(Row("Stil", "Fließend = weiche Wellen, ruhiger fürs Auge · Zacken = wie früher", Segmented(
+                        [("flow", "Fließend"), ("zigzag", "Zacken")], s.VisualizerStyle, v => s.VisualizerStyle = v, "desktop")));
+                    if (s.VisualizerStyle == "zigzag")
+                        rows.Add(Row("Detail", "Anzahl der Zacken", SliderBox(30, 240, s.VisualizerPoints, v => $"{v:0}", v => s.VisualizerPoints = (int)v, snap: 2)));
                     break;
                 case "media":
                     rows.Add(Row("Nur Spotify", "Aus = auch andere Player (Browser, YouTube, …)", Toggle(s.MediaSpotifyOnly, v => s.MediaSpotifyOnly = v)));
                     rows.Add(Row("Ausblenden, wenn nichts läuft", null, Toggle(s.MediaHideWhenIdle, v => s.MediaHideWhenIdle = v)));
+                    break;
+                case "weather":
+                    rows.Add(Row("Ort", s.WeatherPlace.Length > 0 ? $"Gefunden: {s.WeatherPlace}" : "Stadt eingeben und suchen – Wetterdaten von Open-Meteo", WeatherSearch()));
                     break;
                 case "dock":
                     rows.Add(Row("Start-Knopf anzeigen", "Öffnet das NovaShell-Startmenü", Toggle(s.DockShowStart, v => s.DockShowStart = v)));
@@ -403,6 +411,7 @@ public partial class SettingsWindow : Window
         });
         import.IsEnabled = System.IO.File.Exists(System.IO.Path.Combine(Config.Dir, "Backup", "translucenttb-settings.json"));
         p.Children.Add(Card(
+            Row("Auf dem Desktop ausblenden", "Ist kein Fenster offen, verschwindet die Taskleiste. Maus an den unteren Rand = sie klappt aus.", Toggle(s.TaskbarHideOnDesktop, v => s.TaskbarHideOnDesktop = v), "\uE73F"),
             Row("Taskleiste anpassen", "Aus = normales Windows-Aussehen", Toggle(s.TaskbarEnabled, v => s.TaskbarEnabled = v), ""),
             Row("Gesicherte Einstellung", "Deine alte TranslucentTB-Konfiguration erneut übernehmen", import, "")));
 
@@ -506,6 +515,15 @@ public partial class SettingsWindow : Window
             Row("Akzentfarbe", "Für die Welle, den Kalender, Schalter und Hervorhebungen", null, ""),
             swatches,
             Row("Eigene Farbe", "Hex-Wert, z. B. #38C6F4", hex)));
+
+        var barColor = Input(s.TitlebarColor, v => { if (Theme.TryParse(v, out _)) s.TitlebarColor = v.Trim(); }, 140);
+        p.Children.Add(Card(
+            Row("Titelleisten einfärben", "Alle Programmfenster bekommen eine dunkle Leiste im NovaShell-Look statt der Windows-Farbe", Toggle(s.TitlebarEnabled, v => s.TitlebarEnabled = v), ""),
+            Row("Leistenfarbe", null, Segmented(
+                [("#17171D", "Nacht"), ("#000000", "Schwarz"), ("#1A1726", "Violett"), ("#111C24", "Blaugrau")],
+                s.TitlebarColor.ToUpperInvariant(), v => s.TitlebarColor = v, "look")),
+            Row("Eigene Leistenfarbe", "Hex-Wert, z. B. #17171D", barColor),
+            Row("Akzent-Rand am aktiven Fenster", "Dünner Rand in deiner Akzentfarbe – inaktive Fenster werden gedimmt", Toggle(s.TitlebarAccentBorder, v => s.TitlebarAccentBorder = v))));
 
         var fonts = new WrapPanel { Margin = new Thickness(0, 4, 0, 12) };
         var installed = new HashSet<string>(Fonts.SystemFontFamilies.Select(f => f.Source), StringComparer.OrdinalIgnoreCase);
@@ -815,6 +833,49 @@ public partial class SettingsWindow : Window
         var t = new TextBox { Text = value, Width = width };
         t.TextChanged += (_, _) => { set(t.Text); Changed(); };
         return t;
+    }
+
+    /// <summary>Knopfleiste zur Auswahl genau einer Möglichkeit.</summary>
+    FrameworkElement Segmented((string Key, string Label)[] options, string current, Action<string> set, string page)
+    {
+        var sp = new StackPanel { Orientation = Orientation.Horizontal };
+        for (int i = 0; i < options.Length; i++)
+        {
+            var (key, label) = options[i];
+            var b = Btn(label, () => { set(key); Changed(); RefreshPage(page); }, accent: key == current);
+            b.Padding = new Thickness(14, 6, 14, 6);
+            b.Margin = new Thickness(i == 0 ? 0 : 4, 0, 0, 0);
+            sp.Children.Add(b);
+        }
+        return sp;
+    }
+
+    /// <summary>Stadt eingeben → Ort suchen → Wetter-Widget einschalten.</summary>
+    FrameworkElement WeatherSearch()
+    {
+        var s = Config.Current;
+        var box = new TextBox { Text = s.WeatherCity, Width = 200 };
+        Button? go = null;
+        async void Search()
+        {
+            if (string.IsNullOrWhiteSpace(box.Text)) return;
+            go!.IsEnabled = false;
+            go.Content = "Suche …";
+            var r = await WeatherWidget.Geocode(box.Text);
+            go.IsEnabled = true;
+            go.Content = "Suchen";
+            if (r is not { } hit) { go.Content = "Nicht gefunden"; return; }
+            s.WeatherCity = box.Text.Trim();
+            s.WeatherPlace = hit.Name;
+            s.WeatherLat = hit.Lat;
+            s.WeatherLon = hit.Lon;
+            s.Widget("weather").Enabled = true;
+            Changed();
+            RefreshPage("desktop");
+        }
+        go = Btn("Suchen", Search, accent: true);
+        box.KeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Enter) Search(); };
+        return Buttons(box, go);
     }
 
     static Button Btn(string text, Action click, bool accent = false)

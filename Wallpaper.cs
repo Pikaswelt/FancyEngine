@@ -144,7 +144,13 @@ public sealed class VideoWallpaperWindow : Window
         };
         Loaded += (_, _) => { Native.PlaceOn(this, WF.Screen.PrimaryScreen!.Bounds, topmost: false); DesktopLayer.Restack(); };
         DesktopLayer.CoveredChanged += OnCovered;
-        Closed += (_, _) => { DesktopLayer.CoveredChanged -= OnCovered; DesktopLayer.Detach(this); };
+        Microsoft.Win32.SystemEvents.PowerModeChanged += OnPower;
+        Closed += (_, _) =>
+        {
+            DesktopLayer.CoveredChanged -= OnCovered;
+            Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPower;
+            DesktopLayer.Detach(this);
+        };
 
         // Rechtsklick auf den Desktop -> eigenes Menü (das Video liegt über dem Windows-Desktop)
         ContextMenu = BuildMenu();
@@ -177,15 +183,29 @@ public sealed class VideoWallpaperWindow : Window
         _video.IsMuted = muted;
         var uri = new Uri(file);
         if (_video.Source != uri) _video.Source = uri;
-        if (!(DesktopLayer.Covered && Config.Current.WallpaperPauseWhenCovered)) { _video.Play(); _paused = false; }
+        if (!ShouldPause()) { _video.Play(); _paused = false; }
         else { _video.Pause(); _paused = true; }
     }
 
-    // Nichts zu sehen -> Video anhalten (spart GPU/CPU wie bei Lively)
-    void OnCovered(bool covered)
+    static bool ShouldPause()
     {
-        if (!Config.Current.WallpaperPauseWhenCovered) covered = false;
-        if (covered && !_paused) { _video.Pause(); _paused = true; }
-        else if (!covered && _paused) { _video.Play(); _paused = false; }
+        var s = Config.Current;
+        return (DesktopLayer.Covered && s.WallpaperPauseWhenCovered) ||
+               (s.WallpaperPauseOnBatterySaver && Native.BatterySaverOn());
+    }
+
+    // Nichts zu sehen oder Energiesparmodus -> Video anhalten (spart GPU/CPU wie bei Lively)
+    void OnCovered(bool _) => UpdatePause();
+
+    void UpdatePause()
+    {
+        bool pause = ShouldPause();
+        if (pause && !_paused) { _video.Pause(); _paused = true; }
+        else if (!pause && _paused) { _video.Play(); _paused = false; }
+    }
+
+    void OnPower(object? sender, Microsoft.Win32.PowerModeChangedEventArgs e)
+    {
+        if (e.Mode == Microsoft.Win32.PowerModes.StatusChange) Dispatcher.BeginInvoke(UpdatePause);
     }
 }

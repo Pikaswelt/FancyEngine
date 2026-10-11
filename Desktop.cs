@@ -118,7 +118,18 @@ internal static class DesktopLayer
     }
 
     /// <summary>Das Fenster, das die Desktop-Symbole enthält (Progman oder WorkerW).</summary>
+    static IntPtr _host;
+
     static IntPtr DesktopHost()
+    {
+        // gemerkt, solange es noch die Symbole enthält (bei jedem Fensterwechsel alle Fenster zu durchsuchen wäre teuer)
+        if (_host != IntPtr.Zero && Native.IsWindow(_host) &&
+            Native.FindWindowEx(_host, IntPtr.Zero, "SHELLDLL_DefView", null) != IntPtr.Zero)
+            return _host;
+        return _host = FindDesktopHost();
+    }
+
+    static IntPtr FindDesktopHost()
     {
         IntPtr found = IntPtr.Zero;
         Native.EnumWindows((h, _) =>

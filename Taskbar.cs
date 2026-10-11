@@ -17,7 +17,12 @@ namespace NovaShell;
 /// </summary>
 public static class TaskbarEngine
 {
-    static readonly DispatcherTimer Timer = new() { Interval = TimeSpan.FromMilliseconds(100) };
+    // Windows 10 setzt den Effekt ständig zurück -> oft nachsetzen. Windows 11 malt die Leiste selbst (XAML),
+    // dort reicht ein ruhiger Takt – spart Weckrufe ohne sichtbaren Unterschied.
+    static readonly DispatcherTimer Timer = new(DispatcherPriority.Background)
+    {
+        Interval = TimeSpan.FromMilliseconds(Environment.OSVersion.Version.Build >= 22000 ? 1000 : 100)
+    };
     static bool _running;
     static readonly Dictionary<IntPtr, string> CurrentState = new();
 
@@ -93,7 +98,7 @@ public static class TaskbarEngine
         return "desktop";
     }
 
-    static string ForegroundKind()
+    internal static string ForegroundKind()
     {
         var fg = Native.GetForegroundWindow();
         if (fg == IntPtr.Zero) return "";
@@ -113,7 +118,7 @@ public static class TaskbarEngine
         catch { return ""; }
     }
 
-    static (bool visible, bool maximized) WindowsOnMonitor(IntPtr taskbar)
+    internal static (bool visible, bool maximized) WindowsOnMonitor(IntPtr taskbar)
     {
         var mon = Native.MonitorFromWindow(taskbar, 2);
         uint me = (uint)Environment.ProcessId;
@@ -138,7 +143,7 @@ public static class TaskbarEngine
         return (visible, maximized);
     }
 
-    static IEnumerable<IntPtr> Taskbars()
+    internal static IEnumerable<IntPtr> Taskbars()
     {
         var main = Native.FindWindow("Shell_TrayWnd", null);
         if (main != IntPtr.Zero) yield return main;
@@ -171,7 +176,7 @@ public static class TaskbarEngine
         return (uint)(a << 24 | c.B << 16 | c.G << 8 | c.R);
     }
 
-    static string ClassName(IntPtr h)
+    internal static string ClassName(IntPtr h)
     {
         var sb = new StringBuilder(64);
         Native.GetClassName(h, sb, sb.Capacity);

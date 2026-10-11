@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -86,6 +86,12 @@ public sealed class ShellSettings
     public int VisualizerPoints { get; set; } = 110;
     public double VisualizerWidth { get; set; } = 300;
     public bool VisualizerIdleMotion { get; set; } = true;
+    /// <summary>"flow" = ruhige, weiche Wellen (nach Frequenzen) · "zigzag" = Zacken wie früher</summary>
+    public string VisualizerStyle { get; set; } = "flow";
+    public string WeatherCity { get; set; } = "";
+    public double? WeatherLat { get; set; }
+    public double? WeatherLon { get; set; }
+    public string WeatherPlace { get; set; } = "";
     public bool DockShowStart { get; set; }
 
     // Desktop-Symbole
@@ -97,6 +103,7 @@ public sealed class ShellSettings
     public string? WallpaperFile { get; set; }
     public bool WallpaperMuted { get; set; } = true;
     public bool WallpaperPauseWhenCovered { get; set; } = true;
+    public bool WallpaperPauseOnBatterySaver { get; set; } = true;
 
     // Musik-Widget
     public bool MediaSpotifyOnly { get; set; } = true;
@@ -104,6 +111,13 @@ public sealed class ShellSettings
 
     // Taskleiste (wie TranslucentTB)
     public bool TaskbarEnabled { get; set; } = true;
+    /// <summary>Auf dem leeren Desktop ausblenden, am unteren Rand wieder ausklappen.</summary>
+    public bool TaskbarHideOnDesktop { get; set; } = true;
+
+    // Titelleisten aller Programme
+    public bool TitlebarEnabled { get; set; } = true;
+    public string TitlebarColor { get; set; } = "#17171D";
+    public bool TitlebarAccentBorder { get; set; } = true;
     public Dictionary<string, TaskbarAppearance> TaskbarStates { get; set; } = TaskbarAppearance.Defaults();
 
     // Start-Animation
@@ -159,7 +173,7 @@ public sealed class ShellSettings
 
     public WidgetConfig Widget(string key)
     {
-        if (!Widgets.TryGetValue(key, out var w)) Widgets[key] = w = new WidgetConfig();
+        if (!Widgets.TryGetValue(key, out var w)) Widgets[key] = w = new WidgetConfig { Enabled = key != "weather" }; // Wetter erst mit Ort
         return w;
     }
 

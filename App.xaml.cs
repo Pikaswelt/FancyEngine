@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -26,6 +26,8 @@ public partial class App : Application
         ("calendar", "Kalender", () => new CalendarWidget()),
         ("visualizer", "Audio-Welle", () => new VisualizerWidget()),
         ("media", "Spotify / Musik", () => new MediaWidget()),
+        ("weather", "Wetter", () => new WeatherWidget()),
+        ("system", "System", () => new SystemWidget()),
         ("dock", "Dock", () => new DockWidget()),
     ];
 
@@ -160,6 +162,8 @@ public partial class App : Application
         DesktopLayer.EnsureHooks();
         WallpaperEngine.Apply();
         TaskbarEngine.Apply();
+        TaskbarHider.Apply();
+        TitlebarEngine.Apply();
 
         _kb!.WinOpensLauncher = s.WinKeyOpensLauncher;
         _kb.Update();
@@ -447,6 +451,8 @@ public partial class App : Application
         Exiting = true;
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         AudioMonitor.Instance.Stop();
+        TaskbarHider.Stop();          // Taskleiste wieder einblenden
+        TitlebarEngine.Stop();        // Titelleisten wieder normal
         TaskbarEngine.Stop();         // Taskleiste wieder normal
         WallpaperEngine.Shutdown();
         DesktopLayer.RestoreIcons(); // Windows-Symbole wieder einblenden

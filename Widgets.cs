@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Globalization;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -210,7 +210,7 @@ public sealed class VisualizerWidget : WidgetWindow
         var s = Config.Current;
         _wave.Width = Math.Clamp(s.VisualizerWidth, 120, 1200);
         _wave.Height = 46;
-        _wave.Configure(Math.Clamp(s.VisualizerPoints, 24, 300), s.VisualizerSensitivity, Theme.Accent);
+        _wave.Configure(Math.Clamp(s.VisualizerPoints, 24, 300), s.VisualizerSensitivity, Theme.Accent, s.VisualizerStyle);
         base.ApplyConfig();
     }
 
@@ -249,35 +249,59 @@ public sealed class VisualizerWidget : WidgetWindow
         new(wa.Left + (wa.Width - s.Width) / 2, wa.Top + wa.Height * 0.79);
 }
 
-/// <summary>Zeichnet die Zickzack-Welle mit Leuchten. Kann auch synthetisch angetrieben werden (Boot-Animation).</summary>
+/// <summary>
+/// Zeichnet die Audio-Welle mit Leuchten. Zwei Stile: "flow" (weiche, ineinanderlaufende Wellen) und
+/// "zigzag" (Zacken). Die Höhe folgt dem Frequenzspektrum – Bass in der Mitte, Höhen nach außen.
+/// Kann auch synthetisch angetrieben werden (Boot-Animation).
+/// </summary>
 public sealed class WaveView : FrameworkElement
 {
+    const int FftBits = 11, FftSize = 1 << FftBits, Bands = 28;
+
     double[] _amp = [];
     double[] _base = [];
-    float[] _samples = new float[2048];
+    double[] _target = [];
+    readonly double[] _bands = new double[Bands];
+    readonly float[] _samples = new float[FftSize];
+    readonly NAudio.Dsp.Complex[] _fft = new NAudio.Dsp.Complex[FftSize];
+    static readonly float[] Window = MakeWindow();
     double _sensitivity = 1;
-    Pen _core = new(), _glow = new(), _halo = new();
+    Pen _core = new(), _glow = new(), _halo = new(), _soft = new(), _faint = new();
 
     public bool Settled { get; private set; } = true;
 
     /// <summary>Höhe der Welle in Ruhe (0 = flache Linie). Die Boot-Animation nutzt 0.</summary>
     public double IdleLevel { get; set; } = 0.55;
 
+    /// <summary>"flow" oder "zigzag"</summary>
+    public string WaveStyle { get; set; } = "zigzag";
+
     public WaveView() => Configure(110, 1, Color.FromRgb(0x38, 0xC6, 0xF4));
 
-    public void Configure(int points, double sensitivity, Color accent)
+    static float[] MakeWindow()
+    {
+        var w = new float[FftSize];
+        for (int i = 0; i < FftSize; i++) w[i] = (float)(0.5 - 0.5 * Math.Cos(2 * Math.PI * i / (FftSize - 1))); // Hann
+        return w;
+    }
+
+    public void Configure(int points, double sensitivity, Color accent, string? style = null)
     {
         if (_amp.Length != points)
         {
             _amp = new double[points];
             _base = new double[points];
+            _target = new double[points];
             var rnd = new Random(7);
             for (int i = 0; i < points; i++) _base[i] = 0.18 + rnd.NextDouble() * 0.5; // ruhige Grundwelle
         }
+        if (style != null) WaveStyle = style;
         _sensitivity = sensitivity;
         _core = Pen(MakeBrush(accent, 1.0), 1.4);
         _glow = Pen(MakeBrush(accent, 0.35), 4);
         _halo = Pen(MakeBrush(accent, 0.10), 10);
+        _soft = Pen(MakeBrush(accent, 0.55), 1.1);
+        _faint = Pen(MakeBrush(accent, 0.28), 1.0);
         InvalidateVisual();
     }
 
@@ -303,55 +327,99 @@ public sealed class WaveView : FrameworkElement
     }
 
     double _gain = 0.05;   // automatische Lautstärke-Anpassung (gleitender Spitzenwert)
-    double _phase;         // Phase der Ruhe-Animation
+    double _phase;         // läuft immer weiter -> Wellen fließen
     double _idleBlend = 1; // 1 = Ruhe-Animation voll sichtbar, 0 = nur Musik
+    double _level;         // geglättete Gesamtlautstärke (0..1)
 
     /// <summary>
-    /// Echte Audiodaten: Spitzenwerte pro Abschnitt. Die automatische Verstärkung sorgt dafür,
-    /// dass auch leise Musik deutlich ausschlägt. Ohne Ton läuft eine ruhige, gleichmäßige Welle weiter.
+    /// Echte Audiodaten: Spektrum in 28 Bändern (logarithmisch), automatisch verstärkt, damit auch leise
+    /// Musik deutlich ausschlägt. Schnell rauf, sanft runter. Ohne Ton läuft eine ruhige Welle weiter.
     /// </summary>
     public void Update(AudioMonitor m, double dt, bool idleMotion)
     {
         bool active = m.IsActive;
         int pts = _amp.Length;
-        _phase += dt;
-        _idleBlend = Math.Clamp(_idleBlend + (active ? -dt * 3 : dt * 1.5), 0, 1);
+        _idleBlend = Math.Clamp(_idleBlend + (active ? -dt * 2.5 : dt * 1.2), 0, 1);
 
-        double frameMax = 0;
-        var peaks = new double[pts];
-        if (active)
+        if (active) Spectrum(m);
+        else Array.Clear(_bands);
+
+        // Bänder auf Punkte verteilen: Mitte = Bass, außen = Höhen (symmetrisch)
+        for (int i = 0; i < pts; i++)
         {
-            int n = m.CopyLatest(_samples), seg = Math.Max(1, n / pts);
-            for (int i = 0; i < pts; i++)
-            {
-                double peak = 0;
-                for (int j = i * seg, end = Math.Min(n, j + seg); j < end; j++)
-                    peak = Math.Max(peak, Math.Abs(_samples[j]));
-                peaks[i] = peak;
-                frameMax = Math.Max(frameMax, peak);
-            }
-            // schnell rauf bei lauten Stellen, langsam runter (~3 s) -> leise Lieder werden hochgezogen
-            _gain = frameMax > _gain ? frameMax : Math.Max(0.004, _gain * 0.992);
+            double t = pts == 1 ? 0 : (double)i / (pts - 1);
+            double b = Math.Abs(t - 0.5) * 2 * (Bands - 1);
+            int b0 = (int)b, b1 = Math.Min(Bands - 1, b0 + 1);
+            double f = b - b0;
+            _target[i] = _bands[b0] * (1 - f) + _bands[b1] * f;
         }
 
         bool settled = true;
+        double sum = 0;
+        double attack = Math.Min(1, dt * 22), release = Math.Min(1, dt * (WaveStyle == "flow" ? 4.5 : 7));
         for (int i = 0; i < pts; i++)
         {
-            double target = active ? Math.Min(1, Math.Pow(peaks[i] / _gain, 0.75) * 0.95 * _sensitivity) : 0;
-            double v = target > _amp[i] ? target : _amp[i] * 0.86;
+            // leicht mit den Nachbarn glätten -> keine einzelnen Ausreißer
+            double tg = (_target[Math.Max(0, i - 1)] + 2 * _target[i] + _target[Math.Min(pts - 1, i + 1)]) / 4;
+            double v = _amp[i] + (tg - _amp[i]) * (tg > _amp[i] ? attack : release);
             if (Math.Abs(v - _amp[i]) > 0.002 || v > 0.01) settled = false;
             _amp[i] = v < 0.002 ? 0 : v;
+            sum += _amp[i];
         }
+        _level += ((pts > 0 ? sum / pts : 0) - _level) * Math.Min(1, dt * 6);
+        // Wellen fließen schneller, wenn es lauter wird
+        _phase += dt * (1 + _level * 2.2);
         Settled = settled && (!idleMotion || IdleLevel <= 0);
         InvalidateVisual();
+    }
+
+    void Spectrum(AudioMonitor m)
+    {
+        int n = m.CopyLatest(_samples);
+        for (int i = 0; i < FftSize; i++)
+        {
+            _fft[i].X = i < n ? _samples[i] * Window[i] : 0;
+            _fft[i].Y = 0;
+        }
+        NAudio.Dsp.FastFourierTransform.FFT(true, FftBits, _fft);
+
+        double rate = m.SampleRate, binHz = rate / FftSize, frameMax = 0;
+        const double lo = 35, hi = 14000;
+        for (int b = 0; b < Bands; b++)
+        {
+            double f0 = lo * Math.Pow(hi / lo, (double)b / Bands), f1 = lo * Math.Pow(hi / lo, (double)(b + 1) / Bands);
+            int i0 = Math.Max(1, (int)(f0 / binHz)), i1 = Math.Min(FftSize / 2 - 1, Math.Max(i0, (int)(f1 / binHz)));
+            double peak = 0;
+            for (int i = i0; i <= i1; i++)
+                peak = Math.Max(peak, Math.Sqrt(_fft[i].X * _fft[i].X + _fft[i].Y * _fft[i].Y));
+            // Musik hat oben weniger Energie -> Höhen etwas anheben, damit die Ränder nicht tot sind
+            peak *= Math.Pow(Math.Sqrt(f0 * f1) / 120, 0.42);
+            _bands[b] = peak;
+            frameMax = Math.Max(frameMax, peak);
+        }
+        // schnell rauf bei lauten Stellen, langsam runter (~3 s) -> leise Lieder werden hochgezogen
+        _gain = frameMax > _gain ? frameMax : Math.Max(1e-5, _gain * 0.993);
+        for (int b = 0; b < Bands; b++)
+            _bands[b] = Math.Min(1, Math.Pow(_bands[b] / _gain, 0.8) * 0.95 * _sensitivity);
     }
 
     /// <summary>Synthetische Welle für Animationen.</summary>
     public void Synthetic(double t, double intensity)
     {
+        _phase = t * 1.6;
         for (int i = 0; i < _amp.Length; i++)
             _amp[i] = intensity * (0.25 + 0.75 * Math.Abs(Math.Sin(i * 0.47 + t * 9) * Math.Sin(i * 0.11 - t * 3.3)));
         InvalidateVisual();
+    }
+
+    /// <summary>Hüllkurve an Stelle t (0..1): Musik oder ruhige Grundwelle, an den Rändern ausgeblendet.</summary>
+    double Envelope(double t, int i)
+    {
+        double env = Math.Pow(Math.Sin(Math.PI * t), 1.3);
+        double idle = WaveStyle == "flow"
+            ? IdleLevel * (0.95 + 0.25 * Math.Sin(_phase * 0.9 + t * 4)) * _idleBlend
+            : _base[i] * IdleLevel * (0.55 + 0.45 * Math.Sin(_phase * 2.2 - i * 0.21)) * _idleBlend;
+        return Math.Min(1, Math.Max(_amp[i], idle)) * env;
     }
 
     protected override void OnRender(DrawingContext dc)
@@ -359,26 +427,60 @@ public sealed class WaveView : FrameworkElement
         double w = ActualWidth, h = ActualHeight, mid = h / 2, half = h / 2 - 3;
         int n = _amp.Length;
         if (w <= 0 || n < 2) return;
-        var geo = new StreamGeometry();
-        using (var ctx = geo.Open())
+
+        if (WaveStyle != "flow")
         {
-            for (int i = 0; i < n; i++)
+            var geo = new StreamGeometry();
+            using (var ctx = geo.Open())
             {
-                double t = (double)i / (n - 1);
-                double env = Math.Pow(Math.Sin(Math.PI * t), 1.3);
-                // Ruhe-Welle: läuft gleichmäßig von links nach rechts durch
-                double idle = _base[i] * IdleLevel * (0.55 + 0.45 * Math.Sin(_phase * 2.2 - i * 0.21)) * _idleBlend;
-                double a = Math.Max(_amp[i], idle);
-                double y = mid + (i % 2 == 0 ? -1 : 1) * Math.Min(1, a) * env * half;
-                var p = new Point(t * w, y);
-                if (i == 0) ctx.BeginFigure(p, false, false);
-                else ctx.LineTo(p, true, true);
+                for (int i = 0; i < n; i++)
+                {
+                    double t = (double)i / (n - 1);
+                    var p = new Point(t * w, mid + (i % 2 == 0 ? -1 : 1) * Envelope(t, i) * half);
+                    if (i == 0) ctx.BeginFigure(p, false, false);
+                    else ctx.LineTo(p, true, true);
+                }
             }
+            geo.Freeze();
+            dc.DrawGeometry(null, _halo, geo);
+            dc.DrawGeometry(null, _glow, geo);
+            dc.DrawGeometry(null, _core, geo);
+            return;
         }
-        geo.Freeze();
-        dc.DrawGeometry(null, _halo, geo);
-        dc.DrawGeometry(null, _glow, geo);
-        dc.DrawGeometry(null, _core, geo);
+
+        // Drei weiche Wellen mit unterschiedlicher Länge und Geschwindigkeit, gemeinsame Hüllkurve
+        int steps = (int)Math.Clamp(w / 3, 60, 260);
+        var env = new double[steps + 1];
+        for (int s = 0; s <= steps; s++)
+        {
+            double t = (double)s / steps, x = t * (n - 1);
+            int i0 = (int)x, i1 = Math.Min(n - 1, i0 + 1);
+            double f = x - i0;
+            env[s] = Envelope(t, i0) * (1 - f) + Envelope(t, i1) * f;
+        }
+        StreamGeometry Strand(double cycles, double speed, double offset, double scale)
+        {
+            var geo = new StreamGeometry();
+            using (var ctx = geo.Open())
+            {
+                for (int s = 0; s <= steps; s++)
+                {
+                    double t = (double)s / steps;
+                    double y = mid + env[s] * half * scale * Math.Sin(2 * Math.PI * cycles * t - _phase * speed + offset);
+                    var p = new Point(t * w, y);
+                    if (s == 0) ctx.BeginFigure(p, false, false);
+                    else ctx.LineTo(p, true, true);
+                }
+            }
+            geo.Freeze();
+            return geo;
+        }
+        dc.DrawGeometry(null, _faint, Strand(1.6, 1.3, 2.1, 0.75));
+        dc.DrawGeometry(null, _soft, Strand(3.4, -2.1, 0.9, 0.85));
+        var main = Strand(2.4, 2.6, 0, 1);
+        dc.DrawGeometry(null, _halo, main);
+        dc.DrawGeometry(null, _glow, main);
+        dc.DrawGeometry(null, _core, main);
     }
 }
 
@@ -395,6 +497,7 @@ public sealed class AudioMonitor : IMMNotificationClient
     MMDeviceEnumerator? _enum;
     bool _wanted;
 
+    public int SampleRate { get; private set; } = 48000;
     public bool IsActive => Environment.TickCount64 - Interlocked.Read(ref _lastLoud) < 1200;
 
     public void Start()
@@ -453,6 +556,7 @@ public sealed class AudioMonitor : IMMNotificationClient
         if (wf.Encoding != WaveFormatEncoding.IeeeFloat && wf.BitsPerSample != 32) return;
         var f = MemoryMarshal.Cast<byte, float>(e.Buffer.AsSpan(0, e.BytesRecorded));
         int ch = Math.Max(1, wf.Channels);
+        SampleRate = wf.SampleRate;
         bool loud = false;
         lock (_lock)
         {
