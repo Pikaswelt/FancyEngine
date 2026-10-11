@@ -50,7 +50,16 @@ public partial class App : Application
     {
         base.OnStartup(e);
         _mutex = new Mutex(true, @"Local\NovaShell.SingleInstance", out _ownsMutex);
-        if (!_ownsMutex) { Shutdown(); return; }
+        var openSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\NovaShell.OpenSettings");
+        if (!_ownsMutex)
+        {
+            // Läuft schon -> dort die Einstellungen öffnen
+            openSignal.Set();
+            Shutdown();
+            return;
+        }
+        ThreadPool.RegisterWaitForSingleObject(openSignal,
+            (_, _) => Dispatcher.BeginInvoke(() => OpenSettings()), null, Timeout.Infinite, executeOnlyOnce: false);
 
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
         DispatcherUnhandledException += (_, ex) => { Config.Log(ex.Exception); ex.Handled = true; };
