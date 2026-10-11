@@ -1,144 +1,577 @@
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
+using System.Windows.Threading;
 using Microsoft.Win32;
 
 namespace NovaShell;
 
+/// <summary>Einstellungen: Seitenleiste + Karten. Jede Änderung wird sofort angewendet und gespeichert.</summary>
 public partial class SettingsWindow : Window
 {
-    static readonly string[] Presets =
-        ["#7C5CFF", "#0A84FF", "#00C2A8", "#30D158", "#FFB020", "#FF6A3D", "#FF375F", "#BF5AF2", "#E5E5EA"];
+    static readonly (string Key, string Glyph, string Title)[] Pages =
+    [
+        ("desktop", "", "Desktop"),
+        ("dock", "", "Dock"),
+        ("look", "", "Aussehen"),
+        ("lock", "", "Sperrbildschirm"),
+        ("boot", "", "Start-Animation"),
+        ("system", "", "System"),
+    ];
 
-    bool _saved;
+    static readonly string[] Swatches =
+        ["#38C6F4", "#0A84FF", "#7C5CFF", "#BF5AF2", "#FF6FAE", "#FF375F", "#FF7A45", "#FFB020", "#30D158", "#00C2A8", "#E5E5EA"];
 
-    public SettingsWindow(bool firstRun)
+    static readonly string[] FontChoices =
+        ["Segoe UI", "Segoe UI Variable Display", "Bahnschrift", "Cascadia Code", "Consolas", "Georgia", "Century Gothic"];
+
+    readonly DispatcherTimer _apply = new() { Interval = TimeSpan.FromMilliseconds(70) };
+    readonly DispatcherTimer _save = new() { Interval = TimeSpan.FromMilliseconds(500) };
+    readonly Dictionary<string, RadioButton> _nav = new();
+    string _page = "desktop";
+
+    public SettingsWindow()
     {
         InitializeComponent();
-        SourceInitialized += (_, _) => Native.UseDarkTitleBar(this);
-        Closed += (_, _) => { if (!_saved) Theme.Apply(Config.Current.Accent); }; // Vorschau zurücknehmen
+        SourceInitialized += (_, _) => { Native.UseDarkTitleBar(this); Native.RoundCorners(this); };
+
+        _apply.Tick += (_, _) => { _apply.Stop(); App.Current.ApplySettings(); };
+        _save.Tick += (_, _) => { _save.Stop(); SaveNow(); };
+        Closed += (_, _) => { if (_save.IsEnabled) { _save.Stop(); SaveNow(); } };
+
+        foreach (var (key, glyph, title) in Pages)
+        {
+            var rb = new RadioButton { Content = title, Tag = glyph, GroupName = "nav", Style = (Style)FindResource("NavItem") };
+            rb.Checked += (_, _) => { if (_page != key || PageHost.Content == null) ShowPage(key); };
+            _nav[key] = rb;
+            Nav.Children.Add(rb);
+        }
+        ShowPage("desktop");
+        SyncEditMode();
+    }
+
+    // ---------- Navigation ----------
+    public void ShowPage(string key)
+    {
+        _page = key;
+        if (_nav.TryGetValue(key, out var rb) && rb.IsChecked != true) rb.IsChecked = true;
+        PageHost.Content = key switch
+        {
+            "dock" => DockPage(),
+            "look" => LookPage(),
+            "lock" => LockPage(),
+            "boot" => BootPage(),
+            "system" => SystemPage(),
+            _ => DesktopPage(),
+        };
+        Scroller.ScrollToTop();
+    }
+
+    public void RefreshDockPage()
+    {
+        if (_page == "dock") ShowPage("dock");
+    }
+
+    public void SyncEditMode() =>
+        EditButtonText.Text = App.Current.EditMode ? "Fertig mit Anordnen" : "Widgets anordnen";
+
+    void Edit_Click(object sender, RoutedEventArgs e) => App.Current.SetEditMode(!App.Current.EditMode);
+    void Min_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+    void Close_Click(object sender, RoutedEventArgs e) => Close();
+
+    void Changed()
+    {
+        _apply.Stop(); _apply.Start();
+        _save.Stop(); _save.Start();
+    }
+
+    static void SaveNow()
+    {
+        try { Config.Save(); } catch (Exception ex) { Config.Log(ex); }
+    }
+
+    // =====================================================================
+    //  Seiten
+    // =====================================================================
+    FrameworkElement DesktopPage()
+    {
+        var p = Page("Desktop", "Widgets liegen direkt auf deinem Desktop – immer hinter deinen Fenstern. Apps bleiben ganz normal im Vollbild.");
+
+        p.Children.Add(Card(
+            Row("Widgets anordnen", "Ziehe die Widgets mit der Maus an die gewünschte Stelle.",
+                Buttons(Btn(App.Current.EditMode ? "Fertig" : "Anordnen", () => { App.Current.SetEditMode(!App.Current.EditMode); ShowPage("desktop"); }, accent: true),
+                        Btn("Positionen zurücksetzen", App.Current.ResetWidgetPositions)), "")));
 
         var s = Config.Current;
-        FirstRunBanner.Visibility = firstRun || !Config.HasPin ? Visibility.Visible : Visibility.Collapsed;
-        CurrentPinRow.Visibility = Config.HasPin ? Visibility.Visible : Visibility.Collapsed;
-
-        TitleBox.Text = s.Title;
-        AccentBox.Text = s.Accent;
-        WallpaperBox.Text = s.WallpaperPath ?? "";
-        AutostartToggle.IsChecked = Autostart.IsEnabled;
-        BootToggle.IsChecked = s.BootAnimation;
-        VideoBox.Text = s.BootVideoPath ?? "";
-        LockStartToggle.IsChecked = s.LockOnStart;
-        ResumeToggle.IsChecked = s.LockOnResume;
-        AutoLockBox.Text = s.AutoLockMinutes.ToString();
-        DockToggle.IsChecked = s.DockEnabled;
-        WinKeyToggle.IsChecked = s.WinKeyOpensLauncher;
-
-        foreach (var hex in Presets)
+        foreach (var (key, name, _) in App.WidgetTypes)
         {
-            Theme.TryParse(hex, out var c);
-            var b = new Button
+            var c = s.Widget(key);
+            var (glyph, desc) = key switch
             {
-                Width = 30, Height = 30, Margin = new Thickness(0, 0, 8, 0), Cursor = System.Windows.Input.Cursors.Hand,
-                ToolTip = hex,
-                Template = SwatchTemplate(c)
+                "label" => ("", "Kleiner Schriftzug oben links"),
+                "clock" => ("", "Wochentag, Uhrzeit und Datum"),
+                "calendar" => ("", "Monatsübersicht mit dem heutigen Tag"),
+                "visualizer" => ("", "Reagiert live auf den Sound deines PCs"),
+                _ => ("", "Deine Lieblings-Apps zum Starten"),
             };
-            b.Click += (_, _) => AccentBox.Text = hex;
-            Swatches.Children.Add(b);
+
+            var rows = new List<UIElement>
+            {
+                Row(name, desc, Toggle(c.Enabled, v => { c.Enabled = v; }), glyph),
+                Row("Größe", null, SliderBox(0.5, 2.5, c.Scale, v => $"{v * 100:0} %", v => c.Scale = v)),
+                Row("Deckkraft", null, SliderBox(0.2, 1, c.Opacity, v => $"{v * 100:0} %", v => c.Opacity = v)),
+            };
+            switch (key)
+            {
+                case "label":
+                    rows.Add(Row("Text", null, Input(s.LabelText, v => s.LabelText = v)));
+                    break;
+                case "clock":
+                    rows.Add(Row("24-Stunden-Format", null, Toggle(s.Clock24h, v => s.Clock24h = v)));
+                    rows.Add(Row("Sekunden anzeigen", null, Toggle(s.ClockShowSeconds, v => s.ClockShowSeconds = v)));
+                    break;
+                case "visualizer":
+                    rows.Add(Row("Empfindlichkeit", "Höher = stärkere Ausschläge", SliderBox(0.3, 3, s.VisualizerSensitivity, v => $"{v:0.0}×", v => s.VisualizerSensitivity = v)));
+                    rows.Add(Row("Breite", null, SliderBox(150, 900, s.VisualizerWidth, v => $"{v:0} px", v => s.VisualizerWidth = v, snap: 10)));
+                    rows.Add(Row("Detail", "Anzahl der Zacken", SliderBox(30, 240, s.VisualizerPoints, v => $"{v:0}", v => s.VisualizerPoints = (int)v, snap: 2)));
+                    break;
+                case "dock":
+                    rows.Add(Row("Start-Knopf anzeigen", "Öffnet das NovaShell-Startmenü", Toggle(s.DockShowStart, v => s.DockShowStart = v)));
+                    rows.Add(Row("Apps im Dock", $"{s.DockItems.Count} Apps", Btn("Bearbeiten", () => ShowPage("dock"))));
+                    break;
+            }
+            p.Children.Add(Card(rows.ToArray()));
+        }
+        return p;
+    }
+
+    FrameworkElement DockPage()
+    {
+        var p = Page("Dock", "Welche Apps im Dock erscheinen und in welcher Reihenfolge. Rechtsklick auf ein Dock-Symbol löst es ebenfalls.");
+        var items = Config.Current.DockItems;
+
+        var rows = new List<UIElement>();
+        if (items.Count == 0)
+            rows.Add(Row("Noch keine Apps", "Füge unten Apps hinzu.", null));
+        for (int i = 0; i < items.Count; i++)
+        {
+            var item = items[i];
+            int index = i;
+            var name = new TextBox { Text = item.Name, Width = 240 };
+            name.TextChanged += (_, _) => { item.Name = name.Text; Changed(); };
+            var up = IconBtn("", "Nach links", () => Move(index, -1));
+            var down = IconBtn("", "Nach rechts", () => Move(index, +1));
+            var del = IconBtn("", "Entfernen", () => { items.Remove(item); Changed(); ShowPage("dock"); });
+            up.IsEnabled = i > 0;
+            down.IsEnabled = i < items.Count - 1;
+
+            var g = new Grid { Margin = new Thickness(0, 8, 0, 8) };
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            g.ColumnDefinitions.Add(new ColumnDefinition());
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var icon = DockWidget.DockIcon(item, 30);
+            icon.Margin = new Thickness(0, 0, 14, 0);
+            g.Children.Add(icon);
+            var mid = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            mid.Children.Add(name);
+            mid.Children.Add(new TextBlock { Text = item.Path, FontSize = 11, Foreground = Subtle, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(2, 4, 0, 0) });
+            Grid.SetColumn(mid, 1);
+            g.Children.Add(mid);
+            var btns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0), Children = { up, down, del } };
+            Grid.SetColumn(btns, 2);
+            g.Children.Add(btns);
+            rows.Add(g);
+        }
+        p.Children.Add(Card(rows.ToArray()));
+
+        // ---- Hinzufügen ----
+        p.Children.Add(Section("App hinzufügen"));
+        var search = new TextBox();
+        var hint = new TextBlock { Text = "Apps durchsuchen …", Foreground = Subtle, IsHitTestVisible = false, Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, FontSize = 14 };
+        var list = new ListBox
+        {
+            Height = 300, Background = Brushes.Transparent, BorderThickness = new Thickness(0), Margin = new Thickness(0, 10, 0, 6),
+            ItemContainerStyle = (Style)FindResource("DarkListItem")
+        };
+        ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
+        VirtualizingPanel.SetIsVirtualizing(list, true);
+        list.ItemTemplate = AppTemplate();
+        List<AppEntry> all = new();
+        void Filter()
+        {
+            var q = search.Text.Trim();
+            hint.Visibility = q.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+            list.ItemsSource = q.Length == 0 ? all : all.Where(a => a.Name.Contains(q, StringComparison.CurrentCultureIgnoreCase)).ToList();
+        }
+        search.TextChanged += (_, _) => Filter();
+        list.MouseLeftButtonUp += (_, e) =>
+        {
+            if (ItemsControl.ContainerFromElement(list, (DependencyObject)e.OriginalSource) is ListBoxItem { DataContext: AppEntry a })
+                App.Current.PinToDock(a.Name, a.Target);
+        };
+        _ = LoadApps();
+        async System.Threading.Tasks.Task LoadApps()
+        {
+            all = await AppIndex.GetAsync();
+            Filter();
+        }
+
+        var file = Btn("Programm oder Verknüpfung wählen …", () =>
+        {
+            var d = new OpenFileDialog { Filter = "Programme & Verknüpfungen|*.exe;*.lnk;*.url;*.bat|Alle Dateien|*.*" };
+            if (d.ShowDialog(this) == true)
+                App.Current.PinToDock(System.IO.Path.GetFileNameWithoutExtension(d.FileName), d.FileName);
+        });
+        var searchGrid = new Grid { Children = { search, hint } };
+        p.Children.Add(Card(new StackPanel
+        {
+            Margin = new Thickness(0, 12, 0, 12),
+            Children = { searchGrid, list, new TextBlock { Text = "Klicke auf eine App, um sie ans Dock zu heften.", Foreground = Subtle, FontSize = 12, Margin = new Thickness(2, 0, 0, 10) }, file }
+        }));
+        return p;
+
+        void Move(int i, int dir)
+        {
+            int j = i + dir;
+            if (j < 0 || j >= items.Count) return;
+            (items[i], items[j]) = (items[j], items[i]);
+            Changed();
+            ShowPage("dock");
         }
     }
 
-    static ControlTemplate SwatchTemplate(Color c)
+    FrameworkElement LookPage()
     {
-        var ellipse = new FrameworkElementFactory(typeof(Ellipse));
-        ellipse.SetValue(Shape.FillProperty, new SolidColorBrush(c));
-        ellipse.SetValue(Shape.StrokeProperty, new SolidColorBrush(Color.FromArgb(0x40, 255, 255, 255)));
-        ellipse.SetValue(Shape.StrokeThicknessProperty, 1.0);
-        return new ControlTemplate(typeof(Button)) { VisualTree = ellipse };
-    }
-
-    void AccentBox_TextChanged(object sender, TextChangedEventArgs e)
-    {
-        if (Theme.TryParse(AccentBox.Text, out _)) Theme.Apply(AccentBox.Text); // Live-Vorschau
-    }
-
-    void BrowseWallpaper_Click(object sender, RoutedEventArgs e)
-    {
-        var d = new OpenFileDialog { Filter = "Bilder|*.jpg;*.jpeg;*.png;*.bmp;*.webp|Alle Dateien|*.*" };
-        if (d.ShowDialog(this) == true) WallpaperBox.Text = d.FileName;
-    }
-
-    void BrowseVideo_Click(object sender, RoutedEventArgs e)
-    {
-        var d = new OpenFileDialog { Filter = "Videos|*.mp4;*.wmv;*.avi;*.mov|Alle Dateien|*.*" };
-        if (d.ShowDialog(this) == true) VideoBox.Text = d.FileName;
-    }
-
-    void TestBoot_Click(object sender, RoutedEventArgs e)
-    {
-        // Ungespeicherte Werte kurz für den Test übernehmen
+        var p = Page("Aussehen", "Farbe und Schrift für Widgets, Dock, Start-Animation und Sperrbildschirm.");
         var s = Config.Current;
-        var (oldTitle, oldVideo) = (s.Title, s.BootVideoPath);
-        s.Title = TitleBox.Text.Trim().Length > 0 ? TitleBox.Text.Trim() : oldTitle;
-        s.BootVideoPath = Empty(VideoBox.Text);
-        App.Current.PlayBoot(null);
-        s.Title = oldTitle;
-        s.BootVideoPath = oldVideo;
+
+        var hex = Input(s.Accent, v =>
+        {
+            if (!Theme.TryParse(v, out _)) return;
+            s.Accent = v.Trim();
+            Theme.Apply(s.Accent);
+        }, 140);
+        var swatches = new WrapPanel { Margin = new Thickness(0, 4, 0, 14) };
+        foreach (var c in Swatches)
+        {
+            Theme.TryParse(c, out var col);
+            bool selected = string.Equals(c, s.Accent, StringComparison.OrdinalIgnoreCase);
+            var dot = new Grid { Width = 38, Height = 38, Margin = new Thickness(0, 0, 10, 10), Cursor = Cursors.Hand, ToolTip = c };
+            dot.Children.Add(new Ellipse { Stroke = selected ? Brushes.White : Brushes.Transparent, StrokeThickness = 2 });
+            dot.Children.Add(new Ellipse { Margin = new Thickness(5), Fill = new SolidColorBrush(col) });
+            dot.MouseLeftButtonUp += (_, _) => { hex.Text = c; ShowPage("look"); };
+            swatches.Children.Add(dot);
+        }
+        p.Children.Add(Card(
+            Row("Akzentfarbe", "Für die Welle, den Kalender, Schalter und Hervorhebungen", null, ""),
+            swatches,
+            Row("Eigene Farbe", "Hex-Wert, z. B. #38C6F4", hex)));
+
+        var fonts = new WrapPanel { Margin = new Thickness(0, 4, 0, 12) };
+        var installed = new HashSet<string>(Fonts.SystemFontFamilies.Select(f => f.Source), StringComparer.OrdinalIgnoreCase);
+        foreach (var f in FontChoices.Where(installed.Contains))
+        {
+            bool sel = string.Equals(f, s.Font, StringComparison.OrdinalIgnoreCase);
+            var tile = new Border
+            {
+                Width = 150, Height = 84, Margin = new Thickness(0, 0, 10, 10), CornerRadius = new CornerRadius(10), Cursor = Cursors.Hand,
+                Background = new SolidColorBrush(Color.FromArgb(0x10, 255, 255, 255)), BorderThickness = new Thickness(sel ? 2 : 1),
+                Child = new StackPanel
+                {
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Children =
+                    {
+                        new TextBlock { Text = "23:49", FontFamily = new FontFamily(f), FontSize = 28, FontWeight = FontWeights.Light, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center },
+                        new TextBlock { Text = f, FontSize = 11, Foreground = Subtle, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 2, 0, 0) }
+                    }
+                }
+            };
+            if (sel) tile.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
+            else tile.BorderBrush = new SolidColorBrush(Color.FromArgb(0x18, 255, 255, 255));
+            tile.MouseLeftButtonUp += (_, _) => { s.Font = f; Changed(); ShowPage("look"); };
+            fonts.Children.Add(tile);
+        }
+        p.Children.Add(Card(Row("Schrift", "Für Uhr, Datum, Kalender und Start-Animation", null, ""), fonts));
+
+        p.Children.Add(Card(Row("Name", "Erscheint in der Start-Animation und auf dem Sperrbildschirm",
+            Input(s.Title, v => s.Title = v.Trim().Length > 0 ? v.Trim() : "NovaShell"), "")));
+        return p;
     }
 
-    void Cancel_Click(object sender, RoutedEventArgs e) => Close();
-
-    void Save_Click(object sender, RoutedEventArgs e)
+    FrameworkElement LockPage()
     {
-        ErrorText.Text = "";
-        if (!int.TryParse(AutoLockBox.Text.Trim(), out int mins) || mins < 0 || mins > 1440)
-        { ErrorText.Text = "Auto-Sperre: bitte eine Zahl von 0 bis 1440."; return; }
-        if (!Theme.TryParse(AccentBox.Text, out _))
-        { ErrorText.Text = "Ungültige Farbe (Beispiel: #7C5CFF)."; return; }
-
-        string newPin = NewPin.Password, confirm = ConfirmPin.Password;
-        if (newPin.Length > 0 || confirm.Length > 0)
-        {
-            if (Config.HasPin && !Config.VerifyPin(CurrentPin.Password))
-            { ErrorText.Text = "Die aktuelle PIN ist falsch."; return; }
-            if (!Config.IsValidPin(newPin))
-            { ErrorText.Text = "Die PIN muss aus 4–12 Ziffern bestehen."; return; }
-            if (newPin != confirm)
-            { ErrorText.Text = "Die PINs stimmen nicht überein."; return; }
-            Config.SetPin(newPin);
-        }
-
+        var p = Page("Sperrbildschirm", "Eigener Sperrbildschirm mit PIN. Er ist ein Komfort-Schutz und ersetzt nicht die Windows-Anmeldung.");
         var s = Config.Current;
-        s.Title = TitleBox.Text.Trim().Length > 0 ? TitleBox.Text.Trim() : "NovaShell";
-        s.Accent = AccentBox.Text.Trim();
-        s.WallpaperPath = Empty(WallpaperBox.Text);
-        s.BootAnimation = BootToggle.IsChecked == true;
-        s.BootVideoPath = Empty(VideoBox.Text);
-        s.LockOnStart = LockStartToggle.IsChecked == true;
-        s.LockOnResume = ResumeToggle.IsChecked == true;
-        s.AutoLockMinutes = mins;
-        s.DockEnabled = DockToggle.IsChecked == true;
-        s.WinKeyOpensLauncher = WinKeyToggle.IsChecked == true;
 
-        try
-        {
-            Config.Save();
-            if (AutostartToggle.IsChecked != Autostart.IsEnabled) Autostart.Set(AutostartToggle.IsChecked == true);
-        }
-        catch (Exception ex)
-        {
-            Config.Log(ex);
-            ErrorText.Text = "Speichern fehlgeschlagen: " + ex.Message;
-            return;
-        }
+        var current = new PasswordBox { Width = 200, MaxLength = 12 };
+        var pin1 = new PasswordBox { Width = 200, MaxLength = 12 };
+        var pin2 = new PasswordBox { Width = 200, MaxLength = 12 };
+        var msg = new TextBlock { FontSize = 12.5, Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x6B)), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
 
-        _saved = true;
-        Theme.Apply(s.Accent);
-        App.Current.ApplySettings();
-        Close();
+        var save = Btn("PIN speichern", () =>
+        {
+            if (Config.HasPin && !Config.VerifyPin(current.Password)) { msg.Text = "Die aktuelle PIN ist falsch."; return; }
+            if (!Config.IsValidPin(pin1.Password)) { msg.Text = "Die PIN muss aus 4–12 Ziffern bestehen."; return; }
+            if (pin1.Password != pin2.Password) { msg.Text = "Die PINs stimmen nicht überein."; return; }
+            Config.SetPin(pin1.Password);
+            SaveNow();
+            App.Current.ApplySettings();
+            ShowPage("lock");
+        }, accent: true);
+        var remove = Btn("PIN entfernen", () =>
+        {
+            if (!Config.VerifyPin(current.Password)) { msg.Text = "Zum Entfernen bitte die aktuelle PIN eingeben."; return; }
+            Config.RemovePin();
+            SaveNow();
+            App.Current.ApplySettings();
+            ShowPage("lock");
+        });
+
+        var status = new Border
+        {
+            CornerRadius = new CornerRadius(10), Padding = new Thickness(10, 4, 10, 4),
+            Background = new SolidColorBrush(Config.HasPin ? Color.FromArgb(0x30, 0x30, 0xD1, 0x58) : Color.FromArgb(0x30, 0xFF, 0xB0, 0x20)),
+            Child = new TextBlock { Text = Config.HasPin ? "Aktiv" : "Keine PIN", Foreground = Brushes.White, FontSize = 12, FontWeight = FontWeights.SemiBold }
+        };
+        var pinRows = new List<UIElement>
+        {
+            Row("PIN", Config.HasPin ? $"Eingerichtet ({s.PinLength} Ziffern)" : "Lege eine PIN fest, damit der Sperrbildschirm aktiv wird.", status, "")
+        };
+        if (Config.HasPin) pinRows.Add(Row("Aktuelle PIN", null, current));
+        pinRows.Add(Row(Config.HasPin ? "Neue PIN" : "PIN", "4–12 Ziffern", pin1));
+        pinRows.Add(Row("PIN bestätigen", null, pin2));
+        pinRows.Add(Row("", null, Buttons(Config.HasPin ? new FrameworkElement[] { remove, save } : new FrameworkElement[] { save }), content: msg));
+        p.Children.Add(Card(pinRows.ToArray()));
+
+        var wall = Input(s.WallpaperPath ?? "", v => s.WallpaperPath = string.IsNullOrWhiteSpace(v) ? null : v.Trim(), 220);
+        p.Children.Add(Card(
+            Row("Beim Start sperren", null, Toggle(s.LockOnStart, v => s.LockOnStart = v), ""),
+            Row("Nach dem Standby sperren", null, Toggle(s.LockOnResume, v => s.LockOnResume = v), ""),
+            Row("Automatisch sperren", "Nach Inaktivität – nicht, während ein Spiel oder Video im Vollbild läuft",
+                SliderBox(0, 60, s.AutoLockMinutes, v => v < 1 ? "aus" : $"{v:0} min", v => s.AutoLockMinutes = (int)v, snap: 1), ""),
+            Row("Hintergrund", "Leer = dein Windows-Hintergrund", Buttons(wall, Btn("…", () =>
+            {
+                var d = new OpenFileDialog { Filter = "Bilder|*.jpg;*.jpeg;*.png;*.bmp;*.webp|Alle Dateien|*.*" };
+                if (d.ShowDialog(this) == true) wall.Text = d.FileName;
+            })), ""),
+            Row("Ausprobieren", Config.HasPin ? "Sperrt sofort" : "Erst eine PIN festlegen", Btn("Jetzt sperren", () => { SaveNow(); App.Current.Lock(); }), "")));
+        return p;
     }
 
-    static string? Empty(string s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+    FrameworkElement BootPage()
+    {
+        var p = Page("Start-Animation", "Wird beim Start von NovaShell gezeigt. Eine Taste oder ein Klick überspringt sie.");
+        var s = Config.Current;
+        var video = Input(s.BootVideoPath ?? "", v => s.BootVideoPath = string.IsNullOrWhiteSpace(v) ? null : v.Trim(), 220);
+        p.Children.Add(Card(
+            Row("Start-Animation abspielen", null, Toggle(s.BootAnimation, v => s.BootAnimation = v), ""),
+            Row("Name", "Großer Schriftzug in der Animation", Input(s.Title, v => s.Title = v.Trim().Length > 0 ? v.Trim() : "NovaShell"), ""),
+            Row("Untertitel", "{user} wird durch deinen Namen ersetzt", Input(s.BootSubtitle, v => s.BootSubtitle = v), ""),
+            Row("Eigenes Video", "Optional: .mp4 / .wmv statt der eingebauten Animation", Buttons(video, Btn("…", () =>
+            {
+                var d = new OpenFileDialog { Filter = "Videos|*.mp4;*.wmv;*.avi;*.mov|Alle Dateien|*.*" };
+                if (d.ShowDialog(this) == true) video.Text = d.FileName;
+            })), ""),
+            Row("Vorschau", null, Btn("Abspielen", () => { SaveNow(); App.Current.PlayBoot(null); }, accent: true), "")));
+        return p;
+    }
+
+    FrameworkElement SystemPage()
+    {
+        var p = Page("System", "Autostart, Tastenkürzel und Wartung.");
+        var s = Config.Current;
+
+        p.Children.Add(Card(
+            Row("Mit Windows starten", "NovaShell startet automatisch nach der Anmeldung",
+                Toggle(Autostart.IsEnabled, v => { try { Autostart.Set(v); } catch (Exception ex) { Config.Log(ex); } }), ""),
+            Row("Windows-Taste öffnet NovaShell-Start", "Kombinationen wie Win+E oder Win+D funktionieren weiterhin",
+                Toggle(s.WinKeyOpensLauncher, v => s.WinKeyOpensLauncher = v), "")));
+
+        p.Children.Add(Section("Tastenkürzel"));
+        p.Children.Add(Card(
+            Row("Sperren", null, Kbd("Strg", "Alt", "L"), ""),
+            Row("Startmenü", null, Kbd("Strg", "Alt", "Leertaste"), "")));
+
+        p.Children.Add(Section("Wartung"));
+        p.Children.Add(Card(
+            Row("Einstellungsordner", Config.Dir, Btn("Öffnen", () => Process.Start(new ProcessStartInfo(Config.Dir) { UseShellExecute = true })?.Dispose()), ""),
+            Row("Alles zurücksetzen", "Setzt alle Einstellungen inklusive PIN und Positionen zurück", Btn("Zurücksetzen", () =>
+            {
+                if (MessageBox.Show(this, "Wirklich alle NovaShell-Einstellungen zurücksetzen?", "NovaShell",
+                        MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+                Config.ResetAll();
+                Theme.Apply(Config.Current.Accent);
+                App.Current.ApplySettings();
+                ShowPage("system");
+            }), ""),
+            Row("NovaShell beenden", "Entfernt alle Widgets bis zum nächsten Start", Btn("Beenden", () => { SaveNow(); App.Current.Quit(); }), "")));
+        return p;
+    }
+
+    // =====================================================================
+    //  Bausteine
+    // =====================================================================
+    static Brush Subtle => (Brush)Application.Current.Resources["SubtleTextBrush"];
+
+    static StackPanel Page(string title, string subtitle)
+    {
+        var p = new StackPanel();
+        p.Children.Add(new TextBlock { Text = title, FontSize = 30, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, Margin = new Thickness(0, 0, 0, 6) });
+        p.Children.Add(new TextBlock { Text = subtitle, FontSize = 13.5, Foreground = Subtle, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 24) });
+        return p;
+    }
+
+    static TextBlock Section(string text)
+    {
+        var t = new TextBlock { Text = text.ToUpper(), FontSize = 11.5, FontWeight = FontWeights.Bold, Margin = new Thickness(4, 14, 0, 10) };
+        t.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+        return t;
+    }
+
+    static Border Card(params UIElement[] rows)
+    {
+        var sp = new StackPanel();
+        for (int i = 0; i < rows.Length; i++)
+        {
+            if (i > 0 && rows[i] is not WrapPanel && rows[i - 1] is not WrapPanel)
+                sp.Children.Add(new Rectangle { Height = 1, Fill = new SolidColorBrush(Color.FromArgb(0x0F, 255, 255, 255)) });
+            sp.Children.Add(rows[i]);
+        }
+        return new Border
+        {
+            Background = new SolidColorBrush(Color.FromRgb(0x16, 0x16, 0x1D)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x12, 255, 255, 255)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(14),
+            Padding = new Thickness(20, 4, 20, 4),
+            Margin = new Thickness(0, 0, 0, 14),
+            Child = sp
+        };
+    }
+
+    static FrameworkElement Row(string title, string? desc, UIElement? control, string? glyph = null, UIElement? content = null)
+    {
+        var g = new Grid { MinHeight = 58, Margin = new Thickness(0, 6, 0, 6) };
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.ColumnDefinitions.Add(new ColumnDefinition());
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        if (glyph != null)
+        {
+            var ic = new Border
+            {
+                Width = 36, Height = 36, CornerRadius = new CornerRadius(10), Margin = new Thickness(0, 0, 14, 0), VerticalAlignment = VerticalAlignment.Center,
+                Background = new SolidColorBrush(Color.FromArgb(0x10, 255, 255, 255)),
+                Child = new TextBlock { Text = glyph, FontFamily = (FontFamily)Application.Current.Resources["IconFont"], FontSize = 16, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
+            };
+            ((TextBlock)ic.Child).SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+            g.Children.Add(ic);
+        }
+
+        var left = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        if (title.Length > 0) left.Children.Add(new TextBlock { Text = title, FontSize = 14.5, Foreground = Brushes.White });
+        if (!string.IsNullOrEmpty(desc))
+            left.Children.Add(new TextBlock { Text = desc, FontSize = 12, Foreground = Subtle, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) });
+        if (content != null) left.Children.Add(content);
+        Grid.SetColumn(left, 1);
+        g.Children.Add(left);
+
+        if (control is FrameworkElement fe)
+        {
+            fe.VerticalAlignment = VerticalAlignment.Center;
+            fe.Margin = new Thickness(20, 0, 0, 0);
+            Grid.SetColumn(fe, 2);
+            g.Children.Add(fe);
+        }
+        return g;
+    }
+
+    CheckBox Toggle(bool value, Action<bool> set)
+    {
+        var c = new CheckBox { IsChecked = value, Margin = new Thickness(0) };
+        c.Checked += (_, _) => { set(true); Changed(); };
+        c.Unchecked += (_, _) => { set(false); Changed(); };
+        return c;
+    }
+
+    FrameworkElement SliderBox(double min, double max, double value, Func<double, string> fmt, Action<double> set, double snap = 0)
+    {
+        var s = new Slider { Minimum = min, Maximum = max, Value = Math.Clamp(value, min, max), Width = 220 };
+        if (snap > 0) { s.TickFrequency = snap; s.IsSnapToTickEnabled = true; }
+        var lbl = new TextBlock { Text = fmt(s.Value), Width = 58, TextAlignment = TextAlignment.Right, Foreground = Subtle, FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+        s.ValueChanged += (_, e) => { lbl.Text = fmt(e.NewValue); set(e.NewValue); Changed(); };
+        return new StackPanel { Orientation = Orientation.Horizontal, Children = { s, lbl } };
+    }
+
+    TextBox Input(string value, Action<string> set, double width = 260)
+    {
+        var t = new TextBox { Text = value, Width = width };
+        t.TextChanged += (_, _) => { set(t.Text); Changed(); };
+        return t;
+    }
+
+    static Button Btn(string text, Action click, bool accent = false)
+    {
+        var b = new Button { Content = text, Style = (Style)Application.Current.FindResource(accent ? "AccentButton" : "FlatButton"), Padding = new Thickness(16, 8, 16, 8) };
+        b.Click += (_, _) => click();
+        return b;
+    }
+
+    static Button IconBtn(string glyph, string tip, Action click)
+    {
+        var b = new Button { Content = glyph, ToolTip = tip, Style = (Style)Application.Current.FindResource("IconButton"), Width = 34, Height = 34, FontSize = 13 };
+        b.Click += (_, _) => click();
+        return b;
+    }
+
+    static StackPanel Buttons(params FrameworkElement[] items)
+    {
+        var sp = new StackPanel { Orientation = Orientation.Horizontal };
+        for (int i = 0; i < items.Length; i++)
+        {
+            items[i].Margin = new Thickness(i == 0 ? 0 : 8, 0, 0, 0);
+            sp.Children.Add(items[i]);
+        }
+        return sp;
+    }
+
+    static StackPanel Kbd(params string[] keys)
+    {
+        var sp = new StackPanel { Orientation = Orientation.Horizontal };
+        foreach (var k in keys)
+            sp.Children.Add(new Border
+            {
+                CornerRadius = new CornerRadius(6), Padding = new Thickness(10, 4, 10, 5), Margin = new Thickness(6, 0, 0, 0),
+                Background = new SolidColorBrush(Color.FromArgb(0x16, 255, 255, 255)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(0x26, 255, 255, 255)), BorderThickness = new Thickness(1, 1, 1, 2),
+                Child = new TextBlock { Text = k, Foreground = Brushes.White, FontSize = 12.5 }
+            });
+        return sp;
+    }
+
+    static DataTemplate AppTemplate()
+    {
+        var panel = new FrameworkElementFactory(typeof(StackPanel));
+        panel.SetValue(StackPanel.OrientationProperty, Orientation.Horizontal);
+        var img = new FrameworkElementFactory(typeof(Image));
+        img.SetBinding(Image.SourceProperty, new System.Windows.Data.Binding("Icon"));
+        img.SetValue(WidthProperty, 24.0);
+        img.SetValue(HeightProperty, 24.0);
+        var txt = new FrameworkElementFactory(typeof(TextBlock));
+        txt.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding("Name"));
+        txt.SetValue(TextBlock.ForegroundProperty, Brushes.White);
+        txt.SetValue(TextBlock.FontSizeProperty, 13.5);
+        txt.SetValue(MarginProperty, new Thickness(12, 0, 0, 0));
+        txt.SetValue(VerticalAlignmentProperty, VerticalAlignment.Center);
+        panel.AppendChild(img);
+        panel.AppendChild(txt);
+        return new DataTemplate { VisualTree = panel };
+    }
 }

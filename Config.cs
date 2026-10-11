@@ -17,40 +17,87 @@ public sealed class DockItem
     public string? Args { get; set; }
 }
 
+/// <summary>Gemeinsame Einstellungen jedes Desktop-Widgets.</summary>
+public sealed class WidgetConfig
+{
+    public bool Enabled { get; set; } = true;
+    public double? X { get; set; }
+    public double? Y { get; set; }
+    public double Scale { get; set; } = 1.0;
+    public double Opacity { get; set; } = 1.0;
+}
+
 public sealed class ShellSettings
 {
-    public string Title { get; set; } = "NovaShell";
-    public string Accent { get; set; } = "#7C5CFF";
+    public int Version { get; set; }
 
+    // Aussehen
+    public string Title { get; set; } = "NovaShell";
+    public string Accent { get; set; } = "#38C6F4";
+    public string Font { get; set; } = "Segoe UI";
+
+    // Desktop-Widgets
+    public Dictionary<string, WidgetConfig> Widgets { get; set; } = new();
+    public string LabelText { get; set; } = "KANSO / SAKURA NIGHT";
+    public bool Clock24h { get; set; } = true;
+    public bool ClockShowSeconds { get; set; }
+    public double VisualizerSensitivity { get; set; } = 1.0;
+    public int VisualizerPoints { get; set; } = 110;
+    public double VisualizerWidth { get; set; } = 300;
+    public bool DockShowStart { get; set; }
+
+    // Start-Animation
     public bool BootAnimation { get; set; } = true;
     public string? BootVideoPath { get; set; }
+    public string BootSubtitle { get; set; } = "Willkommen zurück, {user}";
 
+    // Sperrbildschirm
     public bool LockOnStart { get; set; } = true;
     public bool LockOnResume { get; set; } = true;
     public int AutoLockMinutes { get; set; } = 10;
     public string? WallpaperPath { get; set; }
-
-    public bool DockEnabled { get; set; } = true;
-    public bool WinKeyOpensLauncher { get; set; }
-
     public string? PinHash { get; set; }
     public string? PinSalt { get; set; }
     public int PinLength { get; set; }
 
+    // System
+    public bool WinKeyOpensLauncher { get; set; }
+
     public List<DockItem> DockItems { get; set; } = DefaultDockItems();
 
-    public static List<DockItem> DefaultDockItems() =>
-    [
-        new() { Name = "Explorer", Path = @"%WINDIR%\explorer.exe" },
-        new() { Name = "Edge", Path = @"shell:AppsFolder\MSEdge" },
-        new() { Name = "Terminal", Path = @"shell:AppsFolder\Microsoft.WindowsTerminal_8wekyb3d8bbwe!App" },
-        new() { Name = "Einstellungen", Path = @"shell:AppsFolder\windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel" },
-        new() { Name = "Task-Manager", Path = @"%WINDIR%\System32\Taskmgr.exe" },
-    ];
+    public WidgetConfig Widget(string key)
+    {
+        if (!Widgets.TryGetValue(key, out var w)) Widgets[key] = w = new WidgetConfig();
+        return w;
+    }
+
+    /// <summary>Beim ersten Start: die an die Taskleiste angehefteten Apps übernehmen.</summary>
+    public static List<DockItem> DefaultDockItems()
+    {
+        var list = new List<DockItem>();
+        try
+        {
+            var pins = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                @"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");
+            if (Directory.Exists(pins))
+                list.AddRange(Directory.EnumerateFiles(pins, "*.lnk").Select(f => new DockItem
+                {
+                    Name = System.IO.Path.GetFileNameWithoutExtension(f),
+                    Path = f
+                }));
+        }
+        catch { }
+        if (list.Count == 0)
+            list.Add(new DockItem { Name = "Explorer", Path = @"%WINDIR%\explorer.exe" });
+        list.Add(new DockItem { Name = "Einstellungen", Path = @"shell:AppsFolder\windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel" });
+        return list;
+    }
 }
 
 public static class Config
 {
+    public const int CurrentVersion = 2;
+
     public static string Dir { get; } =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "NovaShell");
 
@@ -73,6 +120,23 @@ public static class Config
             Current = new();
         }
         Current.DockItems ??= ShellSettings.DefaultDockItems();
+        Current.Widgets ??= new();
+
+        if (Current.Version < CurrentVersion)
+        {
+            // Alte Standard-Dock-Apps durch die echten Taskleisten-Apps ersetzen
+            if (Current.DockItems.Count == 5 && Current.DockItems[1].Path == @"shell:AppsFolder\MSEdge")
+                Current.DockItems = ShellSettings.DefaultDockItems();
+            if (Current.Accent == "#7C5CFF") Current.Accent = "#38C6F4";
+            Current.Version = CurrentVersion;
+            try { Save(); } catch { }
+        }
+    }
+
+    public static void ResetAll()
+    {
+        Current = new ShellSettings { Version = CurrentVersion };
+        Save();
     }
 
     public static void Save()
@@ -94,6 +158,12 @@ public static class Config
         Current.PinSalt = Convert.ToBase64String(salt);
         Current.PinHash = Convert.ToBase64String(Hash(pin, salt));
         Current.PinLength = pin.Length;
+    }
+
+    public static void RemovePin()
+    {
+        Current.PinHash = Current.PinSalt = null;
+        Current.PinLength = 0;
     }
 
     public static bool VerifyPin(string pin)

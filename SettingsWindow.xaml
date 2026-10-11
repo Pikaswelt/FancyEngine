@@ -1,93 +1,68 @@
 <Window x:Class="NovaShell.SettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="NovaShell – Einstellungen" Width="560" Height="760" MinWidth="460" MinHeight="500"
-        WindowStartupLocation="CenterScreen" Background="{StaticResource WindowBrush}">
-  <Window.Resources>
-    <Style x:Key="H" TargetType="TextBlock">
-      <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
-      <Setter Property="FontSize" Value="13"/>
-      <Setter Property="FontWeight" Value="SemiBold"/>
-      <Setter Property="Margin" Value="0,22,0,8"/>
-    </Style>
-    <Style x:Key="L" TargetType="TextBlock">
-      <Setter Property="Foreground" Value="{StaticResource SubtleTextBrush}"/>
-      <Setter Property="FontSize" Value="12"/>
-      <Setter Property="Margin" Value="0,8,0,4"/>
-    </Style>
-  </Window.Resources>
+        Title="NovaShell" Width="1020" Height="700" MinWidth="820" MinHeight="520"
+        WindowStartupLocation="CenterScreen" WindowStyle="None" ResizeMode="CanResize"
+        Background="#0E0E13" UseLayoutRounding="True">
+  <WindowChrome.WindowChrome>
+    <WindowChrome CaptionHeight="48" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False"/>
+  </WindowChrome.WindowChrome>
 
   <Grid>
-    <Grid.RowDefinitions>
-      <RowDefinition Height="*"/>
-      <RowDefinition Height="Auto"/>
-    </Grid.RowDefinitions>
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="248"/>
+      <ColumnDefinition Width="*"/>
+    </Grid.ColumnDefinitions>
 
-    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-      <StackPanel Margin="28,18,28,18">
-        <TextBlock Text="NovaShell" FontSize="28" FontWeight="SemiBold" Foreground="White"/>
-        <TextBlock Text="Deine eigene Windows-Oberfläche" Foreground="{StaticResource SubtleTextBrush}" FontSize="13"/>
+    <!-- Seitenleiste -->
+    <Border Background="#121218" BorderBrush="#14FFFFFF" BorderThickness="0,0,1,0">
+      <Grid Margin="16,20,16,16">
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto"/>
+          <RowDefinition Height="*"/>
+          <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
 
-        <Border x:Name="FirstRunBanner" Margin="0,16,0,0" Padding="14,10" CornerRadius="10" Background="{DynamicResource AccentSoftBrush}">
-          <TextBlock TextWrapping="Wrap" Foreground="White" FontSize="13"
-                     Text="Willkommen! Lege unten eine PIN fest – erst dann ist der Sperrbildschirm aktiv."/>
-        </Border>
-
-        <TextBlock Style="{StaticResource H}" Text="AUSSEHEN"/>
-        <TextBlock Style="{StaticResource L}" Text="Name (Boot-Animation &amp; Sperrbildschirm)"/>
-        <TextBox x:Name="TitleBox"/>
-        <TextBlock Style="{StaticResource L}" Text="Akzentfarbe"/>
-        <WrapPanel x:Name="Swatches" Margin="0,2,0,6"/>
-        <TextBox x:Name="AccentBox" TextChanged="AccentBox_TextChanged"/>
-        <TextBlock Style="{StaticResource L}" Text="Hintergrund Sperrbildschirm (leer = Windows-Hintergrund)"/>
-        <Grid>
-          <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-          <TextBox x:Name="WallpaperBox"/>
-          <Button Grid.Column="1" Style="{StaticResource FlatButton}" Content="Durchsuchen" Margin="8,0,0,0" Click="BrowseWallpaper_Click"/>
-        </Grid>
-
-        <TextBlock Style="{StaticResource H}" Text="START"/>
-        <CheckBox x:Name="AutostartToggle" Content="Mit Windows starten"/>
-        <CheckBox x:Name="BootToggle" Content="Start-Animation abspielen"/>
-        <TextBlock Style="{StaticResource L}" Text="Eigenes Start-Video (.mp4/.wmv, leer = eingebaute Animation)"/>
-        <Grid>
-          <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-          <TextBox x:Name="VideoBox"/>
-          <Button Grid.Column="1" Style="{StaticResource FlatButton}" Content="Durchsuchen" Margin="8,0,0,0" Click="BrowseVideo_Click"/>
-        </Grid>
-        <Button Style="{StaticResource FlatButton}" Content="Animation jetzt testen" HorizontalAlignment="Left" Margin="0,10,0,0" Click="TestBoot_Click"/>
-
-        <TextBlock Style="{StaticResource H}" Text="SPERRBILDSCHIRM &amp; PIN"/>
-        <CheckBox x:Name="LockStartToggle" Content="Beim Start sperren"/>
-        <CheckBox x:Name="ResumeToggle" Content="Nach Standby sperren"/>
-        <TextBlock Style="{StaticResource L}" Text="Automatisch sperren nach … Minuten Inaktivität (0 = aus)"/>
-        <TextBox x:Name="AutoLockBox" Width="120" HorizontalAlignment="Left"/>
-
-        <StackPanel x:Name="CurrentPinRow">
-          <TextBlock Style="{StaticResource L}" Text="Aktuelle PIN (nur zum Ändern nötig)"/>
-          <PasswordBox x:Name="CurrentPin" MaxLength="12"/>
+        <StackPanel Orientation="Horizontal" Margin="6,0,0,26">
+          <Border Width="38" Height="38" CornerRadius="11" Background="{DynamicResource AccentBrush}">
+            <TextBlock Text="N" Foreground="White" FontSize="19" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Border>
+          <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
+            <TextBlock Text="NovaShell" Foreground="White" FontSize="17" FontWeight="SemiBold"/>
+            <TextBlock Text="Desktop Experience" Foreground="{StaticResource SubtleTextBrush}" FontSize="11.5"/>
+          </StackPanel>
         </StackPanel>
-        <TextBlock Style="{StaticResource L}" Text="Neue PIN (4–12 Ziffern, leer = unverändert)"/>
-        <PasswordBox x:Name="NewPin" MaxLength="12"/>
-        <TextBlock Style="{StaticResource L}" Text="Neue PIN bestätigen"/>
-        <PasswordBox x:Name="ConfirmPin" MaxLength="12"/>
 
-        <TextBlock Style="{StaticResource H}" Text="DOCK &amp; STARTMENÜ"/>
-        <CheckBox x:Name="DockToggle" Content="Dock anzeigen"/>
-        <CheckBox x:Name="WinKeyToggle" Content="Windows-Taste öffnet das NovaShell-Startmenü"/>
-        <TextBlock Foreground="{StaticResource SubtleTextBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0"
-                   Text="Tastenkürzel: Strg+Alt+L sperren · Strg+Alt+Leertaste Startmenü. Apps im Startmenü per Rechtsklick ans Dock heften."/>
-      </StackPanel>
-    </ScrollViewer>
+        <StackPanel x:Name="Nav" Grid.Row="1" WindowChrome.IsHitTestVisibleInChrome="True"/>
 
-    <Border Grid.Row="1" Background="#0DFFFFFF" Padding="28,14">
-      <Grid>
-        <TextBlock x:Name="ErrorText" Foreground="#FFFF6B6B" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,200,0"/>
-        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-          <Button Style="{StaticResource FlatButton}" Content="Abbrechen" Click="Cancel_Click"/>
-          <Button Style="{StaticResource AccentButton}" Content="Speichern" Margin="10,0,0,0" Click="Save_Click" IsDefault="True"/>
+        <StackPanel Grid.Row="2" WindowChrome.IsHitTestVisibleInChrome="True">
+          <Button x:Name="EditButton" Style="{StaticResource AccentButton}" Click="Edit_Click" Padding="12,10">
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Text="&#xE7C2;" FontFamily="{StaticResource IconFont}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+              <TextBlock x:Name="EditButtonText" Text="Widgets anordnen"/>
+            </StackPanel>
+          </Button>
+          <TextBlock Text="v0.2 · Änderungen werden sofort gespeichert" Foreground="#66FFFFFF" FontSize="11"
+                     HorizontalAlignment="Center" Margin="0,12,0,0"/>
         </StackPanel>
       </Grid>
     </Border>
+
+    <!-- Inhalt -->
+    <Grid Grid.Column="1">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="48"/>
+        <RowDefinition Height="*"/>
+      </Grid.RowDefinitions>
+
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" WindowChrome.IsHitTestVisibleInChrome="True">
+        <Button Style="{StaticResource IconButton}" Content="&#xE921;" FontSize="10" Width="46" Height="34" Click="Min_Click"/>
+        <Button Style="{StaticResource IconButton}" Content="&#xE8BB;" FontSize="10" Width="46" Height="34" Margin="0,0,6,0" Click="Close_Click"/>
+      </StackPanel>
+
+      <ScrollViewer x:Name="Scroller" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <ContentControl x:Name="PageHost" Margin="40,0,40,32" MaxWidth="780" HorizontalAlignment="Stretch" Focusable="False"/>
+      </ScrollViewer>
+    </Grid>
   </Grid>
 </Window>

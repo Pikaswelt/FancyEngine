@@ -69,8 +69,10 @@ public partial class LockWindow : Window
     void UpdateClock()
     {
         var now = DateTime.Now;
-        TimeText.Text = now.ToString("HH:mm");
-        DateText.Text = now.ToString("dddd, d. MMMM");
+        DayText.FontFamily = TimeText.FontFamily = DateText.FontFamily = Txt.Font;
+        DayText.Text = Txt.Spaced(now.ToString("dddd").ToUpper(), "  ");
+        TimeText.Text = now.ToString(Config.Current.Clock24h ? "HH:mm" : "h:mm");
+        DateText.Text = Txt.Spaced(now.ToString("d. MMMM yyyy").ToUpper());
         // Nur einmal pro Minute aufwachen statt jede Sekunde
         _clock.Interval = TimeSpan.FromSeconds(60 - now.Second) + TimeSpan.FromMilliseconds(50);
         _clock.Start();

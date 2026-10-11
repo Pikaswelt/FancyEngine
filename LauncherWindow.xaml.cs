@@ -29,7 +29,7 @@ public partial class LauncherWindow : Window
     {
         var wa = SystemParameters.WorkArea;
         Left = wa.Left + (wa.Width - Width) / 2;
-        Top = wa.Bottom - Height;
+        Top = wa.Bottom - Height - 64; // über dem Dock
 
         int h = DateTime.Now.Hour;
         var greet = h < 5 ? "Gute Nacht" : h < 11 ? "Guten Morgen" : h < 18 ? "Guten Tag" : "Guten Abend";

@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Interop;
+using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using SD = System.Drawing;
@@ -16,20 +18,33 @@ public partial class App : Application
     public static new App Current => (App)Application.Current;
     public static bool Exiting { get; private set; }
 
+    /// <summary>Alle Desktop-Widgets: Schlüssel, Anzeigename, Erzeugung.</summary>
+    public static readonly (string Key, string Name, Func<WidgetWindow> Create)[] WidgetTypes =
+    [
+        ("label", "Label oben links", () => new LabelWidget()),
+        ("clock", "Uhr & Datum", () => new ClockWidget()),
+        ("calendar", "Kalender", () => new CalendarWidget()),
+        ("visualizer", "Audio-Welle", () => new VisualizerWidget()),
+        ("dock", "Dock", () => new DockWidget()),
+    ];
+
     Mutex? _mutex;
     bool _ownsMutex;
     WF.NotifyIcon? _tray;
-    DockWindow? _dock;
+    WF.ToolStripMenuItem? _editItem;
+    readonly Dictionary<string, WidgetWindow> _widgets = new();
     LauncherWindow? _launcher;
     LockWindow? _lock;
     readonly List<Window> _blackouts = new();
     SettingsWindow? _settings;
+    Window? _editBar;
     KeyboardHook? _kb;
     HwndSource? _msg;
     readonly DispatcherTimer _idleTimer = new() { Interval = TimeSpan.FromSeconds(15) };
     bool _booting;
 
     public bool IsLocked => _lock != null;
+    public bool EditMode { get; private set; }
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -51,6 +66,15 @@ public partial class App : Application
         _idleTimer.Tick += (_, _) => CheckIdle();
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
 
+        int pv = Array.IndexOf(e.Args, "--preview");
+        if (pv >= 0 && pv + 1 < e.Args.Length)
+        {
+            ApplySettings();
+            OpenSettings();
+            Preview.Run(e.Args[pv + 1], () => _widgets.Values.ToArray(), _settings!);
+            return;
+        }
+
         bool skipBoot = e.Args.Contains("--no-boot");
         if (Config.Current.BootAnimation && !skipBoot) PlayBoot(AfterBoot);
         else AfterBoot();
@@ -60,18 +84,32 @@ public partial class App : Application
     {
         ApplySettings();
         if (Config.Current.LockOnStart) Lock();
-        if (!Config.HasPin) OpenSettings(firstRun: true);
-        _ = AppIndex.GetAsync(); // App-Liste vorwärmen, damit das Startmenü sofort da ist
+        if (!Config.HasPin && Config.Current.LockOnStart) OpenSettings(page: "lock");
+        _ = AppIndex.GetAsync(); // App-Liste vorwärmen
         Dispatcher.BeginInvoke(Native.TrimMemory, DispatcherPriority.ApplicationIdle);
     }
 
-    /// <summary>Übernimmt geänderte Einstellungen ohne Neustart.</summary>
+    /// <summary>Übernimmt geänderte Einstellungen sofort, ohne Neustart.</summary>
     public void ApplySettings()
     {
         var s = Config.Current;
-        if (s.DockEnabled && _dock == null) { _dock = new DockWindow(); _dock.Show(); }
-        else if (!s.DockEnabled && _dock != null) { _dock.Close(); _dock = null; }
-        _dock?.Refresh();
+        foreach (var (key, _, create) in WidgetTypes)
+        {
+            bool on = s.Widget(key).Enabled;
+            _widgets.TryGetValue(key, out var w);
+            if (on && w == null)
+            {
+                w = create();
+                _widgets[key] = w;
+                w.Show();
+            }
+            else if (!on && w != null)
+            {
+                w.Close();
+                _widgets.Remove(key);
+            }
+            else w?.ApplyConfig();
+        }
 
         _kb!.WinOpensLauncher = s.WinKeyOpensLauncher;
         _kb.Update();
@@ -82,11 +120,71 @@ public partial class App : Application
         UpdateTrayIcon();
     }
 
+    // ---------- Widgets anordnen ----------
+    public void SetEditMode(bool on)
+    {
+        if (EditMode == on) return;
+        EditMode = on;
+        foreach (var w in _widgets.Values) w.UpdateEditVisual();
+        if (_editItem != null) _editItem.Checked = on;
+        if (on) ShowEditBar();
+        else { _editBar?.Close(); _editBar = null; }
+        _settings?.SyncEditMode();
+    }
+
+    public void ResetWidgetPositions()
+    {
+        foreach (var c in Config.Current.Widgets.Values) c.X = c.Y = null;
+        Config.Save();
+        ApplySettings();
+    }
+
+    void ShowEditBar()
+    {
+        var done = new Button { Content = "Fertig", Style = (Style)FindResource("AccentButton"), Padding = new Thickness(18, 6, 18, 6), Margin = new Thickness(16, 0, 0, 0) };
+        done.Click += (_, _) => SetEditMode(false);
+        var reset = new Button { Content = "Zurücksetzen", Style = (Style)FindResource("FlatButton"), Padding = new Thickness(14, 6, 14, 6), Margin = new Thickness(8, 0, 0, 0) };
+        reset.Click += (_, _) => ResetWidgetPositions();
+        var bar = new Border
+        {
+            CornerRadius = new CornerRadius(14),
+            Background = (Brush)FindResource("GlassStrongBrush"),
+            BorderBrush = (Brush)FindResource("GlassBorderBrush"),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(18, 10, 10, 10),
+            Margin = new Thickness(0, 16, 0, 0),
+            Child = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Children =
+                {
+                    new TextBlock { Text = "", FontFamily = (FontFamily)FindResource("IconFont"), Foreground = (Brush)FindResource("AccentBrush"), FontSize = 16, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) },
+                    new TextBlock { Text = "Widgets anordnen – einfach an die gewünschte Stelle ziehen", Foreground = Brushes.White, FontSize = 13, VerticalAlignment = VerticalAlignment.Center },
+                    reset, done
+                }
+            }
+        };
+        _editBar = new Window
+        {
+            WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.Transparent,
+            ShowInTaskbar = false, Topmost = true, ResizeMode = ResizeMode.NoResize,
+            SizeToContent = SizeToContent.WidthAndHeight, Content = bar, ShowActivated = false
+        };
+        _editBar.Loaded += (_, _) =>
+        {
+            var wa = SystemParameters.WorkArea;
+            _editBar.Left = wa.Left + (wa.Width - _editBar.ActualWidth) / 2;
+            _editBar.Top = wa.Top;
+        };
+        _editBar.Show();
+    }
+
     // ---------- Sperren ----------
     public void Lock()
     {
         if (_lock != null || _booting || !Config.HasPin) return;
         _launcher?.Hide();
+        SetEditMode(false);
 
         foreach (var scr in WF.Screen.AllScreens.Where(s => !s.Primary))
         {
@@ -118,7 +216,7 @@ public partial class App : Application
     {
         var mins = Config.Current.AutoLockMinutes;
         if (mins <= 0 || IsLocked || _booting) return;
-        if (_dock?.FullscreenAppActive == true) return; // z. B. Film im Vollbild
+        if (DesktopLayer.ForegroundIsFullscreen()) return; // z. B. Film oder Spiel
         if (Native.IdleTime() >= TimeSpan.FromMinutes(mins)) Lock();
     }
 
@@ -159,26 +257,30 @@ public partial class App : Application
         if (items.Any(i => string.Equals(i.Path, target, StringComparison.OrdinalIgnoreCase))) return;
         items.Add(new DockItem { Name = name, Path = target });
         Config.Save();
-        _dock?.Refresh();
+        ApplySettings();
+        _settings?.RefreshDockPage();
     }
 
     public void UnpinFromDock(DockItem item)
     {
         Config.Current.DockItems.Remove(item);
         Config.Save();
-        _dock?.Refresh();
+        ApplySettings();
+        _settings?.RefreshDockPage();
     }
 
-    public void OpenSettings(bool firstRun = false)
+    public void OpenSettings(string? page = null)
     {
         if (IsLocked) return;
         if (_settings == null)
         {
-            _settings = new SettingsWindow(firstRun);
-            _settings.Closed += (_, _) => _settings = null;
+            _settings = new SettingsWindow();
+            _settings.Closed += (_, _) => { _settings = null; Dispatcher.BeginInvoke(Native.TrimMemory, DispatcherPriority.ApplicationIdle); };
             _settings.Show();
         }
-        _settings.Activate();
+        if (page != null) _settings.ShowPage(page);
+        if (_settings.WindowState == WindowState.Minimized) _settings.WindowState = WindowState.Normal;
+        Native.ForceForeground(_settings);
     }
 
     // ---------- Hotkeys (Strg+Alt+L sperren, Strg+Alt+Leertaste Startmenü) ----------
@@ -205,10 +307,12 @@ public partial class App : Application
     void CreateTray()
     {
         var menu = new WF.ContextMenuStrip();
+        menu.Items.Add("Einstellungen", null, (_, _) => OpenSettings());
+        _editItem = new WF.ToolStripMenuItem("Widgets anordnen", null, (_, _) => SetEditMode(!EditMode));
+        menu.Items.Add(_editItem);
         menu.Items.Add("Startmenü öffnen   (Strg+Alt+Leertaste)", null, (_, _) => ToggleLauncher());
         menu.Items.Add("Jetzt sperren   (Strg+Alt+L)", null, (_, _) => Lock());
-        menu.Items.Add("Boot-Animation abspielen", null, (_, _) => PlayBoot(null));
-        menu.Items.Add("Einstellungen", null, (_, _) => OpenSettings());
+        menu.Items.Add("Start-Animation abspielen", null, (_, _) => PlayBoot(null));
         menu.Items.Add(new WF.ToolStripSeparator());
         menu.Items.Add("Beenden", null, (_, _) => Quit());
         menu.Opening += (_, e) => e.Cancel = IsLocked;
@@ -256,6 +360,8 @@ public partial class App : Application
     {
         Exiting = true;
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+        AudioMonitor.Instance.Stop();
+        DesktopLayer.Shutdown();
         _kb?.Dispose();
         if (_msg != null)
         {
@@ -263,7 +369,6 @@ public partial class App : Application
             Native.UnregisterHotKey(_msg.Handle, 2);
             _msg.Dispose();
         }
-        _dock?.UnregisterBar();
         if (_tray != null) { _tray.Visible = false; _tray.Dispose(); }
         if (_ownsMutex) _mutex?.ReleaseMutex();
         base.OnExit(e);

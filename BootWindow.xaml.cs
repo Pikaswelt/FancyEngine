@@ -1,33 +1,56 @@
 using System;
 using System.IO;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
-using System.Windows.Threading;
 using WF = System.Windows.Forms;
 
 namespace NovaShell;
 
-/// <summary>Start-Animation (eigenes Video oder eingebaute Animation). Taste/Klick überspringt.</summary>
+/// <summary>
+/// Start-Animation: eine Leuchtlinie wächst aus der Mitte, wird zur Welle,
+/// der Name baut sich Buchstabe für Buchstabe auf. Oder ein eigenes Video.
+/// </summary>
 public partial class BootWindow : Window
 {
-    bool _finishing;
-    readonly DispatcherTimer _end = new() { Interval = TimeSpan.FromSeconds(3.6) };
+    const double Duration = 3.6;
+    bool _finishing, _running;
+    TimeSpan? _start;
 
     public BootWindow()
     {
         InitializeComponent();
-        TitleText.Text = Config.Current.Title;
-        SubText.Text = $"Willkommen zurück, {Environment.UserName}";
-
+        var s = Config.Current;
         var c = Theme.Accent;
-        Glow.Fill = Theme.Frozen(new RadialGradientBrush(Color.FromArgb(0x70, c.R, c.G, c.B), Color.FromArgb(0, c.R, c.G, c.B)));
+        var font = Txt.Font;
+
+        Glow.Fill = Theme.Frozen(new RadialGradientBrush(Color.FromArgb(0x38, c.R, c.G, c.B), Color.FromArgb(0, c.R, c.G, c.B)));
+        Wave.Configure(120, 1, c);
+        Wave.IdleLevel = 0;
+
+        var now = DateTime.Now;
+        TopText.FontFamily = font;
+        TopText.Text = Txt.Spaced($"{now:dddd} · {now:HH:mm}".ToUpper());
+        SubText.FontFamily = font;
+        SubText.Text = (s.BootSubtitle ?? "").Replace("{user}", Environment.UserName);
+
+        foreach (var ch in s.Title.ToUpper())
+        {
+            Letters.Children.Add(new TextBlock
+            {
+                Text = ch == ' ' ? " " : ch.ToString(),
+                FontFamily = font, FontSize = 44, FontWeight = FontWeights.Light, Foreground = Brushes.White,
+                Opacity = 0, Margin = new Thickness(14, 0, 14, 0),
+                RenderTransform = new TranslateTransform(0, 16)
+            });
+        }
 
         SourceInitialized += (_, _) => Native.PlaceOn(this, WF.Screen.PrimaryScreen!.Bounds);
         Loaded += (_, _) => { Native.PlaceOn(this, WF.Screen.PrimaryScreen!.Bounds); Start(); };
         PreviewKeyDown += (_, _) => Finish();
         PreviewMouseDown += (_, _) => Finish();
-        _end.Tick += (_, _) => Finish();
+        Closed += (_, _) => StopLoop();
     }
 
     void Start()
@@ -53,23 +76,51 @@ public partial class BootWindow : Window
 
     void PlayIntro()
     {
-        var spin1 = new DoubleAnimation(0, 360, TimeSpan.FromSeconds(1.6)) { RepeatBehavior = RepeatBehavior.Forever };
-        var spin2 = new DoubleAnimation(360, 0, TimeSpan.FromSeconds(2.6)) { RepeatBehavior = RepeatBehavior.Forever };
-        Timeline.SetDesiredFrameRate(spin1, 60);
-        Timeline.SetDesiredFrameRate(spin2, 60);
-        Ring1Rot.BeginAnimation(RotateTransform.AngleProperty, spin1);
-        Ring2Rot.BeginAnimation(RotateTransform.AngleProperty, spin2);
+        var outE = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var quint = new QuinticEase { EasingMode = EasingMode.EaseOut };
 
-        var back = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.4 };
-        Rings.BeginAnimation(OpacityProperty, A(0, 1, 0, 0.6));
-        RingsScale.BeginAnimation(ScaleTransform.ScaleXProperty, A(0.6, 1, 0, 0.8, back));
-        RingsScale.BeginAnimation(ScaleTransform.ScaleYProperty, A(0.6, 1, 0, 0.8, back));
-        Glow.BeginAnimation(OpacityProperty, A(0, 1, 0.1, 1.4));
-        TitleText.BeginAnimation(OpacityProperty, A(0, 1, 0.5, 0.7));
-        TitleShift.BeginAnimation(TranslateTransform.YProperty, A(24, 0, 0.5, 0.8));
-        SubText.BeginAnimation(OpacityProperty, A(0, 1, 1.1, 0.6));
-        Bar.BeginAnimation(WidthProperty, A(0, 220, 0.2, 3.2, new QuadraticEase { EasingMode = EasingMode.EaseInOut }));
-        _end.Start();
+        // Linie wächst aus der Mitte
+        Wave.BeginAnimation(OpacityProperty, A(0, 1, 0.05, 0.5));
+        WaveScale.BeginAnimation(ScaleTransform.ScaleXProperty, A(0, 1, 0.05, 1.1, quint));
+        Glow.BeginAnimation(OpacityProperty, A(0, 1, 0.2, 1.4));
+        TopText.BeginAnimation(OpacityProperty, A(0, 1, 1.0, 0.6));
+
+        // Buchstaben nacheinander, Abstand zieht sich zusammen
+        for (int i = 0; i < Letters.Children.Count; i++)
+        {
+            var t = (TextBlock)Letters.Children[i];
+            double begin = 0.55 + i * 0.055;
+            t.BeginAnimation(OpacityProperty, A(0, 1, begin, 0.5));
+            ((TranslateTransform)t.RenderTransform).BeginAnimation(TranslateTransform.YProperty, A(16, 0, begin, 0.7, outE));
+            var m = new ThicknessAnimation(new Thickness(14, 0, 14, 0), new Thickness(4, 0, 4, 0), TimeSpan.FromSeconds(1.3))
+            {
+                BeginTime = TimeSpan.FromSeconds(0.55), EasingFunction = quint
+            };
+            t.BeginAnimation(MarginProperty, m);
+        }
+
+        SubText.BeginAnimation(OpacityProperty, A(0, 1, 1.5, 0.7));
+        SubShift.BeginAnimation(TranslateTransform.YProperty, A(10, 0, 1.5, 0.8, outE));
+
+        // Welle wird per Frame berechnet
+        _running = true;
+        CompositionTarget.Rendering += OnFrame;
+    }
+
+    void OnFrame(object? sender, EventArgs e)
+    {
+        var now = ((RenderingEventArgs)e).RenderingTime;
+        _start ??= now;
+        double t = (now - _start.Value).TotalSeconds;
+        double intensity = 0.06 + 0.85 * Smooth(0.35, 1.3, t) * (1 - Smooth(2.6, 3.3, t));
+        Wave.Synthetic(t, intensity);
+        if (t >= Duration) Finish();
+    }
+
+    static double Smooth(double a, double b, double x)
+    {
+        double k = Math.Clamp((x - a) / (b - a), 0, 1);
+        return k * k * (3 - 2 * k);
     }
 
     static DoubleAnimation A(double from, double to, double begin, double dur, IEasingFunction? ease = null)
@@ -83,14 +134,21 @@ public partial class BootWindow : Window
         return a;
     }
 
+    void StopLoop()
+    {
+        if (!_running) return;
+        _running = false;
+        CompositionTarget.Rendering -= OnFrame;
+    }
+
     void Finish()
     {
         if (_finishing) return;
         _finishing = true;
-        _end.Stop();
-        var fade = new DoubleAnimation(0, TimeSpan.FromMilliseconds(450)) { EasingFunction = new CubicEase() };
+        var fade = new DoubleAnimation(0, TimeSpan.FromMilliseconds(550)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn } };
         fade.Completed += (_, _) =>
         {
+            StopLoop();
             Video.Stop();
             Video.Close();
             Close();

@@ -1,0 +1,545 @@
+using System;
+using System.Globalization;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Media;
+using System.Windows.Media.Effects;
+using System.Windows.Shapes;
+using System.Windows.Threading;
+using NAudio.CoreAudioApi;
+using NAudio.CoreAudioApi.Interfaces;
+using NAudio.Wave;
+
+namespace NovaShell;
+
+// ======================================================================
+//  Label oben links  ("KANSO / SAKURA NIGHT")
+// ======================================================================
+public sealed class LabelWidget : WidgetWindow
+{
+    readonly TextBlock _text = new()
+    {
+        FontFamily = new FontFamily("Cascadia Mono, Consolas"),
+        FontSize = 10.5,
+        FontWeight = FontWeights.SemiBold,
+        Foreground = new SolidColorBrush(Color.FromArgb(0x99, 0xD0, 0xD0, 0xD8)),
+    };
+
+    public LabelWidget() : base("label") => SetBody(new Border { Padding = new Thickness(6), Child = _text });
+
+    public override void ApplyConfig()
+    {
+        _text.Text = Txt.Spaced(Config.Current.LabelText.ToUpperInvariant());
+        base.ApplyConfig();
+    }
+
+    protected override Point DefaultPosition(Rect wa, Size s) => new(wa.Left + 16, wa.Top + 12);
+}
+
+// ======================================================================
+//  Uhr oben rechts
+// ======================================================================
+public sealed class ClockWidget : WidgetWindow
+{
+    readonly TextBlock _day = new() { FontSize = 15, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Right,
+        Foreground = new SolidColorBrush(Color.FromRgb(0xDA, 0xDA, 0xE0)) };
+    readonly TextBlock _time = new() { FontSize = 72, FontWeight = FontWeights.Light, HorizontalAlignment = HorizontalAlignment.Right,
+        Foreground = Brushes.White, Margin = new Thickness(0, -8, -4, -10) };
+    readonly TextBlock _date = new() { FontSize = 11, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Right,
+        Foreground = new SolidColorBrush(Color.FromRgb(0xA8, 0xA8, 0xB2)) };
+    readonly DispatcherTimer _timer = new();
+
+    public ClockWidget() : base("clock")
+    {
+        var panel = new StackPanel { Children = { _day, _time, _date } };
+        SetBody(new Border
+        {
+            Padding = new Thickness(8),
+            Child = panel,
+            Effect = new DropShadowEffect { BlurRadius = 10, ShadowDepth = 0, Opacity = 0.45 }
+        });
+        _timer.Tick += (_, _) => Tick();
+        Closed += (_, _) => _timer.Stop();
+    }
+
+    public override void ApplyConfig()
+    {
+        var f = Txt.Font;
+        _day.FontFamily = _time.FontFamily = _date.FontFamily = f;
+        Tick();
+        base.ApplyConfig();
+    }
+
+    void Tick()
+    {
+        var s = Config.Current;
+        var now = DateTime.Now;
+        _day.Text = Txt.Spaced(now.ToString("dddd").ToUpper(), "  ");
+        var fmt = (s.Clock24h ? "HH:mm" : "h:mm") + (s.ClockShowSeconds ? ":ss" : "");
+        _time.Text = now.ToString(fmt, CultureInfo.CurrentCulture);
+        _date.Text = Txt.Spaced(now.ToString("d. MMMM yyyy").ToUpper());
+        // Nur aufwachen, wenn sich die Anzeige wirklich ändert
+        _timer.Interval = s.ClockShowSeconds
+            ? TimeSpan.FromMilliseconds(1000 - now.Millisecond + 10)
+            : TimeSpan.FromSeconds(60 - now.Second) - TimeSpan.FromMilliseconds(now.Millisecond) + TimeSpan.FromMilliseconds(30);
+        _timer.Start();
+    }
+
+    protected override Point DefaultPosition(Rect wa, Size s) => new(wa.Right - s.Width - 28, wa.Top + 18);
+}
+
+// ======================================================================
+//  Kalender
+// ======================================================================
+public sealed class CalendarWidget : WidgetWindow
+{
+    readonly Grid _grid = new();
+    readonly TextBlock _header = new() { FontSize = 11, FontWeight = FontWeights.Bold, Foreground = Brushes.White, Margin = new Thickness(2, 0, 0, 10) };
+    readonly DispatcherTimer _midnight = new();
+
+    public CalendarWidget() : base("calendar")
+    {
+        for (int i = 0; i < 7; i++) _grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
+        SetBody(new Border
+        {
+            Margin = new Thickness(4),
+            Padding = new Thickness(12, 12, 12, 10),
+            CornerRadius = new CornerRadius(10),
+            Background = new SolidColorBrush(Color.FromArgb(0xD0, 0x17, 0x17, 0x1D)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF)),
+            BorderThickness = new Thickness(1),
+            Child = new StackPanel { Children = { _header, _grid } }
+        });
+        _midnight.Tick += (_, _) => Build();
+        Closed += (_, _) => _midnight.Stop();
+    }
+
+    public override void ApplyConfig()
+    {
+        Build();
+        base.ApplyConfig();
+    }
+
+    void Build()
+    {
+        var today = DateTime.Today;
+        var font = Txt.Font;
+        _header.FontFamily = font;
+        _header.Text = today.ToString("MMMM yyyy");
+        _grid.Children.Clear();
+        _grid.RowDefinitions.Clear();
+
+        var first = new DateTime(today.Year, today.Month, 1);
+        int offset = ((int)first.DayOfWeek + 6) % 7; // Montag = 0
+        int days = DateTime.DaysInMonth(today.Year, today.Month);
+        int rows = 1 + (offset + days + 6) / 7;
+        for (int r = 0; r < rows; r++) _grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(r == 0 ? 18 : 17) });
+
+        string[] heads = ["M", "D", "M", "D", "F", "S", "S"];
+        var dim = new SolidColorBrush(Color.FromArgb(0x80, 0xFF, 0xFF, 0xFF));
+        for (int c = 0; c < 7; c++) Add(Cell(heads[c], 7.5, dim, font, FontWeights.SemiBold), 0, c);
+
+        for (int d = 1; d <= days; d++)
+        {
+            int idx = offset + d - 1, row = 1 + idx / 7, col = idx % 7;
+            if (d == today.Day)
+            {
+                var g = new Grid();
+                g.Children.Add(new Ellipse { Width = 16, Height = 16, Fill = (Brush)Application.Current.Resources["AccentBrush"] });
+                g.Children.Add(Cell(d.ToString(), 8.5, Brushes.White, font, FontWeights.Bold));
+                Add(g, row, col);
+            }
+            else Add(Cell(d.ToString(), 8.5, Brushes.White, font, FontWeights.SemiBold), row, col);
+        }
+
+        _midnight.Interval = today.AddDays(1) - DateTime.Now + TimeSpan.FromSeconds(1);
+        _midnight.Start();
+    }
+
+    static TextBlock Cell(string t, double size, Brush fg, FontFamily f, FontWeight w) => new()
+    {
+        Text = t, FontSize = size, Foreground = fg, FontFamily = f, FontWeight = w,
+        HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+    };
+
+    void Add(UIElement e, int row, int col)
+    {
+        Grid.SetRow(e, row);
+        Grid.SetColumn(e, col);
+        _grid.Children.Add(e);
+    }
+
+    protected override Point DefaultPosition(Rect wa, Size s) => new(wa.Left + 20, wa.Top + wa.Height * 0.63);
+}
+
+// ======================================================================
+//  Audio-Wellenform
+// ======================================================================
+public sealed class VisualizerWidget : WidgetWindow
+{
+    readonly WaveView _wave = new();
+    readonly DispatcherTimer _watch = new() { Interval = TimeSpan.FromMilliseconds(250) };
+    bool _rendering;
+    TimeSpan _lastFrame;
+
+    public VisualizerWidget() : base("visualizer")
+    {
+        SetBody(new Border { Padding = new Thickness(4), Child = _wave });
+        _watch.Tick += (_, _) => UpdateRendering();
+        Loaded += (_, _) =>
+        {
+            AudioMonitor.Instance.Start();
+            _watch.Start();
+        };
+        DesktopLayer.CoveredChanged += OnCovered;
+        Closed += (_, _) =>
+        {
+            DesktopLayer.CoveredChanged -= OnCovered;
+            _watch.Stop();
+            SetRendering(false);
+            AudioMonitor.Instance.Stop();
+        };
+    }
+
+    public override void ApplyConfig()
+    {
+        var s = Config.Current;
+        _wave.Width = Math.Clamp(s.VisualizerWidth, 120, 1200);
+        _wave.Height = 46;
+        _wave.Configure(Math.Clamp(s.VisualizerPoints, 24, 300), s.VisualizerSensitivity, Theme.Accent);
+        base.ApplyConfig();
+    }
+
+    // Spart Strom: keine Audio-Aufnahme, solange ein Fenster den Desktop verdeckt
+    void OnCovered(bool covered)
+    {
+        if (covered) { AudioMonitor.Instance.Stop(); SetRendering(false); }
+        else AudioMonitor.Instance.Start();
+    }
+
+    void UpdateRendering() => SetRendering(!DesktopLayer.Covered && (AudioMonitor.Instance.IsActive || !_wave.Settled));
+
+    void SetRendering(bool on)
+    {
+        if (on == _rendering) return;
+        _rendering = on;
+        if (on) CompositionTarget.Rendering += OnFrame;
+        else CompositionTarget.Rendering -= OnFrame;
+    }
+
+    void OnFrame(object? sender, EventArgs e)
+    {
+        var t = ((RenderingEventArgs)e).RenderingTime;
+        if (t - _lastFrame < TimeSpan.FromMilliseconds(15)) return; // max. ~60 FPS
+        _lastFrame = t;
+        _wave.Update(AudioMonitor.Instance);
+        if (!AudioMonitor.Instance.IsActive && _wave.Settled) SetRendering(false);
+    }
+
+    protected override Point DefaultPosition(Rect wa, Size s) =>
+        new(wa.Left + (wa.Width - s.Width) / 2, wa.Top + wa.Height * 0.79);
+}
+
+/// <summary>Zeichnet die Zickzack-Welle mit Leuchten. Kann auch synthetisch angetrieben werden (Boot-Animation).</summary>
+public sealed class WaveView : FrameworkElement
+{
+    double[] _amp = [];
+    double[] _base = [];
+    float[] _samples = new float[2048];
+    double _sensitivity = 1;
+    Pen _core = new(), _glow = new(), _halo = new();
+
+    public bool Settled { get; private set; } = true;
+
+    /// <summary>Höhe der Welle in Ruhe (0 = flache Linie). Die Boot-Animation nutzt 0.</summary>
+    public double IdleLevel { get; set; } = 0.55;
+
+    public WaveView() => Configure(110, 1, Color.FromRgb(0x38, 0xC6, 0xF4));
+
+    public void Configure(int points, double sensitivity, Color accent)
+    {
+        if (_amp.Length != points)
+        {
+            _amp = new double[points];
+            _base = new double[points];
+            var rnd = new Random(7);
+            for (int i = 0; i < points; i++) _base[i] = 0.18 + rnd.NextDouble() * 0.5; // ruhige Grundwelle
+        }
+        _sensitivity = sensitivity;
+        _core = Pen(MakeBrush(accent, 1.0), 1.4);
+        _glow = Pen(MakeBrush(accent, 0.35), 4);
+        _halo = Pen(MakeBrush(accent, 0.10), 10);
+        InvalidateVisual();
+    }
+
+    static Pen Pen(Brush b, double w)
+    {
+        var p = new Pen(b, w) { LineJoin = PenLineJoin.Round, StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+        p.Freeze();
+        return p;
+    }
+
+    static Brush MakeBrush(Color a, double alpha)
+    {
+        Color C(Color c, double k) => Color.FromArgb((byte)(255 * alpha * k), c.R, c.G, c.B);
+        var white = Color.FromRgb(0xF0, 0xFA, 0xFF);
+        var b = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 0) };
+        b.GradientStops.Add(new GradientStop(C(a, 0), 0));
+        b.GradientStops.Add(new GradientStop(C(a, 0.7), 0.18));
+        b.GradientStops.Add(new GradientStop(C(white, 1), 0.5));
+        b.GradientStops.Add(new GradientStop(C(a, 0.7), 0.82));
+        b.GradientStops.Add(new GradientStop(C(a, 0), 1));
+        b.Freeze();
+        return b;
+    }
+
+    /// <summary>Echte Audiodaten: Spitzenwerte pro Abschnitt, schnell rauf, langsam runter.</summary>
+    public void Update(AudioMonitor m)
+    {
+        int n = m.CopyLatest(_samples);
+        int pts = _amp.Length, seg = Math.Max(1, n / pts);
+        bool settled = true;
+        for (int i = 0; i < pts; i++)
+        {
+            double peak = 0;
+            for (int j = i * seg, end = Math.Min(n, j + seg); j < end; j++)
+                peak = Math.Max(peak, Math.Abs(_samples[j]));
+            double target = Math.Min(1, Math.Sqrt(peak) * _sensitivity);
+            double v = target > _amp[i] ? target : _amp[i] * 0.86;
+            if (Math.Abs(v - _amp[i]) > 0.002 || v > 0.01) settled = false;
+            _amp[i] = v < 0.002 ? 0 : v;
+        }
+        Settled = settled;
+        InvalidateVisual();
+    }
+
+    /// <summary>Synthetische Welle für Animationen.</summary>
+    public void Synthetic(double t, double intensity)
+    {
+        for (int i = 0; i < _amp.Length; i++)
+            _amp[i] = intensity * (0.25 + 0.75 * Math.Abs(Math.Sin(i * 0.47 + t * 9) * Math.Sin(i * 0.11 - t * 3.3)));
+        InvalidateVisual();
+    }
+
+    protected override void OnRender(DrawingContext dc)
+    {
+        double w = ActualWidth, h = ActualHeight, mid = h / 2, half = h / 2 - 3;
+        int n = _amp.Length;
+        if (w <= 0 || n < 2) return;
+        var geo = new StreamGeometry();
+        using (var ctx = geo.Open())
+        {
+            for (int i = 0; i < n; i++)
+            {
+                double t = (double)i / (n - 1);
+                double env = Math.Pow(Math.Sin(Math.PI * t), 1.3);
+                double a = Math.Max(_amp[i], _base[i] * IdleLevel);
+                double y = mid + (i % 2 == 0 ? -1 : 1) * Math.Min(1, a) * env * half;
+                var p = new Point(t * w, y);
+                if (i == 0) ctx.BeginFigure(p, false, false);
+                else ctx.LineTo(p, true, true);
+            }
+        }
+        geo.Freeze();
+        dc.DrawGeometry(null, _halo, geo);
+        dc.DrawGeometry(null, _glow, geo);
+        dc.DrawGeometry(null, _core, geo);
+    }
+}
+
+/// <summary>Fängt den gerade abgespielten Systemsound ab (WASAPI-Loopback) – nur zum Anzeigen, nichts wird gespeichert.</summary>
+public sealed class AudioMonitor : IMMNotificationClient
+{
+    public static AudioMonitor Instance { get; } = new();
+
+    readonly float[] _ring = new float[4096];
+    readonly object _lock = new();
+    int _pos;
+    long _lastLoud;
+    WasapiLoopbackCapture? _cap;
+    MMDeviceEnumerator? _enum;
+    bool _wanted;
+
+    public bool IsActive => Environment.TickCount64 - Interlocked.Read(ref _lastLoud) < 1200;
+
+    public void Start()
+    {
+        _wanted = true;
+        if (_cap != null) return;
+        try
+        {
+            if (_enum == null)
+            {
+                _enum = new MMDeviceEnumerator();
+                _enum.RegisterEndpointNotificationCallback(this);
+            }
+            var cap = new WasapiLoopbackCapture();
+            cap.DataAvailable += OnData;
+            cap.RecordingStopped += OnStopped;
+            cap.StartRecording();
+            _cap = cap;
+        }
+        catch (Exception ex) { Config.Log(ex); }
+    }
+
+    public void Stop()
+    {
+        _wanted = false;
+        var c = _cap;
+        _cap = null;
+        if (c == null) return;
+        c.DataAvailable -= OnData;
+        c.RecordingStopped -= OnStopped;
+        try { c.StopRecording(); c.Dispose(); } catch { }
+    }
+
+    void Restart()
+    {
+        bool want = _wanted;
+        Stop();
+        if (want) Start();
+    }
+
+    void OnStopped(object? sender, StoppedEventArgs e)
+    {
+        if (e.Exception == null) return;
+        // z. B. Kopfhörer abgezogen -> kurz warten und neu verbinden
+        Application.Current?.Dispatcher.BeginInvoke(async () =>
+        {
+            await System.Threading.Tasks.Task.Delay(1500);
+            Restart();
+        });
+    }
+
+    void OnData(object? sender, WaveInEventArgs e)
+    {
+        var cap = (WasapiLoopbackCapture)sender!;
+        var wf = cap.WaveFormat;
+        if (wf.Encoding != WaveFormatEncoding.IeeeFloat && wf.BitsPerSample != 32) return;
+        var f = MemoryMarshal.Cast<byte, float>(e.Buffer.AsSpan(0, e.BytesRecorded));
+        int ch = Math.Max(1, wf.Channels);
+        bool loud = false;
+        lock (_lock)
+        {
+            for (int i = 0; i + ch <= f.Length; i += ch)
+            {
+                float m = 0;
+                for (int c = 0; c < ch; c++) m += f[i + c];
+                m /= ch;
+                if (Math.Abs(m) > 0.004f) loud = true;
+                _ring[_pos] = m;
+                _pos = (_pos + 1) % _ring.Length;
+            }
+        }
+        if (loud) Interlocked.Exchange(ref _lastLoud, Environment.TickCount64);
+    }
+
+    public int CopyLatest(float[] dest)
+    {
+        int n = Math.Min(dest.Length, _ring.Length);
+        lock (_lock)
+        {
+            int start = (_pos - n + _ring.Length) % _ring.Length;
+            for (int i = 0; i < n; i++) dest[i] = _ring[(start + i) % _ring.Length];
+        }
+        return n;
+    }
+
+    // Standard-Ausgabegerät gewechselt -> neu verbinden
+    public void OnDefaultDeviceChanged(DataFlow flow, Role role, string defaultDeviceId)
+    {
+        if (flow == DataFlow.Render && role == Role.Multimedia)
+            Application.Current?.Dispatcher.BeginInvoke(Restart);
+    }
+    public void OnDeviceStateChanged(string deviceId, DeviceState newState) { }
+    public void OnDeviceAdded(string pwstrDeviceId) { }
+    public void OnDeviceRemoved(string deviceId) { }
+    public void OnPropertyValueChanged(string pwstrDeviceId, PropertyKey key) { }
+}
+
+// ======================================================================
+//  Dock
+// ======================================================================
+public sealed class DockWidget : WidgetWindow
+{
+    readonly StackPanel _items = new() { Orientation = Orientation.Horizontal };
+    readonly StackPanel _start = new() { Orientation = Orientation.Horizontal };
+
+    public DockWidget() : base("dock")
+    {
+        var startBtn = new Button { Style = (Style)Application.Current.FindResource("DockButton"), ToolTip = "Start" };
+        var grid = new UniformGrid { Rows = 2, Columns = 2, Width = 14, Height = 14 };
+        for (int i = 0; i < 4; i++) grid.Children.Add(new Rectangle { Fill = Brushes.White, RadiusX = 1.5, RadiusY = 1.5, Margin = new Thickness(1) });
+        var face = new Border { Width = 34, Height = 34, CornerRadius = new CornerRadius(9), Child = grid };
+        face.SetResourceReference(Border.BackgroundProperty, "AccentBrush");
+        startBtn.Content = face;
+        startBtn.Click += (_, _) => App.Current.ToggleLauncher();
+        _start.Children.Add(startBtn);
+        _start.Children.Add(new Rectangle { Width = 1, Margin = new Thickness(5, 8, 5, 8), Fill = new SolidColorBrush(Color.FromArgb(0x33, 255, 255, 255)) });
+
+        SetBody(new Border
+        {
+            Margin = new Thickness(10, 14, 10, 4), // Platz für die Vergrößerung beim Überfahren
+            Padding = new Thickness(5, 3, 5, 3),
+            CornerRadius = new CornerRadius(14),
+            Background = new SolidColorBrush(Color.FromArgb(0xD8, 0x16, 0x16, 0x1C)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x38, 0xFF, 0xFF, 0xFF)),
+            BorderThickness = new Thickness(1),
+            Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { _start, _items } }
+        });
+    }
+
+    public override void ApplyConfig()
+    {
+        _start.Visibility = Config.Current.DockShowStart ? Visibility.Visible : Visibility.Collapsed;
+        _items.Children.Clear();
+        var style = (Style)Application.Current.FindResource("DockButton");
+        foreach (var item in Config.Current.DockItems.ToList())
+        {
+            var b = new Button { Style = style, ToolTip = item.Name, Content = DockIcon(item, 34) };
+            b.Click += (_, _) => Launch.Start(item.Path, item.Args);
+            var unpin = new MenuItem { Header = "Vom Dock lösen" };
+            unpin.Click += (_, _) => App.Current.UnpinFromDock(item);
+            var settings = new MenuItem { Header = "Dock bearbeiten …" };
+            settings.Click += (_, _) => App.Current.OpenSettings(page: "dock");
+            b.ContextMenu = new ContextMenu { Items = { unpin, settings } };
+            _items.Children.Add(b);
+        }
+        base.ApplyConfig();
+    }
+
+    public static FrameworkElement DockIcon(DockItem item, double size)
+    {
+        var g = new Grid { Width = size, Height = size };
+        var icon = IconLoader.Load(item.Path, 64);
+        if (icon != null)
+            g.Children.Add(new Image { Source = icon, Width = size, Height = size, Stretch = Stretch.Uniform }.With(RenderOptions.SetBitmapScalingMode, BitmapScalingMode.HighQuality));
+        else
+        {
+            var b = new Border { CornerRadius = new CornerRadius(size * 0.26), Background = new SolidColorBrush(Color.FromArgb(0x40, 255, 255, 255)) };
+            b.Child = new TextBlock
+            {
+                Text = item.Name.Length > 0 ? char.ToUpperInvariant(item.Name[0]).ToString() : "?",
+                Foreground = Brushes.White, FontSize = size * 0.45, FontWeight = FontWeights.SemiBold,
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+            };
+            g.Children.Add(b);
+        }
+        return g;
+    }
+
+    protected override Point DefaultPosition(Rect wa, Size s) => new(wa.Left + (wa.Width - s.Width) / 2, wa.Bottom - s.Height - 4);
+}
+
+internal static class UiExt
+{
+    public static T With<T, TV>(this T o, Action<DependencyObject, TV> setter, TV value) where T : DependencyObject
+    {
+        setter(o, value);
+        return o;
+    }
+}

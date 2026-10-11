@@ -1,0 +1,248 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+using WF = System.Windows.Forms;
+
+namespace NovaShell;
+
+/// <summary>
+/// Hält die Widget-Fenster direkt über dem Desktop-Hintergrund und unter allen anderen Fenstern.
+/// Rein ereignisgesteuert (WinEvents) – kein Polling.
+/// </summary>
+internal static class DesktopLayer
+{
+    static readonly List<Window> Attached = new();
+    static readonly List<IntPtr> Hooks = new();
+    static Native.WinEventProc? _proc;
+    static DispatcherTimer? _debounce;
+
+    /// <summary>true, wenn ein Fenster den Desktop komplett verdeckt (z. B. maximiert/Vollbild).</summary>
+    public static bool Covered { get; private set; }
+    public static event Action<bool>? CoveredChanged;
+
+    public static void Attach(Window w)
+    {
+        if (!Attached.Contains(w)) Attached.Add(w);
+        EnsureHooks();
+        Restack();
+    }
+
+    public static void Detach(Window w) => Attached.Remove(w);
+
+    static void EnsureHooks()
+    {
+        if (_proc != null) return;
+        _proc = OnEvent;
+        _debounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+        _debounce.Tick += (_, _) => { _debounce.Stop(); Restack(); UpdateCovered(); };
+        const uint flags = Native.WINEVENT_OUTOFCONTEXT | Native.WINEVENT_SKIPOWNPROCESS;
+        foreach (var (min, max) in new[]
+                 {
+                     (Native.EVENT_SYSTEM_FOREGROUND, Native.EVENT_SYSTEM_FOREGROUND),
+                     (Native.EVENT_SYSTEM_MOVESIZEEND, Native.EVENT_SYSTEM_MOVESIZEEND),
+                     (Native.EVENT_SYSTEM_MINIMIZESTART, Native.EVENT_SYSTEM_MINIMIZEEND),
+                     (Native.EVENT_OBJECT_LOCATIONCHANGE, Native.EVENT_OBJECT_LOCATIONCHANGE),
+                 })
+            Hooks.Add(Native.SetWinEventHook(min, max, IntPtr.Zero, _proc, 0, 0, flags));
+        UpdateCovered();
+    }
+
+    static void OnEvent(IntPtr hook, uint evt, IntPtr hwnd, int idObject, int idChild, uint thread, uint time)
+    {
+        if (idObject != 0 || idChild != 0 || hwnd == IntPtr.Zero) return; // nur ganze Fenster
+        if (evt == Native.EVENT_OBJECT_LOCATIONCHANGE && Native.GetWindow(hwnd, 4 /* GW_OWNER */) == IntPtr.Zero
+            && GetParent(hwnd) != IntPtr.Zero) return; // Kind-Fenster ignorieren
+        if (evt == Native.EVENT_SYSTEM_FOREGROUND) Restack(); // sofort, z. B. bei Win+D
+        _debounce!.Stop();
+        _debounce.Start();
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr hWnd);
+
+    public static void Restack()
+    {
+        if (Attached.Count == 0) return;
+        var mine = new HashSet<IntPtr>(Attached.Select(Native.Handle));
+        var host = DesktopHost();
+        IntPtr after = host == IntPtr.Zero ? Native.HWND_BOTTOM : Native.GetWindow(host, Native.GW_HWNDPREV);
+        while (after != IntPtr.Zero && mine.Contains(after)) after = Native.GetWindow(after, Native.GW_HWNDPREV);
+        if (after != IntPtr.Zero && after != Native.HWND_BOTTOM &&
+            (Native.GetWindowLong(after, Native.GWL_EXSTYLE) & 0x8 /* WS_EX_TOPMOST */) != 0)
+            after = IntPtr.Zero; // nie hinter ein "immer oben"-Fenster hängen
+        foreach (var h in mine)
+            Native.SetWindowPos(h, after, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
+    }
+
+    /// <summary>Das Fenster, das die Desktop-Symbole enthält (Progman oder WorkerW).</summary>
+    static IntPtr DesktopHost()
+    {
+        IntPtr found = IntPtr.Zero;
+        Native.EnumWindows((h, _) =>
+        {
+            if (Native.FindWindowEx(h, IntPtr.Zero, "SHELLDLL_DefView", null) == IntPtr.Zero) return true;
+            found = h;
+            return false;
+        }, IntPtr.Zero);
+        return found != IntPtr.Zero ? found : Native.FindWindow("Progman", null);
+    }
+
+    static void UpdateCovered()
+    {
+        bool c = ComputeCovered();
+        if (c == Covered) return;
+        Covered = c;
+        CoveredChanged?.Invoke(c);
+    }
+
+    static bool ComputeCovered()
+    {
+        var wa = WF.Screen.PrimaryScreen!.WorkingArea;
+        var host = DesktopHost();
+        uint me = (uint)Environment.ProcessId;
+        bool covered = false;
+        Native.EnumWindows((h, _) =>
+        {
+            if (h == host) return false; // alles darunter ist sowieso unsichtbar
+            if (!Native.IsWindowVisible(h) || Native.IsIconic(h)) return true;
+            Native.GetWindowThreadProcessId(h, out var pid);
+            if (pid == me) return true;
+            if (Native.DwmGetWindowAttribute(h, 14 /* DWMWA_CLOAKED */, out int cloaked, sizeof(int)) == 0 && cloaked != 0) return true;
+            if ((Native.GetWindowLong(h, Native.GWL_EXSTYLE) & Native.WS_EX_TOOLWINDOW) != 0) return true;
+            if (!Native.GetWindowRect(h, out var r)) return true;
+            if (r.left <= wa.Left + 8 && r.top <= wa.Top + 8 && r.right >= wa.Right - 8 && r.bottom >= wa.Bottom - 8)
+            {
+                var cls = ClassName(h);
+                if (cls is "Progman" or "WorkerW" or "Shell_TrayWnd") return true;
+                covered = true;
+                return false;
+            }
+            return true;
+        }, IntPtr.Zero);
+        return covered;
+    }
+
+    /// <summary>Läuft gerade eine App im echten Vollbild (Spiel, Video)?</summary>
+    public static bool ForegroundIsFullscreen()
+    {
+        var fg = Native.GetForegroundWindow();
+        if (fg == IntPtr.Zero || !Native.GetWindowRect(fg, out var r)) return false;
+        if (ClassName(fg) is "Progman" or "WorkerW") return false;
+        var b = WF.Screen.FromHandle(fg).Bounds;
+        return r.left <= b.Left && r.top <= b.Top && r.right >= b.Right && r.bottom >= b.Bottom;
+    }
+
+    static string ClassName(IntPtr h)
+    {
+        var sb = new StringBuilder(64);
+        Native.GetClassName(h, sb, sb.Capacity);
+        return sb.ToString();
+    }
+
+    public static void Shutdown()
+    {
+        foreach (var h in Hooks) if (h != IntPtr.Zero) Native.UnhookWinEvent(h);
+        Hooks.Clear();
+    }
+}
+
+/// <summary>Basis für alle Desktop-Widgets: transparent, nicht aktivierbar, verschiebbar im Bearbeiten-Modus.</summary>
+public abstract class WidgetWindow : Window
+{
+    readonly ScaleTransform _scale = new();
+    public string Key { get; }
+    protected WidgetConfig Cfg => Config.Current.Widget(Key);
+
+    protected WidgetWindow(string key)
+    {
+        Key = key;
+        Title = "NovaShell " + key;
+        WindowStyle = WindowStyle.None;
+        AllowsTransparency = true;
+        Background = Brushes.Transparent;
+        ShowInTaskbar = false;
+        ResizeMode = ResizeMode.NoResize;
+        SizeToContent = SizeToContent.WidthAndHeight;
+        ShowActivated = false;
+        Left = Top = -32000; // erst nach dem Messen an die richtige Stelle
+
+        SourceInitialized += (_, _) =>
+        {
+            Native.AddExStyle(this, Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE);
+            DesktopLayer.Attach(this);
+        };
+        Loaded += (_, _) => { ApplyConfig(); DesktopLayer.Restack(); };
+        Closed += (_, _) => DesktopLayer.Detach(this);
+        SizeChanged += (_, _) => { if (Cfg.X == null) MoveToDefault(); };
+        PreviewMouseLeftButtonDown += OnEditDrag;
+    }
+
+    protected void SetBody(FrameworkElement body)
+    {
+        body.LayoutTransform = _scale;
+        Content = body;
+    }
+
+    /// <summary>Einstellungen neu anwenden (Größe, Deckkraft, Position, Inhalte).</summary>
+    public virtual void ApplyConfig()
+    {
+        var c = Cfg;
+        _scale.ScaleX = _scale.ScaleY = Math.Clamp(c.Scale, 0.3, 3);
+        Opacity = Math.Clamp(c.Opacity, 0.1, 1);
+        var vs = new Rect(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop,
+            SystemParameters.VirtualScreenWidth, SystemParameters.VirtualScreenHeight);
+        if (c.X is double x && c.Y is double y && vs.Contains(new Point(x + 10, y + 10)))
+        {
+            Left = x;
+            Top = y;
+        }
+        else
+        {
+            c.X = c.Y = null;
+            MoveToDefault();
+        }
+        UpdateEditVisual();
+    }
+
+    protected abstract Point DefaultPosition(Rect workArea, Size size);
+
+    void MoveToDefault()
+    {
+        if (!IsLoaded || ActualWidth <= 0) return;
+        var p = DefaultPosition(SystemParameters.WorkArea, new Size(ActualWidth, ActualHeight));
+        Left = Math.Round(p.X);
+        Top = Math.Round(p.Y);
+    }
+
+    public void UpdateEditVisual()
+    {
+        bool edit = App.Current.EditMode;
+        var a = Theme.Accent;
+        BorderBrush = edit ? new SolidColorBrush(a) : null;
+        BorderThickness = new Thickness(edit ? 1.5 : 0);
+        Background = edit ? new SolidColorBrush(Color.FromArgb(0x26, a.R, a.G, a.B)) : Brushes.Transparent;
+        Cursor = edit ? Cursors.SizeAll : null;
+    }
+
+    void OnEditDrag(object sender, MouseButtonEventArgs e)
+    {
+        if (!App.Current.EditMode) return;
+        e.Handled = true;
+        try { DragMove(); } catch { }
+        Cfg.X = Math.Round(Left);
+        Cfg.Y = Math.Round(Top);
+        Config.Save();
+    }
+}
+
+internal static class Txt
+{
+    /// <summary>Buchstabenabstand nachbilden (WPF kennt kein letter-spacing).</summary>
+    public static string Spaced(string s, string gap = " ") => string.Join(gap, s.ToCharArray());
+
+    public static FontFamily Font => new(Config.Current.Font + ", Segoe UI");
+}
