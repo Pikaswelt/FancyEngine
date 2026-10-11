@@ -135,6 +135,7 @@ internal static class Native
     [DllImport("user32.dll")]
     public static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr mod, WinEventProc proc, uint pid, uint thread, uint flags);
     [DllImport("user32.dll")] public static extern bool UnhookWinEvent(IntPtr hook);
+    [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr w, IntPtr l);
 
     /// <summary>Abgerundete Ecken (Windows 11) für normale Fenster.</summary>
     public static void RoundCorners(Window w)

@@ -17,6 +17,14 @@ public sealed class DockItem
     public string? Args { get; set; }
 }
 
+/// <summary>Eine App, die als eigenes Symbol-Widget auf dem Desktop liegt.</summary>
+public sealed class DesktopApp
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N")[..10];
+    public string Name { get; set; } = "";
+    public string Path { get; set; } = "";
+}
+
 /// <summary>Gemeinsame Einstellungen jedes Desktop-Widgets.</summary>
 public sealed class WidgetConfig
 {
@@ -46,6 +54,11 @@ public sealed class ShellSettings
     public double VisualizerWidth { get; set; } = 300;
     public bool DockShowStart { get; set; }
 
+    // Desktop-Symbole
+    public bool HideDesktopIcons { get; set; } = true;
+    public double DesktopIconSize { get; set; } = 46;
+    public List<DesktopApp> DesktopApps { get; set; } = new();
+
     // Start-Animation
     public bool BootAnimation { get; set; } = true;
     public string? BootVideoPath { get; set; }
@@ -64,6 +77,33 @@ public sealed class ShellSettings
     public bool WinKeyOpensLauncher { get; set; }
 
     public List<DockItem> DockItems { get; set; } = DefaultDockItems();
+
+    /// <summary>Alles, was im Windows-Desktopordner liegt (eigener + öffentlicher Desktop).</summary>
+    public static List<DesktopApp> DesktopFolderItems()
+    {
+        var list = new List<DesktopApp>();
+        foreach (var dir in new[]
+                 {
+                     Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+                     Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory)
+                 })
+        {
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) continue;
+            try
+            {
+                foreach (var e in Directory.EnumerateFileSystemEntries(dir))
+                {
+                    var name = System.IO.Path.GetFileName(e);
+                    if (name.StartsWith('.') || name.Equals("desktop.ini", StringComparison.OrdinalIgnoreCase)) continue;
+                    if ((File.GetAttributes(e) & FileAttributes.Hidden) != 0) continue;
+                    bool isDir = Directory.Exists(e);
+                    list.Add(new DesktopApp { Name = isDir ? name : System.IO.Path.GetFileNameWithoutExtension(e), Path = e });
+                }
+            }
+            catch { }
+        }
+        return list.OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+    }
 
     public WidgetConfig Widget(string key)
     {
@@ -99,7 +139,9 @@ public static class Config
     public const int CurrentVersion = 2;
 
     public static string Dir { get; } =
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "NovaShell");
+        Environment.GetEnvironmentVariable("NOVASHELL_CONFIG_DIR") is { Length: > 0 } custom
+            ? custom
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "NovaShell");
 
     static string FilePath => Path.Combine(Dir, "settings.json");
     static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
@@ -121,6 +163,7 @@ public static class Config
         }
         Current.DockItems ??= ShellSettings.DefaultDockItems();
         Current.Widgets ??= new();
+        Current.DesktopApps ??= new();
 
         if (Current.Version < CurrentVersion)
         {

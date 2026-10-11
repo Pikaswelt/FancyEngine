@@ -14,8 +14,25 @@ Apps und Spiele laufen ganz normal im Vollbild. Systemdateien werden nicht verä
 | **Audio-Welle** | Reagiert live auf den Sound deines PCs (WASAPI-Loopback) |
 | **Dock** | Deine Apps; beim ersten Start werden die Taskleisten-Apps übernommen |
 
-Jedes Widget lässt sich **ein- und ausschalten, verschieben, skalieren und transparenter machen**.
-Zum Verschieben: Einstellungen → **Widgets anordnen** (oder Tray-Menü), dann die Widgets einfach mit der Maus ziehen.
+| **Desktop-Apps** | Einzelne Apps als Symbol-Widgets, statt der normalen Windows-Desktopsymbole |
+
+Jedes Widget lässt sich **ein- und ausschalten, verschieben, in der Größe ändern und transparenter machen**.
+Dazu Einstellungen → **Widgets anordnen** (oder Tray-Menü). Dann gilt:
+
+- **Ziehen** verschiebt das Widget.
+- **Ecke ziehen** oder **Mausrad** ändert die Größe.
+
+### Desktop-Apps
+
+NovaShell blendet die normalen Windows-Desktopsymbole aus. Das ist derselbe Schalter wie *Rechtsklick → Ansicht → Desktopsymbole anzeigen*; beim Beenden kommen sie wieder.
+Unter Einstellungen → **Desktop-Apps** legst du nur die Apps auf den Desktop, die du willst:
+
+- einzeln aus deinen bisherigen Desktopsymbolen,
+- alle auf einmal,
+- jede andere installierte App,
+- oder eine beliebige Datei.
+
+Jede App ist ein eigenes Widget, das du frei platzieren kannst.
 
 ## Außerdem
 

@@ -111,6 +111,25 @@ public partial class App : Application
             else w?.ApplyConfig();
         }
 
+        // Desktop-Apps: ein Symbol-Widget pro App
+        var wanted = s.DesktopApps.ToDictionary(a => "icon:" + a.Id);
+        foreach (var key in _widgets.Keys.Where(k => k.StartsWith("icon:") && !wanted.ContainsKey(k)).ToList())
+        {
+            _widgets[key].Close();
+            _widgets.Remove(key);
+        }
+        foreach (var (key, app) in wanted)
+        {
+            if (_widgets.TryGetValue(key, out var w)) w.ApplyConfig();
+            else
+            {
+                w = new DesktopAppWidget(app);
+                _widgets[key] = w;
+                w.Show();
+            }
+        }
+        DesktopLayer.SetHideIcons(s.HideDesktopIcons);
+
         _kb!.WinOpensLauncher = s.WinKeyOpensLauncher;
         _kb.Update();
 
@@ -159,7 +178,7 @@ public partial class App : Application
                 Children =
                 {
                     new TextBlock { Text = "", FontFamily = (FontFamily)FindResource("IconFont"), Foreground = (Brush)FindResource("AccentBrush"), FontSize = 16, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) },
-                    new TextBlock { Text = "Widgets anordnen – einfach an die gewünschte Stelle ziehen", Foreground = Brushes.White, FontSize = 13, VerticalAlignment = VerticalAlignment.Center },
+                    new TextBlock { Text = "Ziehen = verschieben  ·  Ecke ziehen oder Mausrad = Größe ändern", Foreground = Brushes.White, FontSize = 13, VerticalAlignment = VerticalAlignment.Center },
                     reset, done
                 }
             }
@@ -269,6 +288,42 @@ public partial class App : Application
         _settings?.RefreshDockPage();
     }
 
+    public void AddDesktopApp(string name, string path)
+    {
+        var list = Config.Current.DesktopApps;
+        if (list.Any(a => string.Equals(a.Path, path, StringComparison.OrdinalIgnoreCase))) return;
+        list.Add(new DesktopApp { Name = name, Path = path });
+        Config.Save();
+        ApplySettings();
+        _settings?.RefreshPage("apps");
+    }
+
+    public void RemoveDesktopApp(DesktopApp app)
+    {
+        Config.Current.DesktopApps.Remove(app);
+        Config.Current.Widgets.Remove("icon:" + app.Id);
+        Config.Save();
+        ApplySettings();
+        _settings?.RefreshPage("apps");
+    }
+
+    /// <summary>Übernimmt alle Symbole aus dem Windows-Desktopordner als Widgets.</summary>
+    public int ImportDesktopIcons()
+    {
+        var list = Config.Current.DesktopApps;
+        int added = 0;
+        foreach (var a in ShellSettings.DesktopFolderItems())
+        {
+            if (list.Any(x => string.Equals(x.Path, a.Path, StringComparison.OrdinalIgnoreCase))) continue;
+            list.Add(a);
+            added++;
+        }
+        Config.Save();
+        ApplySettings();
+        _settings?.RefreshPage("apps");
+        return added;
+    }
+
     public void OpenSettings(string? page = null)
     {
         if (IsLocked) return;
@@ -361,6 +416,7 @@ public partial class App : Application
         Exiting = true;
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         AudioMonitor.Instance.Stop();
+        DesktopLayer.RestoreIcons(); // Windows-Symbole wieder einblenden
         DesktopLayer.Shutdown();
         _kb?.Dispose();
         if (_msg != null)

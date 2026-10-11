@@ -36,7 +36,7 @@ internal static class Preview
         }
         Save(Render(dv, (int)wa, (int)ha), Path.Combine(dir, "desktop.png"));
 
-        foreach (var page in new[] { "desktop", "dock", "look", "lock", "boot", "system" })
+        foreach (var page in new[] { "desktop", "apps", "dock", "look", "lock", "boot", "system" })
         {
             settings.ShowPage(page);
             await Wait(page == "dock" ? 1500 : 300);

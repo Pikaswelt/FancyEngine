@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -19,6 +19,7 @@ public partial class SettingsWindow : Window
     static readonly (string Key, string Glyph, string Title)[] Pages =
     [
         ("desktop", "", "Desktop"),
+        ("apps", "", "Desktop-Apps"),
         ("dock", "", "Dock"),
         ("look", "", "Aussehen"),
         ("lock", "", "Sperrbildschirm"),
@@ -65,6 +66,7 @@ public partial class SettingsWindow : Window
         PageHost.Content = key switch
         {
             "dock" => DockPage(),
+            "apps" => AppsPage(),
             "look" => LookPage(),
             "lock" => LockPage(),
             "boot" => BootPage(),
@@ -74,9 +76,15 @@ public partial class SettingsWindow : Window
         Scroller.ScrollToTop();
     }
 
-    public void RefreshDockPage()
+    public void RefreshDockPage() => RefreshPage("dock");
+
+    public void RefreshPage(string key)
     {
-        if (_page == "dock") ShowPage("dock");
+        if (_page != key) return;
+        double offset = Scroller.VerticalOffset;
+        ShowPage(key);
+        Scroller.UpdateLayout();
+        Scroller.ScrollToVerticalOffset(offset); // Position beim Neuaufbau behalten
     }
 
     public void SyncEditMode() =>
@@ -105,7 +113,7 @@ public partial class SettingsWindow : Window
         var p = Page("Desktop", "Widgets liegen direkt auf deinem Desktop – immer hinter deinen Fenstern. Apps bleiben ganz normal im Vollbild.");
 
         p.Children.Add(Card(
-            Row("Widgets anordnen", "Ziehe die Widgets mit der Maus an die gewünschte Stelle.",
+            Row("Widgets anordnen", "Ziehen = verschieben · Ecke ziehen oder Mausrad = Größe ändern",
                 Buttons(Btn(App.Current.EditMode ? "Fertig" : "Anordnen", () => { App.Current.SetEditMode(!App.Current.EditMode); ShowPage("desktop"); }, accent: true),
                         Btn("Positionen zurücksetzen", App.Current.ResetWidgetPositions)), "")));
 
@@ -164,7 +172,7 @@ public partial class SettingsWindow : Window
         {
             var item = items[i];
             int index = i;
-            var name = new TextBox { Text = item.Name, Width = 240 };
+            var name = new TextBox { Text = item.Name, Width = 240, HorizontalAlignment = HorizontalAlignment.Left };
             name.TextChanged += (_, _) => { item.Name = name.Text; Changed(); };
             var up = IconBtn("", "Nach links", () => Move(index, -1));
             var down = IconBtn("", "Nach rechts", () => Move(index, +1));
@@ -191,8 +199,102 @@ public partial class SettingsWindow : Window
         }
         p.Children.Add(Card(rows.ToArray()));
 
-        // ---- Hinzufügen ----
         p.Children.Add(Section("App hinzufügen"));
+        p.Children.Add(AppPicker("Klicke auf eine App, um sie ans Dock zu heften.", App.Current.PinToDock));
+        return p;
+
+        void Move(int i, int dir)
+        {
+            int j = i + dir;
+            if (j < 0 || j >= items.Count) return;
+            (items[i], items[j]) = (items[j], items[i]);
+            Changed();
+            RefreshPage("dock");
+        }
+    }
+
+    FrameworkElement AppsPage()
+    {
+        var p = Page("Desktop-Apps", "Die normalen Windows-Symbole werden ausgeblendet. Lege nur die Apps auf den Desktop, die du willst – jede ist ein eigenes Widget, das du frei verschieben und vergrößern kannst.");
+        var s = Config.Current;
+
+        p.Children.Add(Card(
+            Row("Windows-Desktopsymbole ausblenden", "Wie Rechtsklick → Ansicht → Desktopsymbole anzeigen. Beim Beenden von NovaShell kommen sie zurück.",
+                Toggle(s.HideDesktopIcons, v => s.HideDesktopIcons = v), ""),
+            Row("Symbolgröße", "Für alle Desktop-Apps (einzelne kannst du im Anordnen-Modus an der Ecke ziehen)",
+                SliderBox(28, 96, s.DesktopIconSize, v => $"{v:0} px", v => s.DesktopIconSize = v, snap: 2), ""),
+            Row("Anordnen", "Ziehen = verschieben · Ecke oder Mausrad = Größe",
+                Btn(App.Current.EditMode ? "Fertig" : "Widgets anordnen", () => { App.Current.SetEditMode(!App.Current.EditMode); RefreshPage("apps"); }, accent: true), "")));
+
+        // ---- Aktuelle Desktop-Apps ----
+        var apps = s.DesktopApps;
+        p.Children.Add(Section($"Auf dem Desktop ({apps.Count})"));
+        var rows = new List<UIElement>();
+        if (apps.Count == 0)
+            rows.Add(Row("Noch keine Apps auf dem Desktop", "Übernimm deine bisherigen Symbole oder füge unten einzelne Apps hinzu.", null, ""));
+        foreach (var app in apps.ToList())
+        {
+            var name = new TextBox { Text = app.Name, Width = 240, HorizontalAlignment = HorizontalAlignment.Left };
+            name.TextChanged += (_, _) => { app.Name = name.Text; Changed(); };
+            var g = new Grid { Margin = new Thickness(0, 8, 0, 8) };
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            g.ColumnDefinitions.Add(new ColumnDefinition());
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var icon = DockWidget.DockIcon(new DockItem { Name = app.Name, Path = app.Path }, 30);
+            icon.Margin = new Thickness(0, 0, 14, 0);
+            g.Children.Add(icon);
+            var mid = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            mid.Children.Add(name);
+            mid.Children.Add(new TextBlock { Text = app.Path, FontSize = 11, Foreground = Subtle, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(2, 4, 0, 0) });
+            Grid.SetColumn(mid, 1);
+            g.Children.Add(mid);
+            var del = IconBtn("", "Vom Desktop entfernen", () => App.Current.RemoveDesktopApp(app));
+            del.Margin = new Thickness(12, 0, 0, 0);
+            Grid.SetColumn(del, 2);
+            g.Children.Add(del);
+            rows.Add(g);
+        }
+        p.Children.Add(Card(rows.ToArray()));
+
+        // ---- Von deinem bisherigen Desktop ----
+        var folder = ShellSettings.DesktopFolderItems()
+            .Where(f => !apps.Any(a => string.Equals(a.Path, f.Path, StringComparison.OrdinalIgnoreCase))).ToList();
+        p.Children.Add(Section("Von deinem Windows-Desktop"));
+        var chips = new WrapPanel { Margin = new Thickness(0, 4, 0, 8) };
+        foreach (var f in folder)
+        {
+            var chip = new Border
+            {
+                CornerRadius = new CornerRadius(10), Padding = new Thickness(8, 6, 12, 6), Margin = new Thickness(0, 0, 8, 8), Cursor = Cursors.Hand,
+                Background = new SolidColorBrush(Color.FromArgb(0x12, 255, 255, 255)), ToolTip = "Zum Desktop hinzufügen",
+                Child = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Children =
+                    {
+                        DockWidget.DockIcon(new DockItem { Name = f.Name, Path = f.Path }, 22),
+                        new TextBlock { Text = f.Name, Foreground = Brushes.White, FontSize = 13, Margin = new Thickness(8, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center },
+                        new TextBlock { Text = "", FontFamily = (FontFamily)FindResource("IconFont"), Foreground = Subtle, FontSize = 11, VerticalAlignment = VerticalAlignment.Center }
+                    }
+                }
+            };
+            chip.MouseLeftButtonUp += (_, _) => App.Current.AddDesktopApp(f.Name, f.Path);
+            chips.Children.Add(chip);
+        }
+        var importAll = Btn($"Alle übernehmen ({folder.Count})", () => App.Current.ImportDesktopIcons(), accent: true);
+        importAll.IsEnabled = folder.Count > 0;
+        p.Children.Add(Card(
+            Row("Bisherige Desktopsymbole", folder.Count == 0 ? "Alles schon übernommen." : "Klicke einzelne an oder übernimm alle auf einmal.", importAll, ""),
+            chips));
+
+        p.Children.Add(Section("Andere App hinzufügen"));
+        p.Children.Add(AppPicker("Klicke auf eine App, um sie auf den Desktop zu legen.", App.Current.AddDesktopApp));
+        return p;
+    }
+
+    /// <summary>Durchsuchbare Liste aller installierten Apps + Dateiauswahl.</summary>
+    Border AppPicker(string hintText, Action<string, string> onPick)
+    {
         var search = new TextBox();
         var hint = new TextBlock { Text = "Apps durchsuchen …", Foreground = Subtle, IsHitTestVisible = false, Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, FontSize = 14 };
         var list = new ListBox
@@ -214,7 +316,7 @@ public partial class SettingsWindow : Window
         list.MouseLeftButtonUp += (_, e) =>
         {
             if (ItemsControl.ContainerFromElement(list, (DependencyObject)e.OriginalSource) is ListBoxItem { DataContext: AppEntry a })
-                App.Current.PinToDock(a.Name, a.Target);
+                onPick(a.Name, a.Target);
         };
         _ = LoadApps();
         async System.Threading.Tasks.Task LoadApps()
@@ -227,24 +329,14 @@ public partial class SettingsWindow : Window
         {
             var d = new OpenFileDialog { Filter = "Programme & Verknüpfungen|*.exe;*.lnk;*.url;*.bat|Alle Dateien|*.*" };
             if (d.ShowDialog(this) == true)
-                App.Current.PinToDock(System.IO.Path.GetFileNameWithoutExtension(d.FileName), d.FileName);
+                onPick(System.IO.Path.GetFileNameWithoutExtension(d.FileName), d.FileName);
         });
         var searchGrid = new Grid { Children = { search, hint } };
-        p.Children.Add(Card(new StackPanel
+        return Card(new StackPanel
         {
             Margin = new Thickness(0, 12, 0, 12),
-            Children = { searchGrid, list, new TextBlock { Text = "Klicke auf eine App, um sie ans Dock zu heften.", Foreground = Subtle, FontSize = 12, Margin = new Thickness(2, 0, 0, 10) }, file }
-        }));
-        return p;
-
-        void Move(int i, int dir)
-        {
-            int j = i + dir;
-            if (j < 0 || j >= items.Count) return;
-            (items[i], items[j]) = (items[j], items[i]);
-            Changed();
-            ShowPage("dock");
-        }
+            Children = { searchGrid, list, new TextBlock { Text = hintText, Foreground = Subtle, FontSize = 12, Margin = new Thickness(2, 0, 0, 10) }, file }
+        });
     }
 
     FrameworkElement LookPage()

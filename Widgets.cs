@@ -535,6 +535,60 @@ public sealed class DockWidget : WidgetWindow
     protected override Point DefaultPosition(Rect wa, Size s) => new(wa.Left + (wa.Width - s.Width) / 2, wa.Bottom - s.Height - 4);
 }
 
+// ======================================================================
+//  Einzelne App als Symbol auf dem Desktop
+// ======================================================================
+public sealed class DesktopAppWidget : WidgetWindow
+{
+    readonly DesktopApp _app;
+    readonly Border _box = new() { CornerRadius = new CornerRadius(8), Padding = new Thickness(6, 6, 6, 4), Background = Brushes.Transparent, Cursor = System.Windows.Input.Cursors.Hand };
+    static readonly Brush Hover = Theme.Frozen(new SolidColorBrush(Color.FromArgb(0x26, 255, 255, 255)));
+
+    public DesktopAppWidget(DesktopApp app) : base("icon:" + app.Id)
+    {
+        _app = app;
+        _box.MouseEnter += (_, _) => { if (!App.Current.EditMode) _box.Background = Hover; };
+        _box.MouseLeave += (_, _) => _box.Background = Brushes.Transparent;
+        _box.MouseLeftButtonUp += (_, _) => { if (!App.Current.EditMode) Launch.Start(_app.Path); };
+
+        var remove = new MenuItem { Header = "Vom Desktop entfernen" };
+        remove.Click += (_, _) => App.Current.RemoveDesktopApp(_app);
+        var arrange = new MenuItem { Header = "Widgets anordnen" };
+        arrange.Click += (_, _) => App.Current.SetEditMode(true);
+        var edit = new MenuItem { Header = "Desktop-Apps bearbeiten …" };
+        edit.Click += (_, _) => App.Current.OpenSettings(page: "apps");
+        _box.ContextMenu = new ContextMenu { Items = { remove, arrange, edit } };
+        SetBody(_box);
+    }
+
+    public override void ApplyConfig()
+    {
+        double size = Math.Clamp(Config.Current.DesktopIconSize, 24, 128);
+        var item = new DockItem { Name = _app.Name, Path = _app.Path };
+        var label = new TextBlock
+        {
+            Text = _app.Name, Foreground = Brushes.White, FontSize = 11.5, FontFamily = Txt.Font,
+            TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxHeight = 32, Width = Math.Max(72, size + 26), Margin = new Thickness(0, 5, 0, 0),
+            Effect = new DropShadowEffect { BlurRadius = 6, ShadowDepth = 0, Opacity = 0.9 }
+        };
+        var icon = DockWidget.DockIcon(item, size);
+        icon.HorizontalAlignment = HorizontalAlignment.Center;
+        _box.Child = new StackPanel { Children = { icon, label } };
+        _box.ToolTip = _app.Path;
+        base.ApplyConfig();
+    }
+
+    protected override Point DefaultPosition(Rect wa, Size s)
+    {
+        // Wie die normalen Desktopsymbole: Spalten von oben links
+        int index = Math.Max(0, Config.Current.DesktopApps.IndexOf(_app));
+        double cellH = Math.Max(s.Height + 8, 96), cellW = Math.Max(s.Width + 8, 92);
+        int perCol = Math.Max(1, (int)((wa.Height - 120) / cellH));
+        return new Point(wa.Left + 14 + index / perCol * cellW, wa.Top + 44 + index % perCol * cellH);
+    }
+}
+
 internal static class UiExt
 {
     public static T With<T, TV>(this T o, Action<DependencyObject, TV> setter, TV value) where T : DependencyObject

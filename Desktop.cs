@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -91,8 +92,40 @@ internal static class DesktopLayer
         return found != IntPtr.Zero ? found : Native.FindWindow("Progman", null);
     }
 
+    // ---------- Windows-Desktopsymbole ----------
+    static bool _hideIcons, _hiddenByUs;
+
+    /// <summary>Blendet die normalen Desktopsymbole aus/ein (wie Rechtsklick → Ansicht → Desktopsymbole anzeigen).</summary>
+    public static void SetHideIcons(bool hide)
+    {
+        _hideIcons = hide;
+        EnsureIconState();
+    }
+
+    /// <summary>Beim Beenden: nur zurückstellen, was NovaShell selbst ausgeblendet hat.</summary>
+    public static void RestoreIcons()
+    {
+        _hideIcons = false;
+        if (_hiddenByUs) EnsureIconState();
+    }
+
+    static void EnsureIconState()
+    {
+        var host = DesktopHost();
+        var defView = Native.FindWindowEx(host, IntPtr.Zero, "SHELLDLL_DefView", null);
+        if (defView == IntPtr.Zero) return;
+        var list = Native.FindWindowEx(defView, IntPtr.Zero, "SysListView32", null);
+        if (list == IntPtr.Zero) return;
+        bool visible = Native.IsWindowVisible(list);
+        if (_hideIcons == !visible) return;
+        if (!_hideIcons && !_hiddenByUs) return; // vom Nutzer selbst ausgeblendet -> nicht anfassen
+        Native.SendMessage(defView, 0x0111 /* WM_COMMAND */, new IntPtr(0x7402) /* Symbole ein/aus */, IntPtr.Zero);
+        _hiddenByUs = _hideIcons;
+    }
+
     static void UpdateCovered()
     {
+        if (_hideIcons) EnsureIconState(); // z. B. nach einem Explorer-Neustart wieder ausblenden
         bool c = ComputeCovered();
         if (c == Covered) return;
         Covered = c;
@@ -181,10 +214,63 @@ public abstract class WidgetWindow : Window
         PreviewMouseLeftButtonDown += OnEditDrag;
     }
 
+    readonly Border _grip = new()
+    {
+        Width = 16, Height = 16, CornerRadius = new CornerRadius(8, 0, 6, 0),
+        HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
+        Cursor = Cursors.SizeNWSE, Visibility = Visibility.Collapsed, ToolTip = "Ziehen = Größe ändern",
+    };
+    Point _gripStart;
+    double _gripScale, _gripWidth;
+
     protected void SetBody(FrameworkElement body)
     {
         body.LayoutTransform = _scale;
-        Content = body;
+        _grip.MouseLeftButtonDown += GripDown;
+        _grip.MouseMove += GripMove;
+        _grip.MouseLeftButtonUp += GripUp;
+        Content = new Grid { Children = { body, _grip } };
+        PreviewMouseWheel += OnEditWheel;
+    }
+
+    // ---------- Größe ändern: Ecke ziehen oder Mausrad (nur im Anordnen-Modus) ----------
+    void GripDown(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        _gripStart = PointToScreen(e.GetPosition(this));
+        _gripScale = Cfg.Scale;
+        _gripWidth = Math.Max(20, ActualWidth);
+        _grip.CaptureMouse();
+    }
+
+    void GripMove(object sender, MouseEventArgs e)
+    {
+        if (!_grip.IsMouseCaptured) return;
+        var p = PointToScreen(e.GetPosition(this));
+        double dx = (p.X - _gripStart.X) / VisualTreeHelper.GetDpi(this).DpiScaleX;
+        SetScale(_gripScale * (_gripWidth + dx) / _gripWidth, save: false);
+    }
+
+    void GripUp(object sender, MouseButtonEventArgs e)
+    {
+        if (!_grip.IsMouseCaptured) return;
+        _grip.ReleaseMouseCapture();
+        e.Handled = true;
+        Config.Save();
+    }
+
+    void OnEditWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (!App.Current.EditMode) return;
+        e.Handled = true;
+        SetScale(Cfg.Scale * Math.Pow(1.06, e.Delta / 120.0), save: true);
+    }
+
+    void SetScale(double s, bool save)
+    {
+        Cfg.Scale = Math.Round(Math.Clamp(s, 0.3, 3), 3);
+        _scale.ScaleX = _scale.ScaleY = Cfg.Scale;
+        if (save) Config.Save();
     }
 
     /// <summary>Einstellungen neu anwenden (Größe, Deckkraft, Position, Inhalte).</summary>
@@ -226,11 +312,13 @@ public abstract class WidgetWindow : Window
         BorderThickness = new Thickness(edit ? 1.5 : 0);
         Background = edit ? new SolidColorBrush(Color.FromArgb(0x26, a.R, a.G, a.B)) : Brushes.Transparent;
         Cursor = edit ? Cursors.SizeAll : null;
+        _grip.Background = new SolidColorBrush(a);
+        _grip.Visibility = edit ? Visibility.Visible : Visibility.Collapsed;
     }
 
     void OnEditDrag(object sender, MouseButtonEventArgs e)
     {
-        if (!App.Current.EditMode) return;
+        if (!App.Current.EditMode || _grip.IsMouseOver) return;
         e.Handled = true;
         try { DragMove(); } catch { }
         Cfg.X = Math.Round(Left);
