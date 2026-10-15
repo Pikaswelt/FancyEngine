@@ -1,7 +1,7 @@
-<Window x:Class="NovaShell.SettingsWindow"
+<Window x:Class="FancyEngine.SettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="NovaShell" Width="1020" Height="700" MinWidth="820" MinHeight="520"
+        Title="FancyEngine" Width="1020" Height="700" MinWidth="820" MinHeight="520"
         WindowStartupLocation="CenterScreen" WindowStyle="None" ResizeMode="CanResize"
         Background="#0E0E13" UseLayoutRounding="True">
   <WindowChrome.WindowChrome>
@@ -25,10 +25,10 @@
 
         <StackPanel Orientation="Horizontal" Margin="6,0,0,26">
           <Border Width="38" Height="38" CornerRadius="11" Background="{DynamicResource AccentBrush}">
-            <TextBlock Text="N" Foreground="White" FontSize="19" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            <TextBlock Text="F" Foreground="White" FontSize="19" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
           </Border>
           <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
-            <TextBlock Text="NovaShell" Foreground="White" FontSize="17" FontWeight="SemiBold"/>
+            <TextBlock Text="FancyEngine" Foreground="White" FontSize="17" FontWeight="SemiBold"/>
             <TextBlock Text="Desktop Experience" Foreground="{StaticResource SubtleTextBrush}" FontSize="11.5"/>
           </StackPanel>
         </StackPanel>

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Windows;
@@ -7,7 +7,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using WF = System.Windows.Forms;
 
-namespace NovaShell;
+namespace FancyEngine;
 
 /// <summary>
 /// Hintergrund: Bilder werden direkt als Windows-Hintergrund gesetzt (kostet nichts),
@@ -81,7 +81,7 @@ public static class WallpaperEngine
 
     public static void Shutdown() => StopVideo();
 
-    /// <summary>Kopiert eine Datei in die NovaShell-Bibliothek und gibt den neuen Pfad zurück.</summary>
+    /// <summary>Kopiert eine Datei in die FancyEngine-Bibliothek und gibt den neuen Pfad zurück.</summary>
     public static string Import(string source)
     {
         Directory.CreateDirectory(Config.WallpaperDir);
@@ -103,7 +103,7 @@ public static class WallpaperEngine
 
 
 /// <summary>
-/// Vollbild-Videofenster ganz unten in NovaShells Desktop-Ebene (unter allen Widgets und Fenstern).
+/// Vollbild-Videofenster ganz unten in FancyEngines Desktop-Ebene (unter allen Widgets und Fenstern).
 /// Ein normales Fenster statt Einhängen in Explorer – Windows 11 24H2 zeichnet fremde Fenster dort nicht mehr.
 /// </summary>
 public sealed class VideoWallpaperWindow : Window
@@ -117,7 +117,7 @@ public sealed class VideoWallpaperWindow : Window
 
     public VideoWallpaperWindow()
     {
-        Title = "NovaShell Wallpaper";
+        Title = "FancyEngine Wallpaper";
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
         ShowInTaskbar = false;
@@ -131,7 +131,7 @@ public sealed class VideoWallpaperWindow : Window
         _video.MediaFailed += (_, e) => Config.Log(e.ErrorException);
         _video.MediaOpened += (_, _) =>
         {
-            if (Environment.GetEnvironmentVariable("NOVASHELL_TRACE") == "1")
+            if (Environment.GetEnvironmentVariable("FANCYENGINE_TRACE") == "1" || Environment.GetEnvironmentVariable("NOVASHELL_TRACE") == "1")
                 File.AppendAllText(Path.Combine(Config.Dir, "startup.txt"), $"\nVideo geöffnet: {_video.NaturalVideoWidth}x{_video.NaturalVideoHeight}");
         };
 
@@ -170,7 +170,7 @@ public sealed class VideoWallpaperWindow : Window
             {
                 Item("Hintergrund ändern …", () => App.Current.OpenSettings(page: "wallpaper")),
                 Item("Widgets anordnen", () => App.Current.SetEditMode(true)),
-                Item("NovaShell-Einstellungen", () => App.Current.OpenSettings()),
+                Item("FancyEngine-Einstellungen", () => App.Current.OpenSettings()),
                 new Separator(),
                 Item("Anzeigeeinstellungen", () => Launch.Start("ms-settings:display")),
                 Item("Personalisieren", () => Launch.Start("ms-settings:personalization")),

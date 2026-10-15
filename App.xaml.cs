@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -11,7 +11,7 @@ using Microsoft.Win32;
 using SD = System.Drawing;
 using WF = System.Windows.Forms;
 
-namespace NovaShell;
+namespace FancyEngine;
 
 public partial class App : Application
 {
@@ -45,8 +45,11 @@ public partial class App : Application
     HwndSource? _msg;
     readonly DispatcherTimer _idleTimer = new() { Interval = TimeSpan.FromSeconds(15) };
     bool _booting;
+    bool _bootPending; // Intro steht noch aus (läuft direkt nach der ersten PIN-Eingabe)
 
     public bool IsLocked => _lock != null;
+    /// <summary>Sperrbildschirm oder Intro verdecken den Bildschirm.</summary>
+    public bool IsCovered => _lock != null || _booting;
     public bool EditMode { get; private set; }
 
     protected override void OnStartup(StartupEventArgs e)
@@ -60,8 +63,8 @@ public partial class App : Application
             return;
         }
 
-        _mutex = new Mutex(true, @"Local\NovaShell.SingleInstance", out _ownsMutex);
-        var openSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\NovaShell.OpenSettings");
+        _mutex = new Mutex(true, @"Local\FancyEngine.SingleInstance", out _ownsMutex);
+        var openSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\FancyEngine.OpenSettings");
         if (!_ownsMutex)
         {
             // Läuft schon -> dort die Einstellungen öffnen
@@ -71,7 +74,7 @@ public partial class App : Application
         }
         ThreadPool.RegisterWaitForSingleObject(openSignal,
             (_, _) => Dispatcher.BeginInvoke(() => OpenSettings()), null, Timeout.Infinite, executeOnlyOnce: false);
-        var quitSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\NovaShell.Quit");
+        var quitSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\FancyEngine.Quit");
         ThreadPool.RegisterWaitForSingleObject(quitSignal,
             (_, _) => Dispatcher.BeginInvoke(() => { if (!IsLocked) { Exiting = true; Shutdown(); } }), null, Timeout.Infinite, executeOnlyOnce: false);
 
@@ -98,23 +101,36 @@ public partial class App : Application
             return;
         }
 
-        bool skipBoot = e.Args.Contains("--no-boot");
-        if (Config.Current.BootAnimation && !skipBoot) PlayBoot(AfterBoot);
-        else AfterBoot();
+        _bootPending = Config.Current.BootAnimation && !e.Args.Contains("--no-boot");
+        if (Config.Current.LockOnStart && Config.HasPin)
+        {
+            // Zuerst sofort die PIN-Abfrage, erst danach den Rest aufbauen.
+            // Das Intro startet direkt nach der PIN (OnUnlocked).
+            Lock();
+            Dispatcher.BeginInvoke(FinishStartup, DispatcherPriority.Background);
+        }
+        else if (_bootPending)
+        {
+            _bootPending = false;
+            PlayBoot(null);
+            // Alles hinter dem Intro aufbauen (Taskleiste wird unsichtbar ausgeblendet)
+            Dispatcher.BeginInvoke(FinishStartup, DispatcherPriority.Background);
+        }
+        else FinishStartup();
     }
 
-    void AfterBoot()
+    void FinishStartup()
     {
         ApplySettings();
-        if (Config.Current.LockOnStart) Lock();
         if (!Config.HasPin && Config.Current.LockOnStart) OpenSettings(page: "lock");
         Dispatcher.BeginInvoke(() =>
         {
-            if (Environment.GetEnvironmentVariable("NOVASHELL_TRACE") == "1")
+            if (Environment.GetEnvironmentVariable("FANCYENGINE_TRACE") == "1" || Environment.GetEnvironmentVariable("NOVASHELL_TRACE") == "1")
                 System.IO.File.WriteAllText(System.IO.Path.Combine(Config.Dir, "startup.txt"),
                     $"{(DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime).TotalMilliseconds:0} ms");
             _ = AppIndex.GetAsync(); // App-Liste erst nach dem Start vorwärmen
             Install.EnsureRegistered(); // Startmenü + "Installierte Apps"
+            System.Threading.Tasks.Task.Run(Autostart.Upgrade); // Autostart ohne Windows-Startverzögerung
             Native.TrimMemory();
         }, DispatcherPriority.ApplicationIdle);
     }
@@ -263,6 +279,12 @@ public partial class App : Application
         foreach (var b in _blackouts) b.Close();
         _blackouts.Clear();
         _lock = null;
+        if (_bootPending)
+        {
+            _bootPending = false;
+            PlayBoot(null); // ohne Verzögerung direkt nach der PIN
+            return;
+        }
         Dispatcher.BeginInvoke(Native.TrimMemory, DispatcherPriority.ApplicationIdle);
     }
 
@@ -376,7 +398,7 @@ public partial class App : Application
     // ---------- Hotkeys (Strg+Alt+L sperren, Strg+Alt+Leertaste Startmenü) ----------
     void CreateHotkeys()
     {
-        var p = new HwndSourceParameters("NovaShellHotkeys") { Width = 0, Height = 0, WindowStyle = 0, ParentWindow = new IntPtr(-3) };
+        var p = new HwndSourceParameters("FancyEngineHotkeys") { Width = 0, Height = 0, WindowStyle = 0, ParentWindow = new IntPtr(-3) };
         _msg = new HwndSource(p);
         _msg.AddHook((IntPtr h, int msg, IntPtr w, IntPtr l, ref bool handled) =>
         {
@@ -407,7 +429,7 @@ public partial class App : Application
         menu.Items.Add("Beenden", null, (_, _) => Quit());
         menu.Opening += (_, e) => e.Cancel = IsLocked;
 
-        _tray = new WF.NotifyIcon { Text = "NovaShell", ContextMenuStrip = menu, Visible = true };
+        _tray = new WF.NotifyIcon { Text = "FancyEngine", ContextMenuStrip = menu, Visible = true };
         _tray.DoubleClick += (_, _) => OpenSettings();
     }
 

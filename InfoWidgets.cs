@@ -9,7 +9,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Threading;
 
-namespace NovaShell;
+namespace FancyEngine;
 
 /// <summary>Gemeinsames Aussehen der Info-Karten (wie das Musik-Widget).</summary>
 internal static class InfoCard

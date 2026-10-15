@@ -6,7 +6,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using WF = System.Windows.Forms;
 
-namespace NovaShell;
+namespace FancyEngine;
 
 /// <summary>
 /// Start-Animation: eine Leuchtlinie wächst aus der Mitte, wird zur Welle,
@@ -15,8 +15,10 @@ namespace NovaShell;
 public partial class BootWindow : Window
 {
     const double Duration = 3.6;
+    const double FadeSeconds = 0.55;
     bool _finishing, _running;
     TimeSpan? _start;
+    System.Windows.Threading.DispatcherTimer? _maxTimer;
 
     public BootWindow()
     {
@@ -50,11 +52,17 @@ public partial class BootWindow : Window
         Loaded += (_, _) => { Native.PlaceOn(this, WF.Screen.PrimaryScreen!.Bounds); Start(); };
         PreviewKeyDown += (_, _) => Finish();
         PreviewMouseDown += (_, _) => Finish();
-        Closed += (_, _) => StopLoop();
+        Closed += (_, _) => { StopLoop(); _maxTimer?.Stop(); };
     }
 
     void Start()
     {
+        // Harte Obergrenze: spätestens nach BootMaxSeconds (inklusive Ausblenden) ist das Intro vorbei
+        double max = Math.Clamp(Config.Current.BootMaxSeconds, 1, 60);
+        _maxTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(Math.Max(0.3, max - FadeSeconds)) };
+        _maxTimer.Tick += (_, _) => { _maxTimer.Stop(); Finish(); };
+        _maxTimer.Start();
+
         var video = Config.Current.BootVideoPath;
         if (!string.IsNullOrWhiteSpace(video) && File.Exists(video))
         {
@@ -183,7 +191,8 @@ public partial class BootWindow : Window
     {
         if (_finishing) return;
         _finishing = true;
-        var fade = new DoubleAnimation(0, TimeSpan.FromMilliseconds(550)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn } };
+        _maxTimer?.Stop();
+        var fade = new DoubleAnimation(0, TimeSpan.FromSeconds(FadeSeconds)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn } };
         fade.Completed += (_, _) =>
         {
             StopLoop();

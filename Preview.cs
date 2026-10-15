@@ -1,14 +1,14 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
-namespace NovaShell;
+namespace FancyEngine;
 
 /// <summary>
-/// Entwickler-Hilfe: "NovaShell.exe --preview &lt;ordner&gt;" zeichnet Desktop-Widgets, Einstellungsseiten
+/// Entwickler-Hilfe: "FancyEngine.exe --preview &lt;ordner&gt;" zeichnet Desktop-Widgets, Einstellungsseiten
 /// und Start-Animation als PNG – nur die eigenen Fenster, nie den restlichen Bildschirm.
 /// </summary>
 internal static class Preview

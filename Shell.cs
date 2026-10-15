@@ -14,7 +14,7 @@ using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 
-namespace NovaShell;
+namespace FancyEngine;
 
 public static class Theme
 {
@@ -54,7 +54,7 @@ public static class Launch
         }
         catch (Exception ex)
         {
-            MessageBox.Show($"Konnte nicht gestartet werden:\n{target}\n\n{ex.Message}", "NovaShell",
+            MessageBox.Show($"Konnte nicht gestartet werden:\n{target}\n\n{ex.Message}", "FancyEngine",
                 MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }

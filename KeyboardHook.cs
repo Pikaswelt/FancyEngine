@@ -1,11 +1,11 @@
 using System;
 using System.Runtime.InteropServices;
 
-namespace NovaShell;
+namespace FancyEngine;
 
 /// <summary>
 /// Globaler Tastatur-Hook. Ist nur aktiv, solange er gebraucht wird
-/// (Sperrbildschirm offen oder "Windows-Taste öffnet NovaShell-Start" an).
+/// (Sperrbildschirm offen oder "Windows-Taste öffnet FancyEngine-Start" an).
 /// </summary>
 internal sealed class KeyboardHook : IDisposable
 {

@@ -3,10 +3,10 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Windows.Media;
 
-namespace NovaShell;
+namespace FancyEngine;
 
 /// <summary>
-/// Färbt die Titelleisten aller Programme passend zu NovaShell ein (Windows 11, über DWM):
+/// Färbt die Titelleisten aller Programme passend zu FancyEngine ein (Windows 11, über DWM):
 /// dunkle Leiste, aktives Fenster mit Akzent-Rand und heller Schrift, inaktive Fenster gedimmt.
 /// Ereignisgesteuert – nur wenn ein Fenster erscheint oder aktiv wird, kein Abfragen.
 /// </summary>

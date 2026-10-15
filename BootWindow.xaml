@@ -1,8 +1,8 @@
-<Window x:Class="NovaShell.BootWindow"
+<Window x:Class="FancyEngine.BootWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:local="clr-namespace:NovaShell"
-        Title="NovaShell" WindowStyle="None" ResizeMode="NoResize" ShowInTaskbar="False"
+        xmlns:local="clr-namespace:FancyEngine"
+        Title="FancyEngine" WindowStyle="None" ResizeMode="NoResize" ShowInTaskbar="False"
         Topmost="True" Background="Black" Cursor="None">
   <Grid x:Name="Root">
     <MediaElement x:Name="Video" LoadedBehavior="Manual" UnloadedBehavior="Close" Stretch="UniformToFill" Visibility="Collapsed"/>

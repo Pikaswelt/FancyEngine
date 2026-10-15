@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 
-namespace NovaShell;
+namespace FancyEngine;
 
 /// <summary>Win32-Aufrufe, die WPF nicht direkt anbietet.</summary>
 internal static class Native

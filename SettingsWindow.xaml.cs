@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -11,7 +11,7 @@ using System.Windows.Shapes;
 using System.Windows.Threading;
 using Microsoft.Win32;
 
-namespace NovaShell;
+namespace FancyEngine;
 
 /// <summary>Einstellungen: Seitenleiste + Karten. Jede Änderung wird sofort angewendet und gespeichert.</summary>
 public partial class SettingsWindow : Window
@@ -169,7 +169,7 @@ public partial class SettingsWindow : Window
                     rows.Add(Row("Ort", s.WeatherPlace.Length > 0 ? $"Gefunden: {s.WeatherPlace}" : "Stadt eingeben und suchen – Wetterdaten von Open-Meteo", WeatherSearch()));
                     break;
                 case "dock":
-                    rows.Add(Row("Start-Knopf anzeigen", "Öffnet das NovaShell-Startmenü", Toggle(s.DockShowStart, v => s.DockShowStart = v)));
+                    rows.Add(Row("Start-Knopf anzeigen", "Öffnet das FancyEngine-Startmenü", Toggle(s.DockShowStart, v => s.DockShowStart = v)));
                     rows.Add(Row("Apps im Dock", $"{s.DockItems.Count} Apps", Btn("Bearbeiten", () => ShowPage("dock"))));
                     break;
             }
@@ -237,7 +237,7 @@ public partial class SettingsWindow : Window
         var s = Config.Current;
 
         p.Children.Add(Card(
-            Row("Windows-Desktopsymbole ausblenden", "Wie Rechtsklick → Ansicht → Desktopsymbole anzeigen. Beim Beenden von NovaShell kommen sie zurück.",
+            Row("Windows-Desktopsymbole ausblenden", "Wie Rechtsklick → Ansicht → Desktopsymbole anzeigen. Beim Beenden von FancyEngine kommen sie zurück.",
                 Toggle(s.HideDesktopIcons, v => s.HideDesktopIcons = v), ""),
             Row("Symbolgröße", "Für alle Desktop-Apps (einzelne kannst du im Anordnen-Modus an der Ecke ziehen)",
                 SliderBox(28, 96, s.DesktopIconSize, v => $"{v:0} px", v => s.DesktopIconSize = v, snap: 2), ""),
@@ -518,7 +518,7 @@ public partial class SettingsWindow : Window
 
         var barColor = Input(s.TitlebarColor, v => { if (Theme.TryParse(v, out _)) s.TitlebarColor = v.Trim(); }, 140);
         p.Children.Add(Card(
-            Row("Titelleisten einfärben", "Alle Programmfenster bekommen eine dunkle Leiste im NovaShell-Look statt der Windows-Farbe", Toggle(s.TitlebarEnabled, v => s.TitlebarEnabled = v), ""),
+            Row("Titelleisten einfärben", "Alle Programmfenster bekommen eine dunkle Leiste im FancyEngine-Look statt der Windows-Farbe", Toggle(s.TitlebarEnabled, v => s.TitlebarEnabled = v), ""),
             Row("Leistenfarbe", null, Segmented(
                 [("#17171D", "Nacht"), ("#000000", "Schwarz"), ("#1A1726", "Violett"), ("#111C24", "Blaugrau")],
                 s.TitlebarColor.ToUpperInvariant(), v => s.TitlebarColor = v, "look")),
@@ -552,7 +552,7 @@ public partial class SettingsWindow : Window
         p.Children.Add(Card(Row("Schrift", "Für Uhr, Datum, Kalender und Start-Animation", null, ""), fonts));
 
         p.Children.Add(Card(Row("Name", "Erscheint in der Start-Animation und auf dem Sperrbildschirm",
-            Input(s.Title, v => s.Title = v.Trim().Length > 0 ? v.Trim() : "NovaShell"), "")));
+            Input(s.Title, v => s.Title = v.Trim().Length > 0 ? v.Trim() : "FancyEngine"), "")));
         return p;
     }
 
@@ -618,12 +618,14 @@ public partial class SettingsWindow : Window
 
     FrameworkElement BootPage()
     {
-        var p = Page("Start-Animation", "Wird beim Start von NovaShell gezeigt. Eine Taste oder ein Klick überspringt sie.");
+        var p = Page("Start-Animation", "Wird beim Start von FancyEngine gezeigt. Eine Taste oder ein Klick überspringt sie.");
         var s = Config.Current;
         var video = Input(s.BootVideoPath ?? "", v => s.BootVideoPath = string.IsNullOrWhiteSpace(v) ? null : v.Trim(), 220);
         p.Children.Add(Card(
             Row("Start-Animation abspielen", null, Toggle(s.BootAnimation, v => s.BootAnimation = v), ""),
-            Row("Name", "Großer Schriftzug in der Animation", Input(s.Title, v => s.Title = v.Trim().Length > 0 ? v.Trim() : "NovaShell"), ""),
+            Row("Maximale Dauer", "Danach wird das Intro ausgeblendet, auch bei langen Videos",
+                SliderBox(1, 30, s.BootMaxSeconds, v => $"{v:0} s", v => s.BootMaxSeconds = v, snap: 1), ""),
+            Row("Name", "Großer Schriftzug in der Animation", Input(s.Title, v => s.Title = v.Trim().Length > 0 ? v.Trim() : "FancyEngine"), ""),
             Row("Untertitel", "Platzhalter wie {user} oder {os} erlaubt (siehe unten)", Input(s.BootSubtitle, v => s.BootSubtitle = v), ""),
             Row("Eigenes Video", "Optional: .mp4 / .wmv statt der eingebauten Animation", Buttons(video, Btn("…", () =>
             {
@@ -707,9 +709,9 @@ public partial class SettingsWindow : Window
         var s = Config.Current;
 
         p.Children.Add(Card(
-            Row("Mit Windows starten", "NovaShell startet automatisch nach der Anmeldung",
+            Row("Mit Windows starten", "FancyEngine startet automatisch nach der Anmeldung",
                 Toggle(Autostart.IsEnabled, v => { try { Autostart.Set(v); } catch (Exception ex) { Config.Log(ex); } }), ""),
-            Row("Windows-Taste öffnet NovaShell-Start", "Kombinationen wie Win+E oder Win+D funktionieren weiterhin",
+            Row("Windows-Taste öffnet FancyEngine-Start", "Kombinationen wie Win+E oder Win+D funktionieren weiterhin",
                 Toggle(s.WinKeyOpensLauncher, v => s.WinKeyOpensLauncher = v), "")));
 
         p.Children.Add(Section("Tastenkürzel"));
@@ -722,14 +724,14 @@ public partial class SettingsWindow : Window
             Row("Einstellungsordner", Config.Dir, Btn("Öffnen", () => Process.Start(new ProcessStartInfo(Config.Dir) { UseShellExecute = true })?.Dispose()), ""),
             Row("Alles zurücksetzen", "Setzt alle Einstellungen inklusive PIN und Positionen zurück", Btn("Zurücksetzen", () =>
             {
-                if (MessageBox.Show(this, "Wirklich alle NovaShell-Einstellungen zurücksetzen?", "NovaShell",
+                if (MessageBox.Show(this, "Wirklich alle FancyEngine-Einstellungen zurücksetzen?", "FancyEngine",
                         MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
                 Config.ResetAll();
                 Theme.Apply(Config.Current.Accent);
                 App.Current.ApplySettings();
                 ShowPage("system");
             }), ""),
-            Row("NovaShell beenden", "Entfernt alle Widgets bis zum nächsten Start", Btn("Beenden", () => { SaveNow(); App.Current.Quit(); }), "")));
+            Row("FancyEngine beenden", "Entfernt alle Widgets bis zum nächsten Start", Btn("Beenden", () => { SaveNow(); App.Current.Quit(); }), "")));
         return p;
     }
 

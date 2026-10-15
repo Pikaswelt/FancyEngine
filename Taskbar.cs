@@ -8,7 +8,7 @@ using System.Text.Json;
 using System.Windows.Media;
 using System.Windows.Threading;
 
-namespace NovaShell;
+namespace FancyEngine;
 
 /// <summary>
 /// Taskleiste durchsichtig / Unschärfe / Acryl – wie TranslucentTB.

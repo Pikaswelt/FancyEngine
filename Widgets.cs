@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Globalization;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -14,7 +14,7 @@ using NAudio.CoreAudioApi;
 using NAudio.CoreAudioApi.Interfaces;
 using NAudio.Wave;
 
-namespace NovaShell;
+namespace FancyEngine;
 
 // ======================================================================
 //  Label oben links  ("KANSO / SAKURA NIGHT")

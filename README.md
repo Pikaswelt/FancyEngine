@@ -1,4 +1,4 @@
-# NovaShell
+# FancyEngine
 
 Eine eigene, ressourcenschonende Desktop-Oberfläche für Windows (C# / WPF, .NET 9).
 Alle Widgets liegen **direkt auf dem Desktop**, also über dem Hintergrundbild und unter allen Fenstern.
@@ -24,7 +24,7 @@ Dazu Einstellungen → **Widgets anordnen** (oder Tray-Menü). Dann gilt:
 
 ### Desktop-Apps
 
-NovaShell blendet die normalen Windows-Desktopsymbole aus. Das ist derselbe Schalter wie *Rechtsklick → Ansicht → Desktopsymbole anzeigen*; beim Beenden kommen sie wieder.
+FancyEngine blendet die normalen Windows-Desktopsymbole aus. Das ist derselbe Schalter wie *Rechtsklick → Ansicht → Desktopsymbole anzeigen*; beim Beenden kommen sie wieder.
 Unter Einstellungen → **Desktop-Apps** legst du nur die Apps auf den Desktop, die du willst:
 
 - einzeln aus deinen bisherigen Desktopsymbolen,
@@ -52,7 +52,7 @@ Jede App ist ein eigenes Widget, das du frei platzieren kannst.
 - Die Uhren wachen nur einmal pro Minute auf.
 - Die Audio-Welle zeichnet nur, solange Ton läuft. Verdeckt ein Fenster den Desktop (maximiert oder Vollbild), stoppt sie mitsamt der Audio-Aufnahme.
 - Jedes Widget ist ein kleines eigenes Fenster statt eines großen transparenten Overlays.
-- Icons werden zwischengespeichert, der Sperrbildschirm-Blur wird nur einmal berechnet, und nach Animationen gibt NovaShell Arbeitsspeicher frei.
+- Icons werden zwischengespeichert, der Sperrbildschirm-Blur wird nur einmal berechnet, und nach Animationen gibt FancyEngine Arbeitsspeicher frei.
 
 ## Bauen & Starten
 
@@ -77,7 +77,7 @@ Startoptionen:
 
 Der Sperrbildschirm ist ein **Komfort-Schutz** und ersetzt nicht die Windows-Anmeldung, denn `Strg+Alt+Entf` lässt sich bewusst nicht blockieren.
 
-**PIN vergessen?** `Strg+Alt+Entf` → Task-Manager → NovaShell beenden und anschließend `%APPDATA%\NovaShell\settings.json` löschen.
+**PIN vergessen?** `Strg+Alt+Entf` → Task-Manager → FancyEngine beenden und anschließend `%APPDATA%\FancyEngine\settings.json` löschen.
 
 ## Struktur
 

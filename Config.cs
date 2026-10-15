@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -7,7 +7,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Win32;
 
-namespace NovaShell;
+namespace FancyEngine;
 
 public sealed class DockItem
 {
@@ -73,7 +73,7 @@ public sealed class ShellSettings
     public int Version { get; set; }
 
     // Aussehen
-    public string Title { get; set; } = "NovaShell";
+    public string Title { get; set; } = "FancyEngine";
     public string Accent { get; set; } = "#38C6F4";
     public string Font { get; set; } = "Segoe UI";
 
@@ -122,6 +122,8 @@ public sealed class ShellSettings
 
     // Start-Animation
     public bool BootAnimation { get; set; } = true;
+    /// <summary>Maximale Gesamtdauer des Intros in Sekunden (gilt auch für eigene Videos).</summary>
+    public double BootMaxSeconds { get; set; } = 5;
     public string? BootVideoPath { get; set; }
     public string BootSubtitle { get; set; } = "Willkommen zurück, {user}";
     public bool BootOverlayEnabled { get; set; } = true;
@@ -204,10 +206,35 @@ public static class Config
 {
     public const int CurrentVersion = 2;
 
-    public static string Dir { get; } =
-        Environment.GetEnvironmentVariable("NOVASHELL_CONFIG_DIR") is { Length: > 0 } custom
-            ? custom
-            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "NovaShell");
+    public static string Dir { get; } = DetermineConfigDir();
+
+    static string DetermineConfigDir()
+    {
+        var custom = Environment.GetEnvironmentVariable("FANCYENGINE_CONFIG_DIR");
+        if (!string.IsNullOrEmpty(custom)) return custom;
+        custom = Environment.GetEnvironmentVariable("NOVASHELL_CONFIG_DIR");
+        if (!string.IsNullOrEmpty(custom)) return custom;
+
+        var newDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "FancyEngine");
+        var oldDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "NovaShell");
+
+        if (!Directory.Exists(newDir) && Directory.Exists(oldDir))
+        {
+            try
+            {
+                Directory.CreateDirectory(newDir);
+                foreach (var f in Directory.EnumerateFiles(oldDir, "*", SearchOption.AllDirectories))
+                {
+                    var rel = Path.GetRelativePath(oldDir, f);
+                    var dest = Path.Combine(newDir, rel);
+                    Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+                    File.Copy(f, dest, true);
+                }
+            }
+            catch { }
+        }
+        return newDir;
+    }
 
     static string FilePath => Path.Combine(Dir, "settings.json");
     static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
@@ -227,6 +254,7 @@ public static class Config
             try { File.Copy(FilePath, FilePath + ".broken", true); } catch { }
             Current = new();
         }
+        if (Current.Title == "NovaShell") Current.Title = "FancyEngine";
         Current.DockItems ??= ShellSettings.DefaultDockItems();
         Current.Widgets ??= new();
         Current.DesktopApps ??= new();
@@ -309,21 +337,108 @@ public static class Config
 public static class Autostart
 {
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    const string Name = "NovaShell";
+    const string Name = "FancyEngine";
+    const string TaskName = "FancyEngine Autostart";
+    const string OldName = "NovaShell";
+    const string OldTaskName = "NovaShell Autostart";
 
     public static bool IsEnabled
     {
         get
         {
             using var k = Registry.CurrentUser.OpenSubKey(RunKey);
-            return k?.GetValue(Name) is string;
+            return k?.GetValue(Name) is string || k?.GetValue(OldName) is string || TaskExists() || OldTaskExists();
         }
     }
 
+    /// <summary>
+    /// Autostart als Aufgabe "Bei Anmeldung" ohne Verzögerung. Der normale Run-Eintrag
+    /// wird von Windows erst nach dem Desktop-Aufbau gestartet; die Aufgabe startet sofort bei der Anmeldung.
+    /// Funktioniert ohne Adminrechte, sonst Fallback auf den Run-Eintrag.
+    /// </summary>
     public static void Set(bool on)
     {
         using var k = Registry.CurrentUser.CreateSubKey(RunKey);
-        if (on) k.SetValue(Name, $"\"{Environment.ProcessPath}\"");
-        else k.DeleteValue(Name, false);
+        k.DeleteValue(OldName, false);
+        RunSchtasks($"/delete /tn \"{OldTaskName}\" /f");
+
+        if (!on)
+        {
+            k.DeleteValue(Name, false);
+            RunSchtasks($"/delete /tn \"{TaskName}\" /f");
+            return;
+        }
+        var exe = Environment.ProcessPath!;
+        if (CreateTask(exe)) k.DeleteValue(Name, false);
+        else k.SetValue(Name, $"\"{exe}\"");
+    }
+
+    /// <summary>Bestehende Run-Einträge auf die sofort startende Aufgabe umstellen.</summary>
+    public static void Upgrade()
+    {
+        try
+        {
+            using var k = Registry.CurrentUser.OpenSubKey(RunKey, writable: true);
+            var cmd = k?.GetValue(Name) as string ?? k?.GetValue(OldName) as string;
+            k?.DeleteValue(OldName, false);
+            RunSchtasks($"/delete /tn \"{OldTaskName}\" /f");
+
+            if (cmd != null)
+            {
+                var exe = cmd.Trim().Trim('"');
+                if (System.IO.File.Exists(exe))
+                {
+                    if (CreateTask(exe)) k?.DeleteValue(Name, false);
+                }
+            }
+        }
+        catch (Exception ex) { Config.Log(ex); }
+    }
+
+    static bool TaskExists() => RunSchtasks($"/query /tn \"{TaskName}\"") == 0;
+    static bool OldTaskExists() => RunSchtasks($"/query /tn \"{OldTaskName}\"") == 0;
+
+    static bool CreateTask(string exe)
+    {
+        try
+        {
+            var user = Environment.UserDomainName + "\\" + Environment.UserName;
+            string esc(string v) => System.Security.SecurityElement.Escape(v) ?? "";
+            var xml = $"""
+                <?xml version="1.0" encoding="UTF-16"?>
+                <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+                  <RegistrationInfo><Description>Startet FancyEngine sofort bei der Anmeldung</Description></RegistrationInfo>
+                  <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>{esc(user)}</UserId></LogonTrigger></Triggers>
+                  <Principals><Principal id="A"><UserId>{esc(user)}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
+                  <Settings>
+                    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+                    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+                    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+                    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+                    <Priority>4</Priority>
+                  </Settings>
+                  <Actions Context="A"><Exec><Command>{esc(exe)}</Command><WorkingDirectory>{esc(System.IO.Path.GetDirectoryName(exe) ?? "")}</WorkingDirectory></Exec></Actions>
+                </Task>
+                """;
+            var file = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"fancyengine-task-{Environment.ProcessId}.xml");
+            System.IO.File.WriteAllText(file, xml, Encoding.Unicode);
+            try { return RunSchtasks($"/create /tn \"{TaskName}\" /xml \"{file}\" /f") == 0; }
+            finally { try { System.IO.File.Delete(file); } catch { } }
+        }
+        catch (Exception ex) { Config.Log(ex); return false; }
+    }
+
+    static int RunSchtasks(string args)
+    {
+        try
+        {
+            using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("schtasks.exe", args)
+            { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true });
+            if (p == null) return -1;
+            p.StandardOutput.ReadToEnd();
+            p.StandardError.ReadToEnd();
+            return p.WaitForExit(10000) ? p.ExitCode : -1;
+        }
+        catch { return -1; }
     }
 }

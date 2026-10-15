@@ -6,7 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media.Animation;
 
-namespace NovaShell;
+namespace FancyEngine;
 
 /// <summary>Eigenes Startmenü mit Suche über alle installierten Apps.</summary>
 public partial class LauncherWindow : Window
@@ -122,7 +122,7 @@ public partial class LauncherWindow : Window
     void Power(string what, string args)
     {
         Hide();
-        if (MessageBox.Show($"Wirklich {what}? Nicht gespeicherte Arbeit geht verloren.", "NovaShell",
+        if (MessageBox.Show($"Wirklich {what}? Nicht gespeicherte Arbeit geht verloren.", "FancyEngine",
                 MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
             Launch.Run("shutdown.exe", args);
     }

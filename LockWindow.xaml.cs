@@ -10,7 +10,7 @@ using System.Windows.Shapes;
 using System.Windows.Threading;
 using WF = System.Windows.Forms;
 
-namespace NovaShell;
+namespace FancyEngine;
 
 /// <summary>Sperrbildschirm mit Uhr und PIN-Eingabe.</summary>
 public partial class LockWindow : Window
@@ -203,7 +203,7 @@ public partial class LockWindow : Window
         {
             _allowClose = true;
             _backToClock.Stop();
-            var fade = new DoubleAnimation(0, TimeSpan.FromMilliseconds(320)) { EasingFunction = new CubicEase() };
+            var fade = new DoubleAnimation(0, TimeSpan.FromMilliseconds(140)) { EasingFunction = new CubicEase() };
             fade.Completed += (_, _) => { Unlocked?.Invoke(); Close(); };
             Root.BeginAnimation(OpacityProperty, fade);
             return;

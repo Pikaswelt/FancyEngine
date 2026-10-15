@@ -9,7 +9,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using WF = System.Windows.Forms;
 
-namespace NovaShell;
+namespace FancyEngine;
 
 /// <summary>
 /// Hält die Widget-Fenster direkt über dem Desktop-Hintergrund und unter allen anderen Fenstern.
@@ -50,7 +50,7 @@ internal static class DesktopLayer
     {
         if (_proc != null) return;
         _proc = OnEvent;
-        _debounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+        _debounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(60) };
         _debounce.Tick += (_, _) => { _debounce.Stop(); Restack(); UpdateCovered(); WindowsChanged?.Invoke(); };
         const uint flags = Native.WINEVENT_OUTOFCONTEXT | Native.WINEVENT_SKIPOWNPROCESS;
         foreach (var (min, max) in new[]
@@ -59,6 +59,8 @@ internal static class DesktopLayer
                      (Native.EVENT_SYSTEM_MOVESIZEEND, Native.EVENT_SYSTEM_MOVESIZEEND),
                      (Native.EVENT_SYSTEM_MINIMIZESTART, Native.EVENT_SYSTEM_MINIMIZEEND),
                      (Native.EVENT_OBJECT_LOCATIONCHANGE, Native.EVENT_OBJECT_LOCATIONCHANGE),
+                     (0x8001u, 0x8001u), // EVENT_OBJECT_DESTROY: Fenster geschlossen
+                     (0x8003u, 0x8003u), // EVENT_OBJECT_HIDE
                  })
             Hooks.Add(Native.SetWinEventHook(min, max, IntPtr.Zero, _proc, 0, 0, flags));
         UpdateCovered();
@@ -151,7 +153,7 @@ internal static class DesktopLayer
         EnsureIconState();
     }
 
-    /// <summary>Beim Beenden: nur zurückstellen, was NovaShell selbst ausgeblendet hat.</summary>
+    /// <summary>Beim Beenden: nur zurückstellen, was FancyEngine selbst ausgeblendet hat.</summary>
     public static void RestoreIcons()
     {
         _hideIcons = false;
@@ -242,7 +244,7 @@ public abstract class WidgetWindow : Window
     protected WidgetWindow(string key)
     {
         Key = key;
-        Title = "NovaShell " + key;
+        Title = "FancyEngine " + key;
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
         Background = Brushes.Transparent;

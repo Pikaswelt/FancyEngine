@@ -9,7 +9,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Windows.Media.Control;
 
-namespace NovaShell;
+namespace FancyEngine;
 
 /// <summary>
 /// Zeigt, was Spotify (oder ein anderer Player) gerade spielt: Cover, Titel, Künstler, Fortschritt.
