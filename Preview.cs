@@ -57,7 +57,7 @@ internal static class Preview
         settings.Close();
 
         var boot = new BootWindow();
-        boot.Show();
+        boot.Play();
         foreach (var t in new[] { 600, 1300, 2300 })
         {
             await Wait(t - (t == 600 ? 0 : t == 1300 ? 600 : 1300));

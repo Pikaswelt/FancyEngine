@@ -208,4 +208,8 @@ internal static class Native
     }
 
     [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr hIcon);
+
+    /// <summary>Millisekunden seit dem Start des Programms (für Messwerte mit FANCYENGINE_TRACE=1).</summary>
+    public static double SinceStart() =>
+        (DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime).TotalMilliseconds;
 }

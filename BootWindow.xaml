@@ -5,7 +5,8 @@
         Title="FancyEngine" WindowStyle="None" ResizeMode="NoResize" ShowInTaskbar="False"
         Topmost="True" Background="Black" Cursor="None">
   <Grid x:Name="Root">
-    <MediaElement x:Name="Video" LoadedBehavior="Manual" UnloadedBehavior="Close" Stretch="UniformToFill" Visibility="Collapsed"/>
+    <!-- ScrubbingEnabled: hält das erste Bild schon fest, während noch nichts läuft -->
+    <MediaElement x:Name="Video" LoadedBehavior="Manual" UnloadedBehavior="Close" ScrubbingEnabled="True" Stretch="UniformToFill" Visibility="Collapsed"/>
 
     <!-- Text über dem eigenen Video (mit Platzhaltern) -->
     <StackPanel x:Name="Overlay" Visibility="Collapsed" HorizontalAlignment="Center" Margin="40,90" Opacity="0">

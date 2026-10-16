@@ -31,12 +31,12 @@ public partial class App : Application
         ("dock", "Dock", () => new DockWidget()),
     ];
 
-    Mutex? _mutex;
-    bool _ownsMutex;
     WF.NotifyIcon? _tray;
     WF.ToolStripMenuItem? _editItem;
     readonly Dictionary<string, WidgetWindow> _widgets = new();
     LauncherWindow? _launcher;
+    BootWindow? _boot;
+    Action? _bootThen;
     LockWindow? _lock;
     readonly List<Window> _blackouts = new();
     SettingsWindow? _settings;
@@ -46,6 +46,7 @@ public partial class App : Application
     readonly DispatcherTimer _idleTimer = new() { Interval = TimeSpan.FromSeconds(15) };
     bool _booting;
     bool _bootPending; // Intro steht noch aus (läuft direkt nach der ersten PIN-Eingabe)
+    bool _deferred;    // Hintergrundarbeit wartet, bis das Intro durch ist
 
     public bool IsLocked => _lock != null;
     /// <summary>Sperrbildschirm oder Intro verdecken den Bildschirm.</summary>
@@ -63,17 +64,13 @@ public partial class App : Application
             return;
         }
 
-        _mutex = new Mutex(true, @"Local\FancyEngine.SingleInstance", out _ownsMutex);
+        // Läuft die App schon, antwortet Program.Main – hier nur auf die Zurufe der zweiten Instanz hören.
         var openSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\FancyEngine.OpenSettings");
-        if (!_ownsMutex)
-        {
-            // Läuft schon -> dort die Einstellungen öffnen
-            openSignal.Set();
-            Shutdown();
-            return;
-        }
+        var introSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\FancyEngine.Intro");
         ThreadPool.RegisterWaitForSingleObject(openSignal,
             (_, _) => Dispatcher.BeginInvoke(() => OpenSettings()), null, Timeout.Infinite, executeOnlyOnce: false);
+        ThreadPool.RegisterWaitForSingleObject(introSignal,
+            (_, _) => Dispatcher.BeginInvoke(() => PlayBoot(null)), null, Timeout.Infinite, executeOnlyOnce: false);
         var quitSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\FancyEngine.Quit");
         ThreadPool.RegisterWaitForSingleObject(quitSignal,
             (_, _) => Dispatcher.BeginInvoke(() => { if (!IsLocked) { Exiting = true; Shutdown(); } }), null, Timeout.Infinite, executeOnlyOnce: false);
@@ -83,11 +80,11 @@ public partial class App : Application
 
         Config.Load();
         Theme.Apply(Config.Current.Accent);
+        TraceBegin();
 
         _kb = new KeyboardHook();
         _kb.WinKeyTapped += () => Dispatcher.BeginInvoke(ToggleLauncher);
         CreateHotkeys();
-        CreateTray();
 
         _idleTimer.Tick += (_, _) => CheckIdle();
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
@@ -95,6 +92,7 @@ public partial class App : Application
         int pv = Array.IndexOf(e.Args, "--preview");
         if (pv >= 0 && pv + 1 < e.Args.Length)
         {
+            CreateTray();
             ApplySettings();
             OpenSettings();
             Preview.Run(e.Args[pv + 1], () => _widgets.Values.ToArray(), _settings!);
@@ -105,18 +103,23 @@ public partial class App : Application
         if (Config.Current.LockOnStart && Config.HasPin)
         {
             // Zuerst sofort die PIN-Abfrage, erst danach den Rest aufbauen.
-            // Das Intro startet direkt nach der PIN (OnUnlocked).
+            // Das Intro startet direkt nach der PIN (OnUnlocked) und ist bis dahin schon bereit.
             Lock();
-            Dispatcher.BeginInvoke(FinishStartup, DispatcherPriority.Background);
+            Dispatcher.BeginInvoke(() => { CreateTray(); WarmBoot(); FinishStartup(); }, DispatcherPriority.Background);
         }
         else if (_bootPending)
         {
             _bootPending = false;
-            PlayBoot(null);
-            // Alles hinter dem Intro aufbauen (Taskleiste wird unsichtbar ausgeblendet)
-            Dispatcher.BeginInvoke(FinishStartup, DispatcherPriority.Background);
+            PlayBoot(null); // erstes sichtbares Bild ist das Intro
+            // Tray, Widgets und Taskleiste entstehen dahinter
+            Dispatcher.BeginInvoke(() => { CreateTray(); FinishStartup(); }, DispatcherPriority.Background);
         }
-        else FinishStartup();
+        else
+        {
+            CreateTray();
+            FinishStartup();
+            WarmBootLater(); // Intro samt Video im Hintergrund bereitstellen
+        }
     }
 
     void FinishStartup()
@@ -125,14 +128,21 @@ public partial class App : Application
         if (!Config.HasPin && Config.Current.LockOnStart) OpenSettings(page: "lock");
         Dispatcher.BeginInvoke(() =>
         {
-            if (Environment.GetEnvironmentVariable("FANCYENGINE_TRACE") == "1" || Environment.GetEnvironmentVariable("NOVASHELL_TRACE") == "1")
-                System.IO.File.WriteAllText(System.IO.Path.Combine(Config.Dir, "startup.txt"),
-                    $"{(DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime).TotalMilliseconds:0} ms");
-            _ = AppIndex.GetAsync(); // App-Liste erst nach dem Start vorwärmen
-            Install.EnsureRegistered(); // Startmenü + "Installierte Apps"
-            System.Threading.Tasks.Task.Run(Autostart.Upgrade); // Autostart ohne Windows-Startverzögerung
-            Native.TrimMemory();
+            TraceLabel("Alles bereit");
+            // Läuft das Intro, wartet alles andere: das Video soll die Leitung für sich haben
+            if (_booting) _deferred = true;
+            else StartWork();
         }, DispatcherPriority.ApplicationIdle);
+    }
+
+    /// <summary>Was im Hintergrund nachläuft: App-Liste, Startmenü-Eintrag, Autostart, Hintergrund-Video.</summary>
+    void StartWork()
+    {
+        _ = AppIndex.GetAsync();                            // App-Liste erst nach dem Start vorwärmen
+        Install.EnsureRegistered();                         // Startmenü + "Installierte Apps"
+        System.Threading.Tasks.Task.Run(Autostart.Upgrade); // Autostart ohne Windows-Startverzögerung
+        WallpaperEngine.Apply();
+        if (!_booting) Native.TrimMemory();
     }
 
     /// <summary>Übernimmt geänderte Einstellungen sofort, ohne Neustart.</summary>
@@ -176,7 +186,8 @@ public partial class App : Application
         }
         DesktopLayer.SetHideIcons(s.HideDesktopIcons);
         DesktopLayer.EnsureHooks();
-        WallpaperEngine.Apply();
+        // Während das Intro läuft kein zweites Video starten – das würde das Intro ausbremsen
+        if (!_booting) WallpaperEngine.Apply();
         TaskbarEngine.Apply();
         TaskbarHider.Apply();
         TitlebarEngine.Apply();
@@ -276,15 +287,14 @@ public partial class App : Application
     {
         _kb!.BlockSystemKeys = false;
         _kb.Update();
+        _lock = null; // die PIN-Ebene schließt sich gleich selbst
+        bool boot = _bootPending;
+        _bootPending = false;
+        // Erst das Intro (deckt den Bildschirm ab), dann kommt der Desktop zum Vorschein – kein Flackern
+        if (boot) PlayBoot(null);
         foreach (var b in _blackouts) b.Close();
         _blackouts.Clear();
-        _lock = null;
-        if (_bootPending)
-        {
-            _bootPending = false;
-            PlayBoot(null); // ohne Verzögerung direkt nach der PIN
-            return;
-        }
+        if (boot) return;
         Dispatcher.BeginInvoke(Native.TrimMemory, DispatcherPriority.ApplicationIdle);
     }
 
@@ -302,20 +312,60 @@ public partial class App : Application
             Dispatcher.BeginInvoke(Lock);
     }
 
-    // ---------- Boot-Animation ----------
+    // ---------- Start-Animation ----------
+
+    /// <summary>Das Intro-Fenster: einmal bauen, danach immer wiederverwenden (sonst wartet man jedes Mal).</summary>
+    BootWindow Boot()
+    {
+        if (_boot != null) return _boot;
+        var w = new BootWindow();
+        w.Done += () =>
+        {
+            _booting = false;
+            WallpaperEngine.Apply();               // jetzt darf das Hintergrund-Video starten
+            if (_deferred) { _deferred = false; StartWork(); }
+            var then = _bootThen;
+            _bootThen = null;
+            then?.Invoke();
+        };
+        _boot = w;
+        return w;
+    }
+
+    /// <summary>Baut die Start-Animation im Hintergrund auf und öffnet das Video – danach kommt sie ohne Verzögerung.</summary>
+    public void WarmBoot()
+    {
+        if (_boot != null || !Config.Current.BootAnimation) return;
+        Boot().Prepare();
+    }
+
+    /// <summary>Wärmt das Intro schon nach dem Start vor, damit es später ohne Verzögerung kommt.</summary>
+    public void WarmBootLater() => Dispatcher.BeginInvoke(WarmBoot, DispatcherPriority.ApplicationIdle);
+
+    /// <summary>Spielt die Start-Animation sofort ab (vorgewärmt: ohne jede Wartezeit).</summary>
     public void PlayBoot(Action? then)
     {
         if (IsLocked || _booting) return;
         _booting = true;
-        var w = new BootWindow();
-        w.Closed += (_, _) =>
-        {
-            _booting = false;
-            then?.Invoke();
-            Dispatcher.BeginInvoke(Native.TrimMemory, DispatcherPriority.ApplicationIdle);
-        };
-        w.Show();
-        Native.ForceForeground(w);
+        _bootThen = then;
+        Boot().Play();
+    }
+
+    // ---------- Messwerte (FANCYENGINE_TRACE=1 schreibt nach %APPDATA%\FancyEngine\startup.txt) ----------
+    static bool Trace =>
+        Environment.GetEnvironmentVariable("FANCYENGINE_TRACE") == "1" ||
+        Environment.GetEnvironmentVariable("NOVASHELL_TRACE") == "1";
+
+    static void TraceBegin()
+    {
+        if (!Trace) return;
+        try { System.IO.File.WriteAllText(System.IO.Path.Combine(Config.Dir, "startup.txt"), $"Start {DateTime.Now:HH:mm:ss.fff}"); } catch { }
+    }
+
+    static void TraceLabel(string label)
+    {
+        if (!Trace) return;
+        try { System.IO.File.AppendAllText(System.IO.Path.Combine(Config.Dir, "startup.txt"), $"\n{label}: {Native.SinceStart():0} ms"); } catch { }
     }
 
     // ---------- Startmenü / Dock ----------
@@ -487,7 +537,6 @@ public partial class App : Application
             _msg.Dispose();
         }
         if (_tray != null) { _tray.Visible = false; _tray.Dispose(); }
-        if (_ownsMutex) _mutex?.ReleaseMutex();
         base.OnExit(e);
     }
 }

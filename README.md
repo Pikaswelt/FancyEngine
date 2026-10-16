@@ -37,7 +37,7 @@ Jede App ist ein eigenes Widget, das du frei platzieren kannst.
 ## Außerdem
 
 - **Einstellungen** mit Seitenleiste: Desktop, Dock, Aussehen (Akzentfarbe, Schrift), Sperrbildschirm, Start-Animation, System. Jede Änderung gilt sofort.
-- **Start-Animation**: Eine Leuchtlinie wächst zur Welle, dein Name baut sich Buchstabe für Buchstabe auf. Optional läuft stattdessen ein eigenes Video.
+- **Start-Animation**: Eine Leuchtlinie wächst zur Welle, dein Name baut sich Buchstabe für Buchstabe auf. Optional läuft stattdessen ein eigenes Video – das wird schon beim Start im Hintergrund geöffnet und bleibt bereit, damit die Animation **ohne Verzögerung** kommt.
 - **Sperrbildschirm mit PIN**: Uhr, weichgezeichneter Hintergrund und Ziffernblock. Gesperrt wird beim Start, nach Inaktivität und nach dem Standby.
 - **Startmenü** mit Suche über alle Apps (`Strg+Alt+Leertaste`), optional auch über die Windows-Taste.
 
@@ -53,6 +53,7 @@ Jede App ist ein eigenes Widget, das du frei platzieren kannst.
 - Die Audio-Welle zeichnet nur, solange Ton läuft. Verdeckt ein Fenster den Desktop (maximiert oder Vollbild), stoppt sie mitsamt der Audio-Aufnahme.
 - Jedes Widget ist ein kleines eigenes Fenster statt eines großen transparenten Overlays.
 - Icons werden zwischengespeichert, der Sperrbildschirm-Blur wird nur einmal berechnet, und nach Animationen gibt FancyEngine Arbeitsspeicher frei.
+- Das Intro-Fenster wird **einmal** aufgebaut und bleibt bereit (Video geöffnet, angehalten). Deshalb steht die Start-Animation schon rund 0,7 s nach dem Programmstart auf dem Bildschirm und kommt danach in etwa 30 ms – ein zweiter Start von FancyEngine.exe reagiert in unter 100 ms, ohne dass die App neu hochfährt. Ein laufender FancyEngine-Prozess hält dafür Fenster und Video im Speicher.
 
 ## Bauen & Starten
 
@@ -71,6 +72,7 @@ dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile
 Startoptionen:
 
 - `--no-boot`: Start ohne Animation.
+- `--intro`: Spielt die Start-Animation in der bereits laufenden FancyEngine ab – ohne neue Instanz und ohne Wartezeit (z. B. als Verknüpfung auf dem Desktop).
 - `--preview <ordner>`: Zeichnet Widgets, Einstellungsseiten und Start-Animation als PNG (zum Entwickeln).
 
 ## Sicherheit

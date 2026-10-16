@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Threading;
 using WF = System.Windows.Forms;
 
 namespace FancyEngine;
@@ -11,77 +12,124 @@ namespace FancyEngine;
 /// <summary>
 /// Start-Animation: eine Leuchtlinie wächst aus der Mitte, wird zur Welle,
 /// der Name baut sich Buchstabe für Buchstabe auf. Oder ein eigenes Video.
+///
+/// Das Fenster wird genau einmal gebaut und dabei außerhalb des Bildschirms aufgebaut
+/// (Layout, Schriften, Video geöffnet). Danach wird dasselbe Fenster immer wieder
+/// verwendet – deshalb kommt die Animation ohne Verzögerung, auch mit Video.
 /// </summary>
 public partial class BootWindow : Window
 {
     const double Duration = 3.6;
     const double FadeSeconds = 0.55;
-    bool _finishing, _running;
+
+    bool _prepared, _playing, _finishing, _running, _wasWarm;
+    readonly System.Diagnostics.Stopwatch _since = new();
     TimeSpan? _start;
-    System.Windows.Threading.DispatcherTimer? _maxTimer;
+    DispatcherTimer? _maxTimer;
+    string? _videoPath;
+    string _title = "";
+
+    /// <summary>Das Intro ist durch und das Fenster wieder versteckt.</summary>
+    public event Action? Done;
 
     public BootWindow()
     {
         InitializeComponent();
-        var s = Config.Current;
-        var c = Theme.Accent;
-        var font = Txt.Font;
+        ShowActivated = false; // niemals den Fokus stehlen (auch beim Vorwärmen nicht)
+        Build(rebuildLetters: true);
 
-        Glow.Fill = Theme.Frozen(new RadialGradientBrush(Color.FromArgb(0x38, c.R, c.G, c.B), Color.FromArgb(0, c.R, c.G, c.B)));
-        Wave.Configure(120, 1, c);
-        Wave.IdleLevel = 0;
-
-        var now = DateTime.Now;
-        TopText.FontFamily = font;
-        TopText.Text = Txt.Spaced($"{now:dddd} · {now:HH:mm}".ToUpper());
-        SubText.FontFamily = font;
-        SubText.Text = Txt.Expand(s.BootSubtitle ?? "");
-
-        foreach (var ch in s.Title.ToUpper())
+        Video.MediaOpened += (_, _) =>
         {
-            Letters.Children.Add(new TextBlock
-            {
-                Text = ch == ' ' ? " " : ch.ToString(),
-                FontFamily = font, FontSize = 44, FontWeight = FontWeights.Light, Foreground = Brushes.White,
-                Opacity = 0, Margin = new Thickness(14, 0, 14, 0),
-                RenderTransform = new TranslateTransform(0, 16)
-            });
-        }
-
-        SourceInitialized += (_, _) => Native.PlaceOn(this, WF.Screen.PrimaryScreen!.Bounds);
-        Loaded += (_, _) => { Native.PlaceOn(this, WF.Screen.PrimaryScreen!.Bounds); Start(); };
+            TraceOut($"Video bereit: {Video.NaturalVideoWidth}x{Video.NaturalVideoHeight}");
+            // Beim Vorwärmen: erstes Bild stehen lassen, kein Ton
+            if (!_playing) Video.Pause();
+        };
+        Video.MediaEnded += (_, _) => Finish();
+        Video.MediaFailed += (_, e) => { Config.Log(e.ErrorException); DropVideo(); if (_playing) PlayIntro(); };
         PreviewKeyDown += (_, _) => Finish();
         PreviewMouseDown += (_, _) => Finish();
-        Closed += (_, _) => { StopLoop(); _maxTimer?.Stop(); };
+        Closed += (_, _) => { StopLoop(); _maxTimer?.Stop(); DropVideo(); };
+
+        PreloadVideo(); // Video schon jetzt öffnen: das ist der teure Teil
     }
+
+    // ---------- Vorwärmen ----------
+
+    /// <summary>Baut das Intro außerhalb des Bildschirms auf und öffnet das Video – ohne es zu zeigen.</summary>
+    public void Prepare()
+    {
+        if (_prepared) return;
+        var b = WF.Screen.PrimaryScreen!.Bounds;
+        // Erst außerhalb des sichtbaren Bereichs: echtes Fenster, echtes Layout, Video geöffnet
+        Native.PlaceOn(this, new System.Drawing.Rectangle(-32000, -32000, b.Width, b.Height), topmost: false);
+        Show();
+        UpdateLayout();
+        PreloadVideo();
+        Hide();
+        _prepared = true;
+        _wasWarm = true;
+    }
+
+    /// <summary>Zeigt das Intro sofort auf dem Bildschirm und spielt es ab.</summary>
+    public void Play()
+    {
+        if (_playing) return;
+        bool warm = _prepared;
+        _wasWarm = warm;
+        _prepared = true;
+        _playing = true;
+        _finishing = false;
+        _start = null;
+        Reset();
+
+        _since.Restart(); // ab hier zählt die Wartezeit bis zum ersten Bild
+        var b = WF.Screen.PrimaryScreen!.Bounds;
+        Native.PlaceOn(this, b); // Fenster (falls neu) entsteht gleich in der richtigen Größe
+        if (!IsVisible) Show();
+        UpdateLayout();
+        Native.PlaceOn(this, b);
+        Native.ForceForeground(this);
+
+        if (Trace) CompositionTarget.Rendering += FirstFrame;
+        Start();
+    }
+
+    void FirstFrame(object? sender, EventArgs e)
+    {
+        CompositionTarget.Rendering -= FirstFrame;
+        TraceOut($"Intro sichtbar ({(_wasWarm ? "vorgewärmt" : "Kaltstart")}, +{_since.ElapsedMilliseconds} ms)");
+    }
+
+    // ---------- Ablauf ----------
 
     void Start()
     {
         // Harte Obergrenze: spätestens nach BootMaxSeconds (inklusive Ausblenden) ist das Intro vorbei
         double max = Math.Clamp(Config.Current.BootMaxSeconds, 1, 60);
-        _maxTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(Math.Max(0.3, max - FadeSeconds)) };
-        _maxTimer.Tick += (_, _) => { _maxTimer.Stop(); Finish(); };
+        _maxTimer?.Stop();
+        _maxTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(Math.Max(0.3, max - FadeSeconds)) };
+        _maxTimer.Tick += (_, _) => { _maxTimer!.Stop(); Finish(); };
         _maxTimer.Start();
 
         var video = Config.Current.BootVideoPath;
-        if (!string.IsNullOrWhiteSpace(video) && File.Exists(video))
+        if (!string.IsNullOrWhiteSpace(video) && File.Exists(video)) PlayVideo(video);
+        else PlayIntro();
+    }
+
+    /// <summary>Eigenes Video: läuft weiter, war schon geöffnet – also sofort.</summary>
+    void PlayVideo(string path)
+    {
+        Anim.Visibility = Visibility.Collapsed;
+        Video.Visibility = Visibility.Visible;
+        if (_videoPath != path || Video.Source == null)
         {
-            Anim.Visibility = Visibility.Collapsed;
-            Video.Visibility = Visibility.Visible;
-            Video.MediaEnded += (_, _) => Finish();
-            Video.MediaFailed += (_, _) =>
-            {
-                Video.Visibility = Visibility.Collapsed;
-                Overlay.Visibility = Visibility.Collapsed;
-                Anim.Visibility = Visibility.Visible;
-                PlayIntro();
-            };
-            Video.Source = new Uri(video);
-            Video.Play();
-            ShowOverlay();
-            return;
+            Video.Stop();
+            Video.Source = new Uri(path);
+            _videoPath = path;
         }
-        PlayIntro();
+        Video.Stop();   // zurück auf Anfang, Session bleibt offen
+        Video.Play();
+        ShowOverlay();
     }
 
     /// <summary>Text über dem Video: erste Zeile groß, weitere Zeilen kleiner. Platzhalter werden ersetzt.</summary>
@@ -89,6 +137,7 @@ public partial class BootWindow : Window
     {
         var s = Config.Current;
         if (!s.BootOverlayEnabled || string.IsNullOrWhiteSpace(s.BootOverlayText)) return;
+        Overlay.Children.Clear();
         var font = Txt.Font;
         double size = Math.Clamp(s.BootOverlaySize, 16, 140);
         var lines = Txt.Expand(s.BootOverlayText).Replace("\r", "").Split('\n');
@@ -97,7 +146,7 @@ public partial class BootWindow : Window
             bool first = i == 0;
             Overlay.Children.Add(new TextBlock
             {
-                Text = first ? Txt.Spaced(lines[i].ToUpper(), "  ") : lines[i],
+                Text = first ? Txt.Spaced(lines[i].ToUpper(), "  ") : lines[i],
                 FontFamily = font,
                 FontSize = first ? size : size * 0.36,
                 FontWeight = first ? FontWeights.Light : FontWeights.Normal,
@@ -120,8 +169,14 @@ public partial class BootWindow : Window
         OverlayShift.BeginAnimation(TranslateTransform.YProperty, A(18, 0, 0.5, 1.0, ease));
     }
 
+    /// <summary>Eigene Animation: Linie wächst aus der Mitte zur Welle, Name Buchstabe für Buchstabe.</summary>
     void PlayIntro()
     {
+        DropVideo();
+        Anim.Visibility = Visibility.Visible;
+        Video.Visibility = Visibility.Collapsed;
+        Overlay.Visibility = Visibility.Collapsed;
+
         var outE = new CubicEase { EasingMode = EasingMode.EaseOut };
         var quint = new QuinticEase { EasingMode = EasingMode.EaseOut };
 
@@ -189,17 +244,113 @@ public partial class BootWindow : Window
 
     void Finish()
     {
-        if (_finishing) return;
+        if (_finishing || !_playing) return;
         _finishing = true;
         _maxTimer?.Stop();
         var fade = new DoubleAnimation(0, TimeSpan.FromSeconds(FadeSeconds)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn } };
         fade.Completed += (_, _) =>
         {
             StopLoop();
-            Video.Stop();
-            Video.Close();
-            Close();
+            Video.Stop(); // angehalten, aber geöffnet -> nächstes Mal sofort
+            Hide();
+            _playing = false;
+            _finishing = false;
+            Done?.Invoke();
         };
         Root.BeginAnimation(OpacityProperty, fade);
+    }
+
+    // ---------- Aufbau / Zurücksetzen ----------
+
+    /// <summary>Farben, Texte und Buchstaben aus den Einstellungen übernehmen.</summary>
+    void Build(bool rebuildLetters)
+    {
+        var s = Config.Current;
+        var c = Theme.Accent;
+        var font = Txt.Font;
+
+        Glow.Fill = Theme.Frozen(new RadialGradientBrush(Color.FromArgb(0x38, c.R, c.G, c.B), Color.FromArgb(0, c.R, c.G, c.B)));
+        Wave.Configure(120, 1, c);
+        Wave.IdleLevel = 0;
+
+        var now = DateTime.Now;
+        TopText.FontFamily = font;
+        TopText.Text = Txt.Spaced($"{now:dddd} · {now:HH:mm}".ToUpper());
+        SubText.FontFamily = font;
+        SubText.Text = Txt.Expand(s.BootSubtitle ?? "");
+
+        if (!rebuildLetters && _title == s.Title) return;
+        _title = s.Title;
+        Letters.Children.Clear();
+        foreach (var ch in s.Title.ToUpper())
+        {
+            Letters.Children.Add(new TextBlock
+            {
+                Text = ch == ' ' ? " " : ch.ToString(),
+                FontFamily = font, FontSize = 44, FontWeight = FontWeights.Light, Foreground = Brushes.White,
+                Opacity = 0, Margin = new Thickness(14, 0, 14, 0),
+                RenderTransform = new TranslateTransform(0, 16)
+            });
+        }
+    }
+
+    /// <summary>Alles auf den Startzustand: das Fenster wird ja wiederverwendet.</summary>
+    void Reset()
+    {
+        Root.BeginAnimation(OpacityProperty, null);
+        Root.Opacity = 1;
+        Clear(Wave, OpacityProperty); Wave.Opacity = 0;
+        Clear(WaveScale, ScaleTransform.ScaleXProperty); WaveScale.ScaleX = 0;
+        Clear(Glow, OpacityProperty); Glow.Opacity = 0;
+        Clear(TopText, OpacityProperty); TopText.Opacity = 0;
+        Clear(SubText, OpacityProperty); SubText.Opacity = 0;
+        Clear(SubShift, TranslateTransform.YProperty); SubShift.Y = 10;
+        Clear(Overlay, OpacityProperty); Overlay.Opacity = 0;
+        Overlay.Visibility = Visibility.Collapsed;
+        Overlay.Children.Clear();
+        Clear(OverlayShift, TranslateTransform.YProperty); OverlayShift.Y = 18;
+        foreach (var child in Letters.Children)
+        {
+            if (child is not TextBlock t) continue;
+            Clear(t, OpacityProperty); t.Opacity = 0;
+            Clear(t, MarginProperty); t.Margin = new Thickness(14, 0, 14, 0);
+            if (t.RenderTransform is TranslateTransform tr) { Clear(tr, TranslateTransform.YProperty); tr.Y = 16; }
+        }
+        Build(rebuildLetters: false); // Uhrzeit/Datum aktualisieren
+    }
+
+    static void Clear(IAnimatable target, DependencyProperty property) => target.BeginAnimation(property, null);
+
+    // ---------- Video ----------
+
+    void PreloadVideo()
+    {
+        var path = Config.Current.BootVideoPath;
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
+        if (_videoPath == path && Video.Source != null) return;
+        Video.Source = new Uri(path); // öffnet die Datei im Hintergrund
+        _videoPath = path;
+    }
+
+    void DropVideo()
+    {
+        Video.Visibility = Visibility.Collapsed;
+        if (Video.Source == null && _videoPath == null) return;
+        Video.Stop();
+        Video.Close();
+        Video.Source = null;
+        _videoPath = null;
+    }
+
+    // ---------- Messwerte (nur mit FANCYENGINE_TRACE=1) ----------
+
+    static bool Trace =>
+        Environment.GetEnvironmentVariable("FANCYENGINE_TRACE") == "1" ||
+        Environment.GetEnvironmentVariable("NOVASHELL_TRACE") == "1";
+
+    static void TraceOut(string label)
+    {
+        if (!Trace) return;
+        try { File.AppendAllText(Path.Combine(Config.Dir, "startup.txt"), $"\n{label}: {Native.SinceStart():0} ms"); } catch { }
     }
 }
