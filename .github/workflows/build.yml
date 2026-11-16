@@ -3,8 +3,10 @@ name: Build
 on:
   push:
     branches: [main, "feature/**"]
-  pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -19,8 +21,15 @@ jobs:
       - name: Publish (win-x64, braucht .NET 9 Desktop Runtime)
         run: dotnet publish FancyEngine.csproj -c Release -r win-x64 --self-contained false -o publish
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: FancyEngine-win-x64
-          path: publish/
-          if-no-files-found: error
+      - name: Zip
+        run: Compress-Archive -Path publish\* -DestinationPath FancyEngine-win-x64.zip
+
+      # Als Vorab-Release statt Artefakt (Artefakt-Speicher ist begrenzt)
+      - name: Vorab-Release "dev" aktualisieren
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh release delete dev --yes --cleanup-tag || true
+          gh release create dev FancyEngine-win-x64.zip --prerelease --target "$GITHUB_SHA" \
+            --title "Dev-Build (${GITHUB_REF_NAME})" --notes "Automatischer Build von ${GITHUB_SHA::7} auf ${GITHUB_REF_NAME}."
