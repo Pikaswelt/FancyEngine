@@ -104,11 +104,23 @@ internal static class DesktopLayer
             Native.SetWindowLong(h, Native.GWL_STYLE, style);
             return false;
         }
+        DetachInput(host);
         Embedded[w] = bottom;
         w.IsVisibleChanged += (_, _) => w.Dispatcher.BeginInvoke(FixEmbeddedOrder, DispatcherPriority.Background);
         w.ContentRendered += (_, _) => FixEmbeddedOrder();
         FixEmbeddedOrder();
         return true;
+    }
+
+    /// <summary>
+    /// Ein Kindfenster in einem fremden Prozess koppelt Windows automatisch an dessen Eingabe-Warteschlange:
+    /// dann wartet Explorer (Taskleiste, Startmenü, Desktop) bei jeder Arbeit unserer Oberfläche mit -> alles ruckelt.
+    /// Die Kopplung wieder lösen.
+    /// </summary>
+    public static void DetachInput(IntPtr host)
+    {
+        uint explorerThread = Native.GetWindowThreadProcessId(host, out _);
+        if (explorerThread != 0) Native.AttachThreadInput(Native.GetCurrentThreadId(), explorerThread, false);
     }
 
     /// <summary>Progman, falls Einbetten möglich ist (sonst 0).</summary>

@@ -250,6 +250,7 @@ public sealed class EmbeddedVideo : IVideoSurface
         // WPF entfernt "layered" bei eigenen Fenstern wieder -> schlanker Win32-Container mit dem Stil, WPF-Inhalt darin
         _host = new LayeredHost(desktop, b);
         _host.Destroyed += Finish; // Explorer neu gestartet -> Fenster ist mit dem Desktop verschwunden
+        DesktopLayer.DetachInput(desktop);
         var p = new HwndSourceParameters("FancyEngine Video")
         {
             ParentWindow = _host.Handle,

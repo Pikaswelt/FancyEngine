@@ -119,10 +119,9 @@ public partial class SettingsWindow : Window
         var p = Page("Desktop", "Widgets liegen direkt auf deinem Desktop – immer hinter deinen Fenstern. Apps bleiben ganz normal im Vollbild.");
 
         p.Children.Add(Card(
-            Row("Fest im Desktop verankern",
-                DesktopLayer.CanEmbed || !Config.Current.EmbedInDesktop
-                    ? "Widgets und Video-Hintergrund werden Teil des Windows-Desktops (wie die Desktopsymbole) – kein Overlay, Win+D zeigt sie sofort."
-                    : "Braucht Windows 11 24H2 oder neuer und einen Hauptbildschirm links oben – hier wird der bisherige Modus benutzt.",
+            Row("Fest im Desktop verankern (experimentell)",
+                "Hängt Widgets direkt in den Windows-Explorer. Kann Taskleiste und Desktop spürbar ausbremsen – bei Ruckeln ausschalten. " +
+                "Ausgeschaltet liegen die Widgets trotzdem immer hinter allen Fenstern.",
                 Toggle(Config.Current.EmbedInDesktop, v => Config.Current.EmbedInDesktop = v), "")));
 
         p.Children.Add(Card(

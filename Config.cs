@@ -142,7 +142,7 @@ public sealed class ShellSettings
     public int PinLength { get; set; }
 
     // Fest im Desktop verankern (Widgets werden Teil des Windows-Desktops statt eigener Fenster)
-    public bool EmbedInDesktop { get; set; } = true;
+    public bool EmbedInDesktop { get; set; }
 
     // Eigene Benachrichtigungen statt der Windows-Banner
     public bool NotificationsEnabled { get; set; } = true;
@@ -218,7 +218,7 @@ public sealed class ShellSettings
 
 public static class Config
 {
-    public const int CurrentVersion = 2;
+    public const int CurrentVersion = 3;
 
     public static string Dir { get; } = DetermineConfigDir();
 
@@ -282,6 +282,8 @@ public static class Config
             if (Current.DockItems.Count == 5 && Current.DockItems[1].Path == @"shell:AppsFolder\MSEdge")
                 Current.DockItems = ShellSettings.DefaultDockItems();
             if (Current.Accent == "#7C5CFF") Current.Accent = "#38C6F4";
+            // 0.3: Einbetten in Explorer bremst den ganzen Desktop aus -> standardmäßig aus
+            if (Current.Version < 3) Current.EmbedInDesktop = false;
             Current.Version = CurrentVersion;
             try { Save(); } catch { }
         }
