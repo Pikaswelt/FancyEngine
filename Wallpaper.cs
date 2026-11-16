@@ -234,6 +234,7 @@ public interface IVideoSurface
 /// </summary>
 public sealed class EmbeddedVideo : IVideoSurface
 {
+    readonly LayeredHost _host;
     readonly HwndSource _src;
     readonly MediaElement _video = new()
     {
@@ -243,25 +244,25 @@ public sealed class EmbeddedVideo : IVideoSurface
     bool _paused, _closed;
     public event EventHandler? Closed;
 
-    EmbeddedVideo(IntPtr host)
+    EmbeddedVideo(IntPtr desktop)
     {
         var b = WF.Screen.PrimaryScreen!.Bounds;
-        var p = new HwndSourceParameters("FancyEngine Wallpaper")
+        // WPF entfernt "layered" bei eigenen Fenstern wieder -> schlanker Win32-Container mit dem Stil, WPF-Inhalt darin
+        _host = new LayeredHost(desktop, b);
+        _host.Destroyed += Finish; // Explorer neu gestartet -> Fenster ist mit dem Desktop verschwunden
+        var p = new HwndSourceParameters("FancyEngine Video")
         {
-            ParentWindow = host,
-            WindowStyle = Native.WS_CHILD | 0x10000000 /* WS_VISIBLE */ | 0x04000000 /* WS_CLIPSIBLINGS */,
-            ExtendedWindowStyle = Native.WS_EX_LAYERED | Native.WS_EX_NOACTIVATE | Native.WS_EX_TOOLWINDOW,
-            PositionX = b.X, PositionY = b.Y, Width = b.Width, Height = b.Height,
+            ParentWindow = _host.Handle,
+            WindowStyle = Native.WS_CHILD | 0x10000000 /* WS_VISIBLE */,
+            PositionX = 0, PositionY = 0, Width = b.Width, Height = b.Height,
         };
         _src = new HwndSource(p) { RootVisual = new Grid { Background = Brushes.Black, Children = { _video } } };
-        Native.SetLayeredWindowAttributes(_src.Handle, 0, 255, 0x2 /* LWA_ALPHA */);
-        _src.Disposed += (_, _) => Finish(); // Explorer neu gestartet -> Fenster ist mit dem Desktop verschwunden
 
         _video.MediaEnded += (_, _) => { _video.Position = TimeSpan.Zero; _video.Play(); };
         _video.MediaFailed += (_, e) => Config.Log(e.ErrorException);
         DesktopLayer.CoveredChanged += OnCovered;
         Microsoft.Win32.SystemEvents.PowerModeChanged += OnPower;
-        DesktopLayer.KeepBelowIcons(_src.Handle);
+        DesktopLayer.KeepBelowIcons(_host.Handle);
     }
 
     public static EmbeddedVideo? TryCreate()
@@ -306,6 +307,8 @@ public sealed class EmbeddedVideo : IVideoSurface
         if (_closed) return;
         _video.Close();
         _src.Dispose();
+        _host.DestroyHandle();
+        Finish();
     }
 
     void Finish()
@@ -314,7 +317,31 @@ public sealed class EmbeddedVideo : IVideoSurface
         _closed = true;
         DesktopLayer.CoveredChanged -= OnCovered;
         Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPower;
-        DesktopLayer.ForgetBelowIcons(_src.Handle);
+        DesktopLayer.ForgetBelowIcons(_host.Handle);
         Closed?.Invoke(this, EventArgs.Empty);
+    }
+}
+
+/// <summary>Leeres Win32-Kindfenster mit WS_EX_LAYERED – nötig, damit Progman (24H2+) es überhaupt zeichnet.</summary>
+internal sealed class LayeredHost : WF.NativeWindow
+{
+    public event Action? Destroyed;
+
+    public LayeredHost(IntPtr parent, System.Drawing.Rectangle b)
+    {
+        CreateHandle(new WF.CreateParams
+        {
+            Caption = "FancyEngine Wallpaper", Parent = parent,
+            X = b.X, Y = b.Y, Width = b.Width, Height = b.Height,
+            Style = Native.WS_CHILD | 0x10000000 /* WS_VISIBLE */ | 0x04000000 /* WS_CLIPSIBLINGS */ | 0x02000000 /* WS_CLIPCHILDREN */,
+            ExStyle = Native.WS_EX_LAYERED | Native.WS_EX_NOACTIVATE | Native.WS_EX_TOOLWINDOW,
+        });
+        Native.SetLayeredWindowAttributes(Handle, 0, 255, 0x2 /* LWA_ALPHA */);
+    }
+
+    protected override void WndProc(ref WF.Message m)
+    {
+        if (m.Msg == 0x0002 /* WM_DESTROY */) Destroyed?.Invoke();
+        base.WndProc(ref m);
     }
 }
