@@ -4,6 +4,7 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Interop;
 using System.Windows.Threading;
 using WF = System.Windows.Forms;
 
@@ -19,7 +20,7 @@ public static class WallpaperEngine
     public static readonly string[] VideoExt = [".mp4", ".m4v", ".wmv", ".mov", ".avi", ".mkv"];
     public static readonly string[] ImageExt = [".jpg", ".jpeg", ".png", ".bmp", ".webp", ".jfif"];
 
-    static VideoWallpaperWindow? _window;
+    static IVideoSurface? _window;
     static string? _applied;
 
     public static bool IsVideo(string path) => VideoExt.Contains(Path.GetExtension(path).ToLowerInvariant());
@@ -51,9 +52,10 @@ public static class WallpaperEngine
         {
             if (_window == null)
             {
-                _window = new VideoWallpaperWindow();
+                // Fest im Desktop: echtes Kindfenster unter den Symbolen, sonst eigenes Fenster ganz unten
+                _window = (DesktopLayer.CanEmbed ? (IVideoSurface?)EmbeddedVideo.TryCreate() : null) ?? new VideoWallpaperWindow();
                 _window.Closed += OnWindowClosed;
-                _window.Show();
+                if (_window is Window w) w.Show();
             }
             _window.Play(file, Config.Current.WallpaperMuted);
             _applied = file;
@@ -114,7 +116,7 @@ public static class WallpaperEngine
 /// Vollbild-Videofenster ganz unten in FancyEngines Desktop-Ebene (unter allen Widgets und Fenstern).
 /// Ein normales Fenster statt Einhängen in Explorer – Windows 11 24H2 zeichnet fremde Fenster dort nicht mehr.
 /// </summary>
-public sealed class VideoWallpaperWindow : Window
+public sealed class VideoWallpaperWindow : Window, IVideoSurface
 {
     readonly MediaElement _video = new()
     {
@@ -148,7 +150,7 @@ public sealed class VideoWallpaperWindow : Window
             Native.AddExStyle(this, Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE);
             Native.ClearOwner(this);
             Native.PlaceOn(this, WF.Screen.PrimaryScreen!.Bounds, topmost: false);
-            DesktopLayer.Attach(this, bottom: true);
+            DesktopLayer.Attach(this, bottom: true, embed: false);
         };
         Loaded += (_, _) => { Native.PlaceOn(this, WF.Screen.PrimaryScreen!.Bounds, topmost: false); DesktopLayer.Restack(); };
         DesktopLayer.CoveredChanged += OnCovered;
@@ -215,5 +217,104 @@ public sealed class VideoWallpaperWindow : Window
     void OnPower(object? sender, Microsoft.Win32.PowerModeChangedEventArgs e)
     {
         if (e.Mode == Microsoft.Win32.PowerModes.StatusChange) Dispatcher.BeginInvoke(UpdatePause);
+    }
+}
+/// <summary>Video-Hintergrund als Fenster (eigenes Fenster oder eingebettet im Desktop).</summary>
+public interface IVideoSurface
+{
+    void Play(string file, bool muted);
+    void Close();
+    event EventHandler? Closed;
+}
+
+/// <summary>
+/// Video direkt im Windows-Desktop: ein echtes Kindfenster von Progman, gleich unter den Desktopsymbolen.
+/// Seit 24H2 zeichnet Progman per DirectComposition – das Fenster muss schon beim Erstellen "layered" sein,
+/// darum ein HwndSource statt eines WPF-Window (dem lässt sich der Stil nicht nachträglich geben).
+/// </summary>
+public sealed class EmbeddedVideo : IVideoSurface
+{
+    readonly HwndSource _src;
+    readonly MediaElement _video = new()
+    {
+        LoadedBehavior = MediaState.Manual, UnloadedBehavior = MediaState.Close,
+        Stretch = Stretch.UniformToFill, ScrubbingEnabled = false, IsMuted = true
+    };
+    bool _paused, _closed;
+    public event EventHandler? Closed;
+
+    EmbeddedVideo(IntPtr host)
+    {
+        var b = WF.Screen.PrimaryScreen!.Bounds;
+        var p = new HwndSourceParameters("FancyEngine Wallpaper")
+        {
+            ParentWindow = host,
+            WindowStyle = Native.WS_CHILD | 0x10000000 /* WS_VISIBLE */ | 0x04000000 /* WS_CLIPSIBLINGS */,
+            ExtendedWindowStyle = Native.WS_EX_LAYERED | Native.WS_EX_NOACTIVATE | Native.WS_EX_TOOLWINDOW,
+            PositionX = b.X, PositionY = b.Y, Width = b.Width, Height = b.Height,
+        };
+        _src = new HwndSource(p) { RootVisual = new Grid { Background = Brushes.Black, Children = { _video } } };
+        Native.SetLayeredWindowAttributes(_src.Handle, 0, 255, 0x2 /* LWA_ALPHA */);
+        _src.Disposed += (_, _) => Finish(); // Explorer neu gestartet -> Fenster ist mit dem Desktop verschwunden
+
+        _video.MediaEnded += (_, _) => { _video.Position = TimeSpan.Zero; _video.Play(); };
+        _video.MediaFailed += (_, e) => Config.Log(e.ErrorException);
+        DesktopLayer.CoveredChanged += OnCovered;
+        Microsoft.Win32.SystemEvents.PowerModeChanged += OnPower;
+        DesktopLayer.KeepBelowIcons(_src.Handle);
+    }
+
+    public static EmbeddedVideo? TryCreate()
+    {
+        var host = DesktopLayer.EmbedHostHandle();
+        if (host == IntPtr.Zero) return null;
+        try { return new EmbeddedVideo(host); }
+        catch (Exception ex) { Config.Log(ex); return null; }
+    }
+
+    public void Play(string file, bool muted)
+    {
+        _video.IsMuted = muted;
+        var uri = new Uri(file);
+        if (_video.Source != uri) _video.Source = uri;
+        UpdatePause(force: true);
+    }
+
+    static bool ShouldPause()
+    {
+        var s = Config.Current;
+        return (DesktopLayer.Covered && s.WallpaperPauseWhenCovered) ||
+               (s.WallpaperPauseOnBatterySaver && Native.BatterySaverOn());
+    }
+
+    void OnCovered(bool _) => UpdatePause();
+
+    void UpdatePause(bool force = false)
+    {
+        bool pause = ShouldPause();
+        if (pause && (!_paused || force)) { _video.Pause(); _paused = true; }
+        else if (!pause && (_paused || force)) { _video.Play(); _paused = false; }
+    }
+
+    void OnPower(object? sender, Microsoft.Win32.PowerModeChangedEventArgs e)
+    {
+        if (e.Mode == Microsoft.Win32.PowerModes.StatusChange) _video.Dispatcher.BeginInvoke(() => UpdatePause());
+    }
+
+    public void Close()
+    {
+        if (_closed) return;
+        _video.Close();
+        _src.Dispose();
+    }
+
+    void Finish()
+    {
+        if (_closed) return;
+        _closed = true;
+        DesktopLayer.CoveredChanged -= OnCovered;
+        Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPower;
+        DesktopLayer.ForgetBelowIcons(_src.Handle);
+        Closed?.Invoke(this, EventArgs.Empty);
     }
 }

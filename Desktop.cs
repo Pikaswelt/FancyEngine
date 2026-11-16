@@ -30,10 +30,10 @@ internal static class DesktopLayer
     public static event Action? WindowsChanged;
 
     /// <param name="bottom">true = ganz unten in unserer Ebene (Video-Hintergrund unter den Widgets)</param>
-    public static void Attach(Window w, bool bottom = false)
+    public static void Attach(Window w, bool bottom = false, bool embed = true)
     {
         if (Embedded.ContainsKey(w)) return;
-        if (Embed(w, bottom))
+        if (embed && Embed(w, bottom))
         {
             EnsureHooks();
             return;
@@ -111,10 +111,18 @@ internal static class DesktopLayer
         return true;
     }
 
+    /// <summary>Progman, falls Einbetten möglich ist (sonst 0).</summary>
+    public static IntPtr EmbedHostHandle() => CanEmbed ? EmbedHost() : IntPtr.Zero;
+
+    /// <summary>Fremde Kindfenster (z. B. das Video), die direkt unter den Desktopsymbolen bleiben sollen.</summary>
+    static readonly List<IntPtr> BottomHandles = new();
+    public static void KeepBelowIcons(IntPtr h) { if (!BottomHandles.Contains(h)) BottomHandles.Add(h); EnsureHooks(); FixEmbeddedOrder(); }
+    public static void ForgetBelowIcons(IntPtr h) => BottomHandles.Remove(h);
+
     /// <summary>Widgets über den Desktopsymbolen, Video-Hintergrund darunter (über dem Windows-Hintergrund).</summary>
     static void FixEmbeddedOrder()
     {
-        if (Embedded.Count == 0) return;
+        if (Embedded.Count == 0 && BottomHandles.Count == 0) return;
         var host = EmbedHost();
         if (host == IntPtr.Zero) return;
         var defView = Native.FindWindowEx(host, IntPtr.Zero, "SHELLDLL_DefView", null);
@@ -125,6 +133,12 @@ internal static class DesktopLayer
             above.Add(h);
 
         const uint flags = Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE | Native.SWP_NOOWNERZORDER;
+        foreach (var h in BottomHandles.ToList())
+        {
+            if (!Native.IsWindow(h)) { BottomHandles.Remove(h); continue; }
+            if (above.Contains(h) || Native.GetWindow(defView, 2 /* GW_HWNDNEXT */) != h)
+                Native.SetWindowPos(h, defView, 0, 0, 0, 0, flags);
+        }
         foreach (var (w, bottom) in Embedded)
         {
             var h = Native.Handle(w);
