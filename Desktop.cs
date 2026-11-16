@@ -127,6 +127,12 @@ internal static class DesktopLayer
         foreach (var (w, bottom) in Embedded)
         {
             var h = Native.Handle(w);
+            if (!w.AllowsTransparency && (Native.GetWindowLong(h, Native.GWL_EXSTYLE) & Native.WS_EX_LAYERED) == 0)
+            {
+                // WPF setzt die erweiterten Stile beim Anzeigen zurück -> "layered" erneut setzen (sonst unsichtbar)
+                Native.SetWindowLong(h, Native.GWL_EXSTYLE, Native.GetWindowLong(h, Native.GWL_EXSTYLE) | Native.WS_EX_LAYERED);
+                Native.SetLayeredWindowAttributes(h, 0, 255, 0x2 /* LWA_ALPHA */);
+            }
             if (bottom)
             {
                 if (above.Contains(h) || Native.GetWindow(defView, 2 /* GW_HWNDNEXT */) != h)
