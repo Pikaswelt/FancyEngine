@@ -141,6 +141,20 @@ public sealed class ShellSettings
     public string? PinSalt { get; set; }
     public int PinLength { get; set; }
 
+    // Fest im Desktop verankern (Widgets werden Teil des Windows-Desktops statt eigener Fenster)
+    public bool EmbedInDesktop { get; set; } = true;
+
+    // Eigene Benachrichtigungen statt der Windows-Banner
+    public bool NotificationsEnabled { get; set; } = true;
+    public bool NotificationsDoNotDisturb { get; set; }
+    public bool NotificationsQuietInFullscreen { get; set; } = true;
+    public double NotificationSeconds { get; set; } = 6;
+
+    // Release-Countdown (z. B. Silver Palace)
+    public string CountdownTitle { get; set; } = "Silver Palace";
+    public DateTime? CountdownDate { get; set; }
+    public string? CountdownImage { get; set; }
+
     // System
     public bool WinKeyOpensLauncher { get; set; }
 

@@ -1,0 +1,26 @@
+name: Build
+
+on:
+  push:
+    branches: [main, "feature/**"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 9.0.x
+
+      - name: Publish (win-x64, braucht .NET 9 Desktop Runtime)
+        run: dotnet publish FancyEngine.csproj -c Release -r win-x64 --self-contained false -o publish
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FancyEngine-win-x64
+          path: publish/
+          if-no-files-found: error

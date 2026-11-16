@@ -32,6 +32,12 @@ internal static class DesktopLayer
     /// <param name="bottom">true = ganz unten in unserer Ebene (Video-Hintergrund unter den Widgets)</param>
     public static void Attach(Window w, bool bottom = false)
     {
+        if (Embedded.ContainsKey(w)) return;
+        if (Embed(w, bottom))
+        {
+            EnsureHooks();
+            return;
+        }
         if (!Attached.Contains(w))
         {
             if (bottom) Attached.Insert(0, w);
@@ -44,14 +50,99 @@ internal static class DesktopLayer
         Restack();
     }
 
-    public static void Detach(Window w) => Attached.Remove(w);
+    public static void Detach(Window w)
+    {
+        Attached.Remove(w);
+        Embedded.Remove(w);
+    }
+
+    // =====================================================================
+    //  Fest im Desktop verankern
+    //  Windows 11 24H2+: Progman enthält Symbole (SHELLDLL_DefView) und Hintergrund (WorkerW) als Kindfenster.
+    //  Unsere Widgets werden echte Kindfenster von Progman – genau wie die Desktopsymbole selbst:
+    //  nie über anderen Fenstern, kein Nachsortieren, Win+D zeigt sie sofort, kein Overlay.
+    // =====================================================================
+    static readonly Dictionary<Window, bool> Embedded = new(); // Fenster -> ganz unten (Video)
+
+    /// <summary>Hängen die Widgets gerade direkt im Windows-Desktop?</summary>
+    public static bool IsEmbedded => Embedded.Count > 0 || (CanEmbed && EmbedHost() != IntPtr.Zero);
+
+    /// <summary>
+    /// Nur auf Windows 11 24H2+ (neuer Desktop-Aufbau) und wenn der Bildschirm bei 0,0 beginnt –
+    /// dann sind Bildschirm- und Desktop-Koordinaten identisch.
+    /// </summary>
+    public static bool CanEmbed =>
+        Config.Current.EmbedInDesktop &&
+        Environment.OSVersion.Version.Build >= 26100 &&
+        SystemParameters.VirtualScreenLeft == 0 && SystemParameters.VirtualScreenTop == 0;
+
+    static IntPtr EmbedHost()
+    {
+        var p = Native.FindWindow("Progman", null);
+        if (p == IntPtr.Zero || Native.FindWindowEx(p, IntPtr.Zero, "SHELLDLL_DefView", null) == IntPtr.Zero) return IntPtr.Zero;
+        return p;
+    }
+
+    static bool Embed(Window w, bool bottom)
+    {
+        if (!CanEmbed) return false;
+        var host = EmbedHost();
+        if (host == IntPtr.Zero) return false;
+        var h = Native.Handle(w);
+
+        int style = Native.GetWindowLong(h, Native.GWL_STYLE);
+        Native.SetWindowLong(h, Native.GWL_STYLE, (style & ~Native.WS_POPUP) | Native.WS_CHILD);
+        if (!w.AllowsTransparency)
+        {
+            // Progman zeichnet seit 24H2 per DirectComposition: Kindfenster müssen "layered" sein, sonst bleiben sie unsichtbar
+            Native.SetWindowLong(h, Native.GWL_EXSTYLE, Native.GetWindowLong(h, Native.GWL_EXSTYLE) | Native.WS_EX_LAYERED);
+            Native.SetLayeredWindowAttributes(h, 0, 255, 0x2 /* LWA_ALPHA */);
+        }
+        if (Native.SetParent(h, host) == IntPtr.Zero)
+        {
+            Native.SetWindowLong(h, Native.GWL_STYLE, style);
+            return false;
+        }
+        Embedded[w] = bottom;
+        w.IsVisibleChanged += (_, _) => w.Dispatcher.BeginInvoke(FixEmbeddedOrder, DispatcherPriority.Background);
+        w.ContentRendered += (_, _) => FixEmbeddedOrder();
+        FixEmbeddedOrder();
+        return true;
+    }
+
+    /// <summary>Widgets über den Desktopsymbolen, Video-Hintergrund darunter (über dem Windows-Hintergrund).</summary>
+    static void FixEmbeddedOrder()
+    {
+        if (Embedded.Count == 0) return;
+        var host = EmbedHost();
+        if (host == IntPtr.Zero) return;
+        var defView = Native.FindWindowEx(host, IntPtr.Zero, "SHELLDLL_DefView", null);
+
+        // Was liegt gerade über den Symbolen?
+        var above = new HashSet<IntPtr>();
+        for (var h = Native.GetWindow(defView, Native.GW_HWNDPREV); h != IntPtr.Zero; h = Native.GetWindow(h, Native.GW_HWNDPREV))
+            above.Add(h);
+
+        const uint flags = Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE | Native.SWP_NOOWNERZORDER;
+        foreach (var (w, bottom) in Embedded)
+        {
+            var h = Native.Handle(w);
+            if (bottom)
+            {
+                if (above.Contains(h) || Native.GetWindow(defView, 2 /* GW_HWNDNEXT */) != h)
+                    Native.SetWindowPos(h, defView, 0, 0, 0, 0, flags); // direkt unter die Symbole
+            }
+            else if (!above.Contains(h))
+                Native.SetWindowPos(h, IntPtr.Zero /* HWND_TOP */, 0, 0, 0, 0, flags);
+        }
+    }
 
     public static void EnsureHooks()
     {
         if (_proc != null) return;
         _proc = OnEvent;
         _debounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(60) };
-        _debounce.Tick += (_, _) => { _debounce.Stop(); Restack(); UpdateCovered(); WindowsChanged?.Invoke(); };
+        _debounce.Tick += (_, _) => { _debounce.Stop(); Restack(); FixEmbeddedOrder(); UpdateCovered(); WindowsChanged?.Invoke(); };
         const uint flags = Native.WINEVENT_OUTOFCONTEXT | Native.WINEVENT_SKIPOWNPROCESS;
         foreach (var (min, max) in new[]
                  {
@@ -241,6 +332,15 @@ public abstract class WidgetWindow : Window
     public string Key { get; }
     protected WidgetConfig Cfg => Config.Current.Widget(Key);
 
+    /// <summary>FancyEngine schließt das Widget selbst (nicht Explorer).</summary>
+    public bool ClosingByApp { get; set; }
+
+    public void CloseByApp()
+    {
+        ClosingByApp = true;
+        Close();
+    }
+
     protected WidgetWindow(string key)
     {
         Key = key;
@@ -261,7 +361,12 @@ public abstract class WidgetWindow : Window
             DesktopLayer.Attach(this);
         };
         Loaded += (_, _) => { ApplyConfig(); DesktopLayer.Restack(); };
-        Closed += (_, _) => DesktopLayer.Detach(this);
+        Closed += (_, _) =>
+        {
+            DesktopLayer.Detach(this);
+            // Explorer neu gestartet -> der Desktop hat unser Kindfenster mitgenommen -> neu anlegen
+            if (!ClosingByApp && !App.Exiting) App.Current.WidgetLost(this);
+        };
         SizeChanged += (_, _) => { if (Cfg.X == null) MoveToDefault(); };
         PreviewMouseLeftButtonDown += OnEditDrag;
     }

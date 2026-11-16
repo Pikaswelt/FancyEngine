@@ -60,12 +60,13 @@ public sealed class MediaWidget : WidgetWindow
             Width = BarWidth, Margin = new Thickness(14, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
             Children = { _source, _title, _artist, bar, new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(-8, 0, 0, 0), Children = { prev, _play, next } } }
         };
-        _root.Margin = new Thickness(4);
-        _root.Padding = new Thickness(12);
-        _root.CornerRadius = new CornerRadius(12);
-        _root.Background = new SolidColorBrush(Color.FromArgb(0xD0, 0x17, 0x17, 0x1D));
-        _root.BorderBrush = new SolidColorBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF));
+        _root.Margin = new Thickness(12);
+        _root.Padding = new Thickness(14);
+        _root.CornerRadius = new CornerRadius(18);
+        _root.Background = InfoCard.GlassFill;
+        _root.BorderBrush = InfoCard.GlassEdge;
         _root.BorderThickness = new Thickness(1);
+        _root.Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 22, ShadowDepth = 5, Direction = 270, Opacity = 0.4 };
         _root.Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { _cover, info } };
         SetBody(_root);
 

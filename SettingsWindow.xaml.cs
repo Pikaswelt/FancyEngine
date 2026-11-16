@@ -23,6 +23,7 @@ public partial class SettingsWindow : Window
         ("dock", "", "Dock"),
         ("wallpaper", "", "Hintergrund"),
         ("taskbar", "", "Taskleiste"),
+        ("notify", "", "Benachrichtigungen"),
         ("look", "", "Aussehen"),
         ("lock", "", "Sperrbildschirm"),
         ("boot", "", "Start-Animation"),
@@ -71,6 +72,7 @@ public partial class SettingsWindow : Window
             "apps" => AppsPage(),
             "wallpaper" => WallpaperPage(),
             "taskbar" => TaskbarPage(),
+            "notify" => NotifyPage(),
             "look" => LookPage(),
             "lock" => LockPage(),
             "boot" => BootPage(),
@@ -117,6 +119,13 @@ public partial class SettingsWindow : Window
         var p = Page("Desktop", "Widgets liegen direkt auf deinem Desktop – immer hinter deinen Fenstern. Apps bleiben ganz normal im Vollbild.");
 
         p.Children.Add(Card(
+            Row("Fest im Desktop verankern",
+                DesktopLayer.CanEmbed || !Config.Current.EmbedInDesktop
+                    ? "Widgets und Video-Hintergrund werden Teil des Windows-Desktops (wie die Desktopsymbole) – kein Overlay, Win+D zeigt sie sofort."
+                    : "Braucht Windows 11 24H2 oder neuer und einen Hauptbildschirm links oben – hier wird der bisherige Modus benutzt.",
+                Toggle(Config.Current.EmbedInDesktop, v => Config.Current.EmbedInDesktop = v), "")));
+
+        p.Children.Add(Card(
             Row("Widgets anordnen", "Ziehen = verschieben · Ecke ziehen oder Mausrad = Größe ändern",
                 Buttons(Btn(App.Current.EditMode ? "Fertig" : "Anordnen", () => { App.Current.SetEditMode(!App.Current.EditMode); ShowPage("desktop"); }, accent: true),
                         Btn("Positionen zurücksetzen", App.Current.ResetWidgetPositions)), "")));
@@ -134,6 +143,7 @@ public partial class SettingsWindow : Window
                 "media" => ("", "Song, Cover, Künstler und Steuerung"),
                 "weather" => ("\uE753", "Aktuelles Wetter und die nächsten Tage"),
                 "system" => ("\uE7F4", "CPU, Arbeitsspeicher und Akku"),
+                "countdown" => ("\uE916", "Countdown bis zum Release \u2013 mit deinem Wallpaper"),
                 _ => ("", "Deine Lieblings-Apps zum Starten"),
             };
 
@@ -164,6 +174,13 @@ public partial class SettingsWindow : Window
                 case "media":
                     rows.Add(Row("Nur Spotify", "Aus = auch andere Player (Browser, YouTube, …)", Toggle(s.MediaSpotifyOnly, v => s.MediaSpotifyOnly = v)));
                     rows.Add(Row("Ausblenden, wenn nichts läuft", null, Toggle(s.MediaHideWhenIdle, v => s.MediaHideWhenIdle = v)));
+                    break;
+                case "countdown":
+                    rows.Add(Row("Titel", null, Input(s.CountdownTitle, v => s.CountdownTitle = v)));
+                    rows.Add(Row("Release", "Datum und Uhrzeit, z. B. 05.03.2027 18:00 (Uhrzeit optional)", CountdownDateInput()));
+                    rows.Add(Row("Wallpaper", string.IsNullOrEmpty(s.CountdownImage) ? "Noch kein Bild – Hintergrund in deiner Akzentfarbe" : System.IO.Path.GetFileName(s.CountdownImage),
+                        Buttons(Btn("Bild wählen …", PickCountdownImage, accent: true),
+                                Btn("Entfernen", () => { s.CountdownImage = null; Changed(); RefreshPage("desktop"); }))));
                     break;
                 case "weather":
                     rows.Add(Row("Ort", s.WeatherPlace.Length > 0 ? $"Gefunden: {s.WeatherPlace}" : "Stadt eingeben und suchen – Wetterdaten von Open-Meteo", WeatherSearch()));
@@ -701,6 +718,81 @@ public partial class SettingsWindow : Window
             Row("Position", null, pos, ""),
             Row("Schriftgröße", "Größe der ersten Zeile", SliderBox(20, 120, s.BootOverlaySize, v => $"{v:0} px", v => s.BootOverlaySize = v, snap: 2), "")));
         return p;
+    }
+
+    FrameworkElement NotifyPage()
+    {
+        var p = Page("Benachrichtigungen", "FancyEngine zeigt Windows-Mitteilungen im eigenen Glas-Look oben rechts und sammelt sie im Startmenü.");
+        var s = Config.Current;
+
+        var status = new TextBlock { FontSize = 12, Foreground = Subtle, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) };
+        void Upd() => status.Text = "Status: " + NotificationCenter.Status;
+        Upd();
+        NotificationCenter.StatusChanged += Upd;
+        p.Unloaded += (_, _) => NotificationCenter.StatusChanged -= Upd;
+
+        p.Children.Add(Card(
+            Row("Eigene Benachrichtigungen", null,
+                Toggle(s.NotificationsEnabled, v => { s.NotificationsEnabled = v; }), "", status),
+            Row("Test-Benachrichtigung", "Zeigt sofort ein Beispiel-Banner", Btn("Anzeigen", NotificationCenter.ShowTest, accent: true), "")));
+
+        p.Children.Add(Section("Windows-Banner ersetzen"));
+        p.Children.Add(Card(
+            Row("Windows-Banner ausschalten",
+                "Damit nichts doppelt erscheint: In den Windows-Einstellungen bei den Apps „Banner anzeigen“ ausschalten (Mitteilungszentrale bleibt an). " +
+                "FancyEngine liest die Mitteilungen trotzdem und zeigt sie im eigenen Look.",
+                Btn("Windows-Einstellungen öffnen", () => Launch.Start("ms-settings:notifications")), ""),
+            Row("Zugriff auf Mitteilungen", "Falls der Status „Kein Zugriff“ zeigt: hier FancyEngine bzw. Desktop-Apps erlauben",
+                Btn("Datenschutz öffnen", () => Launch.Start("ms-settings:privacy-notifications")), "")));
+
+        p.Children.Add(Section("Verhalten"));
+        p.Children.Add(Card(
+            Row("Nicht stören", "Keine Banner – Mitteilungen landen nur im Startmenü", Toggle(s.NotificationsDoNotDisturb, v => s.NotificationsDoNotDisturb = v), ""),
+            Row("Ruhig bei Vollbild", "Keine Banner, während ein Spiel oder Film im Vollbild läuft", Toggle(s.NotificationsQuietInFullscreen, v => s.NotificationsQuietInFullscreen = v), ""),
+            Row("Anzeigedauer", null, SliderBox(3, 15, s.NotificationSeconds, v => $"{v:0} s", v => s.NotificationSeconds = v, snap: 1), "")));
+        return p;
+    }
+
+    TextBox CountdownDateInput()
+    {
+        var s = Config.Current;
+        var text = s.CountdownDate is DateTime d
+            ? d.ToString(d.TimeOfDay == TimeSpan.Zero ? "dd.MM.yyyy" : "dd.MM.yyyy HH:mm", System.Globalization.CultureInfo.GetCultureInfo("de-DE"))
+            : "";
+        var t = Input(text, v =>
+        {
+            v = v.Trim();
+            if (v.Length == 0) { s.CountdownDate = null; return; }
+            string[] formats = ["d.M.yyyy H:mm", "d.M.yyyy HH:mm", "d.M.yyyy", "d.M.yy H:mm", "d.M.yy"];
+            if (DateTime.TryParseExact(v, formats, System.Globalization.CultureInfo.GetCultureInfo("de-DE"),
+                    System.Globalization.DateTimeStyles.AllowWhiteSpaces, out var parsed))
+                s.CountdownDate = parsed;
+        }, 200);
+        t.ToolTip = "TT.MM.JJJJ HH:MM";
+        return t;
+    }
+
+    void PickCountdownImage()
+    {
+        var d = new OpenFileDialog { Filter = "Bilder|*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.jfif|Alle Dateien|*.*" };
+        if (d.ShowDialog(this) != true) return;
+        try
+        {
+            // In den FancyEngine-Ordner kopieren -> bleibt, auch wenn das Original verschoben wird
+            var dir = System.IO.Path.Combine(Config.Dir, "Countdown");
+            System.IO.Directory.CreateDirectory(dir);
+            var target = System.IO.Path.Combine(dir, System.IO.Path.GetFileName(d.FileName));
+            if (!string.Equals(System.IO.Path.GetFullPath(d.FileName), System.IO.Path.GetFullPath(target), StringComparison.OrdinalIgnoreCase))
+                System.IO.File.Copy(d.FileName, target, true);
+            Config.Current.CountdownImage = target;
+            Changed();
+            RefreshPage("desktop");
+        }
+        catch (Exception ex)
+        {
+            Config.Log(ex);
+            MessageBox.Show(this, "Das Bild konnte nicht übernommen werden:\n" + ex.Message, "FancyEngine", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
     }
 
     FrameworkElement SystemPage()

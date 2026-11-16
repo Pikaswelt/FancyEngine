@@ -15,6 +15,26 @@ Apps und Spiele laufen ganz normal im Vollbild. Systemdateien werden nicht verä
 | **Dock** | Deine Apps; beim ersten Start werden die Taskleisten-Apps übernommen |
 
 | **Desktop-Apps** | Einzelne Apps als Symbol-Widgets, statt der normalen Windows-Desktopsymbole |
+| **Release-Countdown** | Countdown mit eigenem Wallpaper (z. B. Silver Palace): Tage, Stunden, Minuten, Sekunden |
+
+### Fest im Desktop verankert (ab 0.3)
+
+Auf Windows 11 24H2+ werden Widgets und Video-Hintergrund echte Kindfenster des Windows-Desktops (Progman) –
+genau wie die Desktopsymbole. Kein Overlay, nie über anderen Fenstern, Win+D zeigt sie sofort.
+Abschaltbar unter Einstellungen → Desktop → **Fest im Desktop verankern** (dann gilt der bisherige Modus).
+
+### Startmenü & Benachrichtigungen (ab 0.3)
+
+- **Startmenü im Vollbild**: Acryl-Glas über dem Desktop, angeheftete Apps, alle Apps als Kacheln, Suche mit Pfeiltasten,
+  Schnellzugriff (Nicht stören, Anordnen, Hintergrund) und Mitteilungen.
+- **Eigene Benachrichtigungen**: FancyEngine liest die Windows-Mitteilungen mit und zeigt sie als Glas-Banner oben rechts.
+  Die Windows-Banner schaltest du selbst unter Einstellungen → System → Benachrichtigungen aus („Banner anzeigen“) –
+  die Mitteilungszentrale bleibt an, damit FancyEngine sie sieht.
+
+### Bauen
+
+GitHub Actions baut bei jedem Push (`.github/workflows/build.yml`), Ergebnis als Artefakt `FancyEngine-win-x64`.
+Lokal: `dotnet publish -c Release -r win-x64 --self-contained false -o publish` (.NET 9 SDK).
 
 Jedes Widget lässt sich **ein- und ausschalten, verschieben, in der Größe ändern und transparenter machen**.
 Dazu Einstellungen → **Widgets anordnen** (oder Tray-Menü). Dann gilt:

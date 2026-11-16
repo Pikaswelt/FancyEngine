@@ -81,6 +81,14 @@ public static class WallpaperEngine
 
     public static void Shutdown() => StopVideo();
 
+    /// <summary>Video-Fenster neu aufbauen (z. B. nach Umschalten von "Fest im Desktop verankern").</summary>
+    public static void Restart()
+    {
+        StopVideo();
+        _applied = null;
+        Apply();
+    }
+
     /// <summary>Kopiert eine Datei in die FancyEngine-Bibliothek und gibt den neuen Pfad zurück.</summary>
     public static string Import(string source)
     {

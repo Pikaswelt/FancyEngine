@@ -28,6 +28,7 @@ public partial class App : Application
         ("media", "Spotify / Musik", () => new MediaWidget()),
         ("weather", "Wetter", () => new WeatherWidget()),
         ("system", "System", () => new SystemWidget()),
+        ("countdown", "Release-Countdown", () => new CountdownWidget()),
         ("dock", "Dock", () => new DockWidget()),
     ];
 
@@ -142,6 +143,8 @@ public partial class App : Application
         Install.EnsureRegistered();                         // Startmenü + "Installierte Apps"
         System.Threading.Tasks.Task.Run(Autostart.Upgrade); // Autostart ohne Windows-Startverzögerung
         WallpaperEngine.Apply();
+        _workStarted = true;
+        NotificationCenter.Apply();                         // eigene Benachrichtigungen
         if (!_booting) Native.TrimMemory();
     }
 
@@ -149,6 +152,16 @@ public partial class App : Application
     public void ApplySettings()
     {
         var s = Config.Current;
+
+        // "Fest im Desktop verankern" umgeschaltet -> alle Widgets neu aufbauen
+        if (_embedApplied != null && _embedApplied != s.EmbedInDesktop)
+        {
+            foreach (var w in _widgets.Values.ToList()) w.CloseByApp();
+            _widgets.Clear();
+            WallpaperEngine.Restart();
+        }
+        _embedApplied = s.EmbedInDesktop;
+
         foreach (var (key, _, create) in WidgetTypes)
         {
             bool on = s.Widget(key).Enabled;
@@ -161,7 +174,7 @@ public partial class App : Application
             }
             else if (!on && w != null)
             {
-                w.Close();
+                w.CloseByApp();
                 _widgets.Remove(key);
             }
             else w?.ApplyConfig();
@@ -171,7 +184,7 @@ public partial class App : Application
         var wanted = s.DesktopApps.ToDictionary(a => "icon:" + a.Id);
         foreach (var key in _widgets.Keys.Where(k => k.StartsWith("icon:") && !wanted.ContainsKey(k)).ToList())
         {
-            _widgets[key].Close();
+            _widgets[key].CloseByApp();
             _widgets.Remove(key);
         }
         foreach (var (key, app) in wanted)
@@ -194,11 +207,29 @@ public partial class App : Application
 
         _kb!.WinOpensLauncher = s.WinKeyOpensLauncher;
         _kb.Update();
+        if (_workStarted) NotificationCenter.Apply();
 
         if (s.AutoLockMinutes > 0 && Config.HasPin) _idleTimer.Start();
         else _idleTimer.Stop();
 
         UpdateTrayIcon();
+    }
+
+    bool? _embedApplied;
+    bool _workStarted;
+    DispatcherTimer? _rebuild;
+
+    /// <summary>Ein Widget wurde von außen geschlossen (z. B. Explorer-Neustart) -> kurz warten, dann neu anlegen.</summary>
+    public void WidgetLost(WidgetWindow w)
+    {
+        if (_widgets.TryGetValue(w.Key, out var cur) && cur == w) _widgets.Remove(w.Key);
+        if (_rebuild == null)
+        {
+            _rebuild = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+            _rebuild.Tick += (_, _) => { _rebuild.Stop(); if (!Exiting) ApplySettings(); };
+        }
+        _rebuild.Stop();
+        _rebuild.Start();
     }
 
     // ---------- Widgets anordnen ----------
@@ -264,7 +295,7 @@ public partial class App : Application
     public void Lock()
     {
         if (_lock != null || _booting || !Config.HasPin) return;
-        _launcher?.Hide();
+        _launcher?.HideLauncher();
         SetEditMode(false);
 
         foreach (var scr in WF.Screen.AllScreens.Where(s => !s.Primary))
@@ -373,7 +404,7 @@ public partial class App : Application
     {
         if (IsLocked || _booting) return;
         _launcher ??= new LauncherWindow();
-        if (_launcher.IsVisible) _launcher.Hide();
+        if (_launcher.IsVisible) _launcher.HideLauncher();
         else _launcher.ShowLauncher();
     }
 
@@ -523,6 +554,7 @@ public partial class App : Application
         Exiting = true;
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         AudioMonitor.Instance.Stop();
+        NotificationCenter.Stop();
         TaskbarHider.Stop();          // Taskleiste wieder einblenden
         TitlebarEngine.Stop();        // Titelleisten wieder normal
         TaskbarEngine.Stop();         // Taskleiste wieder normal

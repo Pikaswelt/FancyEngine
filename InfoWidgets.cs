@@ -17,11 +17,30 @@ internal static class InfoCard
     public static readonly Brush Dim = Theme.Frozen(new SolidColorBrush(Color.FromArgb(0xA0, 0xFF, 0xFF, 0xFF)));
     public static readonly Brush Faint = Theme.Frozen(new SolidColorBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF)));
 
-    public static Border Make(UIElement child) => new()
+    /// <summary>Glas: leicht violett getönt, heller Lichtrand oben links, weicher Schatten.</summary>
+    public static readonly Brush GlassFill = Theme.Frozen(new LinearGradientBrush(
+        new GradientStopCollection
+        {
+            new(Color.FromArgb(0xC4, 0x2A, 0x20, 0x3A), 0),
+            new(Color.FromArgb(0xB8, 0x16, 0x12, 0x22), 0.55),
+            new(Color.FromArgb(0xC8, 0x0E, 0x0B, 0x16), 1),
+        }, new Point(0, 0), new Point(1, 1)));
+
+    public static readonly Brush GlassEdge = Theme.Frozen(new LinearGradientBrush(
+        new GradientStopCollection
+        {
+            new(Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF), 0),
+            new(Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF), 0.45),
+            new(Color.FromArgb(0x0C, 0xFF, 0xFF, 0xFF), 1),
+        }, new Point(0, 0), new Point(1, 1)));
+
+    public static Border Make(UIElement child) => Glass(child, new Thickness(18, 14, 18, 14));
+
+    public static Border Glass(UIElement child, Thickness padding, double radius = 18) => new()
     {
-        Margin = new Thickness(4), Padding = new Thickness(16, 12, 16, 12), CornerRadius = new CornerRadius(12),
-        Background = new SolidColorBrush(Color.FromArgb(0xD0, 0x17, 0x17, 0x1D)),
-        BorderBrush = new SolidColorBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF)), BorderThickness = new Thickness(1),
+        Margin = new Thickness(12), Padding = padding, CornerRadius = new CornerRadius(radius),
+        Background = GlassFill, BorderBrush = GlassEdge, BorderThickness = new Thickness(1),
+        Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 22, ShadowDepth = 5, Direction = 270, Opacity = 0.4 },
         Child = child
     };
 
