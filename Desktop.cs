@@ -505,8 +505,15 @@ public abstract class WidgetWindow : Window
         if (!App.Current.EditMode || _grip.IsMouseOver) return;
         e.Handled = true;
         try { DragMove(); } catch { }
-        Cfg.X = Math.Round(Left);
-        Cfg.Y = Math.Round(Top);
+        // Echte Bildschirmposition statt Left/Top: bei eingebetteten Fenstern meldet WPF dort Unsinn (z. B. -32000)
+        if (!Native.GetWindowRect(Native.Handle(this), out var r)) return;
+        var dpi = VisualTreeHelper.GetDpi(this);
+        double x = Math.Round(r.left / dpi.DpiScaleX), y = Math.Round(r.top / dpi.DpiScaleY);
+        var vs = new Rect(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop,
+            SystemParameters.VirtualScreenWidth, SystemParameters.VirtualScreenHeight);
+        if (!vs.Contains(new Point(x + 10, y + 10))) return; // nie eine unsichtbare Position speichern
+        Cfg.X = x;
+        Cfg.Y = y;
         Config.Save();
     }
 }

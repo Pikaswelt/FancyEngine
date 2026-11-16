@@ -25,7 +25,7 @@ public sealed class CountdownWidget : WidgetWindow
         Effect = new DropShadowEffect { BlurRadius = 26, ShadowDepth = 6, Direction = 270, Opacity = 0.45 },
     };
     readonly Border _image = new() { CornerRadius = new CornerRadius(19) };
-    readonly Border _chip = new() { CornerRadius = new CornerRadius(10), Padding = new Thickness(10, 3, 10, 4), HorizontalAlignment = HorizontalAlignment.Left };
+    readonly Border _chip = new() { CornerRadius = new CornerRadius(10), Padding = new Thickness(10, 3, 10, 4), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
     readonly TextBlock _chipText = new() { FontSize = 9.5, FontWeight = FontWeights.Bold, Foreground = Brushes.White };
     readonly TextBlock _title = new() { FontSize = 26, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, TextTrimming = TextTrimming.CharacterEllipsis };
     readonly TextBlock _date = new() { FontSize = 12, Foreground = InfoCard.Dim, Margin = new Thickness(0, 1, 0, 10) };
