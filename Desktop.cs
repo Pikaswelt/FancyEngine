@@ -90,14 +90,15 @@ internal static class DesktopLayer
         if (host == IntPtr.Zero) return false;
         var h = Native.Handle(w);
 
-        int style = Native.GetWindowLong(h, Native.GWL_STYLE);
-        Native.SetWindowLong(h, Native.GWL_STYLE, (style & ~Native.WS_POPUP) | Native.WS_CHILD);
         if (!w.AllowsTransparency)
         {
-            // Progman zeichnet seit 24H2 per DirectComposition: Kindfenster müssen "layered" sein, sonst bleiben sie unsichtbar
+            // Progman zeichnet seit 24H2 per DirectComposition: Kindfenster müssen "layered" sein, sonst bleiben sie unsichtbar.
+            // Muss VOR WS_CHILD passieren – einem Kindfenster lässt Windows den Stil nachträglich nicht mehr setzen.
             Native.SetWindowLong(h, Native.GWL_EXSTYLE, Native.GetWindowLong(h, Native.GWL_EXSTYLE) | Native.WS_EX_LAYERED);
             Native.SetLayeredWindowAttributes(h, 0, 255, 0x2 /* LWA_ALPHA */);
         }
+        int style = Native.GetWindowLong(h, Native.GWL_STYLE);
+        Native.SetWindowLong(h, Native.GWL_STYLE, (style & ~Native.WS_POPUP) | Native.WS_CHILD);
         if (Native.SetParent(h, host) == IntPtr.Zero)
         {
             Native.SetWindowLong(h, Native.GWL_STYLE, style);
@@ -127,12 +128,6 @@ internal static class DesktopLayer
         foreach (var (w, bottom) in Embedded)
         {
             var h = Native.Handle(w);
-            if (!w.AllowsTransparency && (Native.GetWindowLong(h, Native.GWL_EXSTYLE) & Native.WS_EX_LAYERED) == 0)
-            {
-                // WPF setzt die erweiterten Stile beim Anzeigen zurück -> "layered" erneut setzen (sonst unsichtbar)
-                Native.SetWindowLong(h, Native.GWL_EXSTYLE, Native.GetWindowLong(h, Native.GWL_EXSTYLE) | Native.WS_EX_LAYERED);
-                Native.SetLayeredWindowAttributes(h, 0, 255, 0x2 /* LWA_ALPHA */);
-            }
             if (bottom)
             {
                 if (above.Contains(h) || Native.GetWindow(defView, 2 /* GW_HWNDNEXT */) != h)
