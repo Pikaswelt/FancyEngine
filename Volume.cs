@@ -216,8 +216,10 @@ public static class VolumeEngine
         var s = Config.Current;
         try
         {
-            var outId = WithDefault(DataFlow.Render, d => d.ID);
-            var micId = WithDefault(DataFlow.Capture, d => d.ID);
+            // Equalizer APO vergleicht mit "Name Gerät {GUID}" -> nur die GUID verwenden
+            static string? Guid(string? id) => id == null ? null : id[(id.LastIndexOf('.') + 1)..].ToUpperInvariant();
+            var outId = Guid(WithDefault(DataFlow.Render, d => d.ID));
+            var micId = Guid(WithDefault(DataFlow.Capture, d => d.ID));
             var sb = new System.Text.StringBuilder();
             sb.AppendLine("# Von FancyEngine verwaltet (Einstellungen -> Lautstärke -> Booster). Nicht von Hand ändern.");
             if (outId != null && s.BoostOutputDb > 0.05f)
