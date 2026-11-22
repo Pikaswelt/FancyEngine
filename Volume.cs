@@ -224,12 +224,12 @@ public static class VolumeEngine
             sb.AppendLine("# Von FancyEngine verwaltet (Einstellungen -> Lautstärke -> Booster). Nicht von Hand ändern.");
             if (outId != null && s.BoostOutputDb > 0.05f)
             {
-                sb.AppendLine($"Device: {outId}");
+                sb.AppendLine($"Device: *{outId}");
                 sb.AppendLine(FormattableString.Invariant($"Preamp: {Math.Clamp(s.BoostOutputDb, 0, BoostMaxDb):0.0} dB"));
             }
             if (micId != null && s.BoostMicDb > 0.05f)
             {
-                sb.AppendLine($"Device: {micId}");
+                sb.AppendLine($"Device: *{micId}");
                 sb.AppendLine(FormattableString.Invariant($"Preamp: {Math.Clamp(s.BoostMicDb, 0, BoostMaxDb):0.0} dB"));
             }
             sb.AppendLine("Device: all");
