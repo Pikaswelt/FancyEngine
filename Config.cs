@@ -132,6 +132,11 @@ public sealed class ShellSettings
     public string BootOverlayPosition { get; set; } = "center";
     public double BootOverlaySize { get; set; } = 48;
 
+    // Lautstärke
+    public bool VolumeKeepMax { get; set; }
+    public bool VolumeKeepMicMax { get; set; }
+    public bool VolumeKeepMicBoost { get; set; }
+
     // Sperrbildschirm
     public bool LockOnStart { get; set; } = true;
     public bool LockOnResume { get; set; } = true;

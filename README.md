@@ -54,6 +54,12 @@ Unter Einstellungen → **Desktop-Apps** legst du nur die Apps auf den Desktop, 
 
 Jede App ist ein eigenes Widget, das du frei platzieren kannst.
 
+### Lautstärke (ab 0.4)
+
+Einstellungen → **Lautstärke**: Headset/Lautsprecher, jede App einzeln und das Mikrofon samt Mikrofon-Verstärkung (Boost).
+- **Alles auf Maximum**: alle Ausgabegeräte, alle Apps und alle Mikrofone auf 100 %, Boost auf Maximum, Stummschaltung aus.
+- **Automatisch**: Ton und/oder Mikrofon dauerhaft auf Maximum halten; Windows-Absenkung bei Anrufen abschalten.
+
 ## Außerdem
 
 - **Einstellungen** mit Seitenleiste: Desktop, Dock, Aussehen (Akzentfarbe, Schrift), Sperrbildschirm, Start-Animation, System. Jede Änderung gilt sofort.

@@ -23,6 +23,7 @@ public partial class SettingsWindow : Window
         ("dock", "", "Dock"),
         ("wallpaper", "", "Hintergrund"),
         ("taskbar", "", "Taskleiste"),
+        ("volume", "", "Lautstärke"),
         ("notify", "", "Benachrichtigungen"),
         ("look", "", "Aussehen"),
         ("lock", "", "Sperrbildschirm"),
@@ -73,6 +74,7 @@ public partial class SettingsWindow : Window
             "wallpaper" => WallpaperPage(),
             "taskbar" => TaskbarPage(),
             "notify" => NotifyPage(),
+            "volume" => VolumePage(),
             "look" => LookPage(),
             "lock" => LockPage(),
             "boot" => BootPage(),
@@ -717,6 +719,100 @@ public partial class SettingsWindow : Window
             Row("Position", null, pos, ""),
             Row("Schriftgröße", "Größe der ersten Zeile", SliderBox(20, 120, s.BootOverlaySize, v => $"{v:0} px", v => s.BootOverlaySize = v, snap: 2), "")));
         return p;
+    }
+
+    FrameworkElement VolumePage()
+    {
+        var p = Page("Lautstärke", "Die Lautstärke des ganzen PCs an einem Ort: Headset, jede App einzeln und dein Mikrofon. Ein Klick stellt alles auf Maximum.");
+        var s = Config.Current;
+
+        // ---- Großer Maximum-Knopf ----
+        var maxAll = Btn("Alles auf Maximum", () =>
+        {
+            VolumeEngine.MaxAllOutputs();
+            VolumeEngine.MaxAllMics(boost: true);
+            RefreshPage("volume");
+        }, accent: true);
+        maxAll.Padding = new Thickness(22, 12, 22, 12);
+        maxAll.FontSize = 14.5;
+        p.Children.Add(Card(
+            Row("Alles auf 100 %", "Headset/Lautsprecher, jede App und alle Mikrofone samt Verstärkung auf Maximum – Stummschaltung aus.", maxAll, "")));
+
+        // ---- Ausgabe ----
+        p.Children.Add(Section("Kopfhörer & Lautsprecher"));
+        var outRows = new List<UIElement>
+        {
+            Row("Gesamtlautstärke", VolumeEngine.OutputName(), LiveSlider(VolumeEngine.GetOutput(), VolumeEngine.SetOutput), "")
+        };
+        var apps = VolumeEngine.GetApps();
+        if (apps.Count == 0)
+            outRows.Add(Row("Apps", "Gerade spielt keine App Ton ab.", null));
+        foreach (var a in apps)
+        {
+            int pid = a.Pid;
+            outRows.Add(Row(a.Name, a.Muted ? "Stumm" : null, LiveSlider(a.Volume, v => VolumeEngine.SetApp(pid, v))));
+        }
+        outRows.Add(Row("", null, Buttons(
+            Btn("Alle Apps auf 100 %", () => { VolumeEngine.MaxAllOutputs(); RefreshPage("volume"); }),
+            Btn("Aktualisieren", () => RefreshPage("volume")))));
+        p.Children.Add(Card(outRows.ToArray()));
+
+        // ---- Mikrofon ----
+        p.Children.Add(Section("Mikrofon"));
+        var micRows = new List<UIElement>
+        {
+            Row("Mikrofon-Pegel", VolumeEngine.MicName(), LiveSlider(VolumeEngine.GetMic(), VolumeEngine.SetMic), "")
+        };
+        foreach (var b in VolumeEngine.GetMicBoost())
+        {
+            if (b.MaxDb - b.MinDb < 0.5f) continue;
+            string name = b.Name;
+            var sl = new Slider { Minimum = b.MinDb, Maximum = b.MaxDb, Value = Math.Clamp(b.Db, b.MinDb, b.MaxDb), Width = 220 };
+            var lbl = new TextBlock { Text = $"{b.Db:+0;-0;0} dB", Width = 58, TextAlignment = TextAlignment.Right, Foreground = Subtle, FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+            sl.ValueChanged += (_, e) => { lbl.Text = $"{e.NewValue:+0;-0;0} dB"; VolumeEngine.SetMicBoost(name, (float)e.NewValue); };
+            micRows.Add(Row(name, $"Verstärkung {b.MinDb:0} bis {b.MaxDb:+0} dB", new StackPanel { Orientation = Orientation.Horizontal, Children = { sl, lbl } }));
+        }
+        micRows.Add(Row("", "Volle Verstärkung macht dich sehr laut – je nach Mikrofon rauscht es dann etwas mehr.", Buttons(
+            Btn("Mikrofon auf Maximum", () => { VolumeEngine.MaxAllMics(boost: true); RefreshPage("volume"); }, accent: true))));
+        p.Children.Add(Card(micRows.ToArray()));
+
+        // ---- Automatik ----
+        p.Children.Add(Section("Automatisch"));
+        p.Children.Add(Card(
+            Row("Ton immer auf Maximum halten", "Setzt Headset und jede App alle paar Sekunden wieder auf 100 % – auch Apps, die neu starten.",
+                Toggle(s.VolumeKeepMax, v => s.VolumeKeepMax = v), ""),
+            Row("Mikrofon immer auf Maximum halten", "Falls Discord, Spiele oder Windows den Pegel wieder herunterregeln.",
+                Toggle(s.VolumeKeepMicMax, v => s.VolumeKeepMicMax = v),null),
+            Row("Dabei auch Mikrofon-Verstärkung maximal", null,
+                Toggle(s.VolumeKeepMicBoost, v => s.VolumeKeepMicBoost = v),null),
+            Row("Bei Anrufen nichts leiser machen", "Windows senkt sonst andere Töne um 80 %, sobald Discord & Co. ein Gespräch erkennen.",
+                LiveToggle(VolumeEngine.DuckingOff, v => VolumeEngine.DuckingOff = v),null)));
+
+        p.Children.Add(Card(
+            Row("Noch lauter?", "Windows geht maximal bis 100 %. Mehr Pegel bringt „Lautstärkeausgleich“: Windows-Sound → Gerät → Eigenschaften → Verbesserungen.",
+                Btn("Windows-Sound öffnen", () =>
+                {
+                    try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("mmsys.cpl") { UseShellExecute = true }); }
+                    catch (Exception ex) { Config.Log(ex); }
+                }), "")));
+        return p;
+    }
+
+    /// <summary>Regler 0–100 %, der sofort die echte Lautstärke setzt (nicht in der Konfiguration).</summary>
+    static FrameworkElement LiveSlider(float value, Action<float> set)
+    {
+        var s = new Slider { Minimum = 0, Maximum = 100, Value = Math.Round(Math.Clamp(value, 0, 1) * 100), Width = 220, TickFrequency = 1, IsSnapToTickEnabled = true };
+        var lbl = new TextBlock { Text = $"{s.Value:0} %", Width = 58, TextAlignment = TextAlignment.Right, Foreground = Subtle, FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+        s.ValueChanged += (_, e) => { lbl.Text = $"{e.NewValue:0} %"; set((float)(e.NewValue / 100)); };
+        return new StackPanel { Orientation = Orientation.Horizontal, Children = { s, lbl } };
+    }
+
+    static CheckBox LiveToggle(bool value, Action<bool> set)
+    {
+        var c = new CheckBox { IsChecked = value, Margin = new Thickness(0) };
+        c.Checked += (_, _) => set(true);
+        c.Unchecked += (_, _) => set(false);
+        return c;
     }
 
     FrameworkElement NotifyPage()

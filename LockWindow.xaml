@@ -2,47 +2,119 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="FancyEngine – Gesperrt" WindowStyle="None" ResizeMode="NoResize" ShowInTaskbar="False"
-        Topmost="True" Background="Black">
-  <Grid x:Name="Root" Opacity="0">
+        Topmost="True" Background="Black" UseLayoutRounding="True" TextOptions.TextFormattingMode="Ideal">
+  <Grid x:Name="Root" Opacity="0" ClipToBounds="True">
     <Rectangle x:Name="Fallback"/>
-    <Image x:Name="Wallpaper" Stretch="UniformToFill"/>
+
+    <!-- Hintergrund: scharf in der Uhr-Ansicht, weich in der PIN-Ansicht -->
+    <Grid RenderTransformOrigin="0.5,0.5">
+      <Grid.RenderTransform><ScaleTransform x:Name="WallScale" ScaleX="1.06" ScaleY="1.06"/></Grid.RenderTransform>
+      <Image x:Name="WallpaperSharp" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality"/>
+      <Image x:Name="WallpaperBlur" Stretch="UniformToFill" Opacity="0" RenderOptions.BitmapScalingMode="HighQuality"/>
+    </Grid>
+
+    <!-- Vignette + Verlauf für gut lesbare Schrift -->
+    <Rectangle>
+      <Rectangle.Fill>
+        <RadialGradientBrush Center="0.5,0.42" GradientOrigin="0.5,0.42" RadiusX="0.85" RadiusY="0.85">
+          <GradientStop Color="#00000000" Offset="0.35"/>
+          <GradientStop Color="#8C000000" Offset="1"/>
+        </RadialGradientBrush>
+      </Rectangle.Fill>
+    </Rectangle>
     <Rectangle>
       <Rectangle.Fill>
         <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-          <GradientStop Color="#40000000" Offset="0"/>
-          <GradientStop Color="#A0000000" Offset="1"/>
+          <GradientStop Color="#59000000" Offset="0"/>
+          <GradientStop Color="#00000000" Offset="0.38"/>
+          <GradientStop Color="#00000000" Offset="0.62"/>
+          <GradientStop Color="#99000000" Offset="1"/>
         </LinearGradientBrush>
       </Rectangle.Fill>
     </Rectangle>
+    <Rectangle x:Name="Dim" Fill="Black" Opacity="0"/>
 
-    <!-- Uhr-Ansicht -->
+    <!-- ===================== Uhr-Ansicht ===================== -->
     <Grid x:Name="ClockPanel">
       <Grid.RenderTransform><TranslateTransform x:Name="ClockShift"/></Grid.RenderTransform>
-      <StackPanel VerticalAlignment="Top" HorizontalAlignment="Center" Margin="0,130,0,0">
-        <TextBlock x:Name="DayText" FontSize="18" FontWeight="SemiBold" Foreground="#DADAE0" HorizontalAlignment="Center"/>
-        <TextBlock x:Name="TimeText" FontSize="128" FontWeight="Light" Foreground="White" HorizontalAlignment="Center" Margin="0,-10,0,-14"/>
-        <TextBlock x:Name="DateText" FontSize="14" FontWeight="Bold" Foreground="#B0B0BA" HorizontalAlignment="Center"/>
+      <Grid.RowDefinitions>
+        <RowDefinition Height="0.13*"/>
+        <RowDefinition Height="Auto"/>
+        <RowDefinition Height="*"/>
+        <RowDefinition Height="Auto"/>
+      </Grid.RowDefinitions>
+
+      <StackPanel Grid.Row="1" HorizontalAlignment="Center">
+        <StackPanel.Effect>
+          <DropShadowEffect BlurRadius="40" ShadowDepth="0" Opacity="0.45" Color="Black"/>
+        </StackPanel.Effect>
+        <TextBlock x:Name="DayText" FontSize="17" FontWeight="SemiBold" Foreground="#EBFFFFFF" HorizontalAlignment="Center"/>
+        <TextBlock x:Name="TimeText" FontSize="168" FontWeight="Light" Foreground="White" HorizontalAlignment="Center" Margin="0,-18,0,-22"/>
+        <Border Height="2" Width="56" CornerRadius="1" Background="{DynamicResource AccentBrush}" HorizontalAlignment="Center" Margin="0,18,0,14" Opacity="0.9"/>
+        <TextBlock x:Name="BrandText" FontSize="12.5" FontWeight="SemiBold" Foreground="#B3FFFFFF" HorizontalAlignment="Center"/>
       </StackPanel>
-      <StackPanel VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="0,0,0,56">
-        <TextBlock x:Name="BrandText" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" HorizontalAlignment="Center"/>
-        <TextBlock Text="Taste drücken oder klicken zum Entsperren" FontSize="14" Foreground="#99FFFFFF" Margin="0,6,0,0"/>
-      </StackPanel>
+
+      <!-- unten: Benutzer links, Hinweis mittig -->
+      <Grid Grid.Row="3" Margin="48,0,48,44">
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center">
+          <Border Width="40" Height="40" CornerRadius="20" Background="{DynamicResource AccentBrush}">
+            <TextBlock x:Name="SmallAvatarText" FontSize="17" FontWeight="SemiBold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Border>
+          <TextBlock x:Name="SmallUserText" FontSize="15" FontWeight="SemiBold" Foreground="#F2FFFFFF" VerticalAlignment="Center" Margin="12,0,0,0"/>
+        </StackPanel>
+
+        <Border x:Name="HintPill" HorizontalAlignment="Center" CornerRadius="22" Padding="20,10"
+                Background="#24FFFFFF" BorderBrush="#30FFFFFF" BorderThickness="1">
+          <Border.Triggers>
+            <EventTrigger RoutedEvent="Loaded">
+              <BeginStoryboard>
+                <Storyboard RepeatBehavior="Forever" AutoReverse="True">
+                  <DoubleAnimation Storyboard.TargetProperty="Opacity" From="1" To="0.55" Duration="0:0:1.6">
+                    <DoubleAnimation.EasingFunction><SineEase EasingMode="EaseInOut"/></DoubleAnimation.EasingFunction>
+                  </DoubleAnimation>
+                </Storyboard>
+              </BeginStoryboard>
+            </EventTrigger>
+          </Border.Triggers>
+          <StackPanel Orientation="Horizontal">
+            <TextBlock Text="&#xE70E;" FontFamily="{StaticResource IconFont}" FontSize="12" Foreground="White" VerticalAlignment="Center" Margin="0,0,10,0"/>
+            <TextBlock Text="Klicken oder Taste drücken zum Entsperren" FontSize="13.5" Foreground="White" VerticalAlignment="Center"/>
+          </StackPanel>
+        </Border>
+      </Grid>
     </Grid>
 
-    <!-- PIN-Ansicht -->
+    <!-- ===================== PIN-Ansicht ===================== -->
     <Grid x:Name="PinPanel" Visibility="Collapsed" Opacity="0">
-      <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
-        <Border Width="104" Height="104" CornerRadius="52" Background="{DynamicResource AccentBrush}" HorizontalAlignment="Center">
-          <TextBlock x:Name="AvatarText" FontSize="44" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-        </Border>
-        <TextBlock x:Name="UserText" FontSize="26" Foreground="White" HorizontalAlignment="Center" Margin="0,16,0,22"/>
-        <StackPanel x:Name="Dots" Orientation="Horizontal" HorizontalAlignment="Center" Height="18">
-          <StackPanel.RenderTransform><TranslateTransform x:Name="DotsShift"/></StackPanel.RenderTransform>
+      <Border x:Name="Card" HorizontalAlignment="Center" VerticalAlignment="Center" Width="388"
+              CornerRadius="34" Padding="40,38,40,28" RenderTransformOrigin="0.5,0.5"
+              Background="#9E0E0E14" BorderBrush="#2CFFFFFF" BorderThickness="1">
+        <Border.RenderTransform><ScaleTransform x:Name="CardScale" ScaleX="0.94" ScaleY="0.94"/></Border.RenderTransform>
+        <Border.Effect>
+          <DropShadowEffect BlurRadius="60" ShadowDepth="10" Opacity="0.5" Color="Black"/>
+        </Border.Effect>
+        <StackPanel>
+          <Grid Width="108" Height="108" HorizontalAlignment="Center">
+            <Ellipse Stroke="{DynamicResource AccentBrush}" StrokeThickness="2" Opacity="0.55"/>
+            <Border Width="94" Height="94" CornerRadius="47" x:Name="AvatarDisc">
+              <TextBlock x:Name="AvatarText" FontSize="40" FontWeight="SemiBold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+          </Grid>
+          <TextBlock x:Name="UserText" FontSize="24" FontWeight="SemiBold" Foreground="White" HorizontalAlignment="Center" Margin="0,18,0,2"/>
+          <TextBlock Text="PIN eingeben" FontSize="13" Foreground="#8CFFFFFF" HorizontalAlignment="Center" Margin="0,0,0,22"/>
+
+          <StackPanel x:Name="Dots" Orientation="Horizontal" HorizontalAlignment="Center" Height="16">
+            <StackPanel.RenderTransform><TranslateTransform x:Name="DotsShift"/></StackPanel.RenderTransform>
+          </StackPanel>
+          <TextBlock x:Name="Message" Height="22" Margin="0,12,0,8" FontSize="13" Foreground="#FFFF6B6B" HorizontalAlignment="Center"/>
+
+          <UniformGrid x:Name="Keypad" Columns="3" HorizontalAlignment="Center"/>
+
+          <TextBlock FontSize="11.5" Foreground="#59FFFFFF" HorizontalAlignment="Center" Margin="0,16,0,0">
+            <Run Text="Esc"/><Run Text="  ·  zurück" Foreground="#40FFFFFF"/>
+          </TextBlock>
         </StackPanel>
-        <TextBlock x:Name="Message" Height="24" Margin="0,12,0,4" FontSize="14" Foreground="#FFFF6B6B" HorizontalAlignment="Center"/>
-        <UniformGrid x:Name="Keypad" Columns="3" HorizontalAlignment="Center"/>
-        <TextBlock Text="Esc = zurück" FontSize="12" Foreground="#66FFFFFF" HorizontalAlignment="Center" Margin="0,14,0,0"/>
-      </StackPanel>
+      </Border>
     </Grid>
   </Grid>
 </Window>

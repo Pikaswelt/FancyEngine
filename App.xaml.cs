@@ -209,6 +209,8 @@ public partial class App : Application
         _kb.Update();
         if (_workStarted) NotificationCenter.Apply();
 
+        VolumeEngine.Apply();
+
         if (s.AutoLockMinutes > 0 && Config.HasPin) _idleTimer.Start();
         else _idleTimer.Stop();
 

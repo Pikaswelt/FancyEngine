@@ -48,13 +48,23 @@ internal static class Preview
         }
         Save(Render(dv, (int)wa, (int)ha), Path.Combine(dir, "desktop.png"));
 
-        foreach (var page in new[] { "desktop", "apps", "dock", "look", "lock", "boot", "system" })
+        foreach (var page in new[] { "desktop", "apps", "dock", "volume", "look", "lock", "boot", "system" })
         {
             settings.ShowPage(page);
             await Wait(page == "dock" ? 1500 : 300);
             if (settings.Content is FrameworkElement root) Save(Snap(root, settings.Background), Path.Combine(dir, $"settings-{page}.png"));
         }
         settings.Close();
+
+        // Sperrbildschirm: Uhr- und PIN-Ansicht
+        var lw = new LockWindow();
+        lw.Show();
+        await Wait(1600);
+        if (lw.Content is FrameworkElement l1) Save(Snap(l1, Brushes.Black), Path.Combine(dir, "lock-clock.png"));
+        lw.PreviewPin();
+        await Wait(900);
+        if (lw.Content is FrameworkElement l2) Save(Snap(l2, Brushes.Black), Path.Combine(dir, "lock-pin.png"));
+        lw.PreviewClose();
 
         var boot = new BootWindow();
         boot.Play();

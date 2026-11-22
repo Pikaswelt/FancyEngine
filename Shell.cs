@@ -290,6 +290,26 @@ public static class WallpaperProvider
         catch (Exception ex) { Config.Log(ex); return null; }
     }
 
+    /// <summary>Scharfes Hintergrundbild in Bildschirmbreite (für die Uhr-Ansicht des Sperrbildschirms).</summary>
+    public static ImageSource? GetSharp(int width)
+    {
+        var path = FindPath();
+        if (path == null) return null;
+        try
+        {
+            var bmp = new BitmapImage();
+            bmp.BeginInit();
+            bmp.UriSource = new Uri(path);
+            bmp.DecodePixelWidth = Math.Clamp(width, 640, 3840);
+            bmp.CacheOption = BitmapCacheOption.OnLoad;
+            bmp.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
+            bmp.EndInit();
+            bmp.Freeze();
+            return bmp;
+        }
+        catch (Exception ex) { Config.Log(ex); return null; }
+    }
+
     static string? FindPath()
     {
         var custom = Config.Current.WallpaperPath;

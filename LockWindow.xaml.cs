@@ -25,6 +25,8 @@ public partial class LockWindow : Window
 
     public event Action? Unlocked;
 
+    static readonly Brush _dotStroke = Theme.Frozen(new SolidColorBrush(Color.FromArgb(0xB0, 0xFF, 0xFF, 0xFF)));
+
     public LockWindow()
     {
         InitializeComponent();
@@ -32,12 +34,19 @@ public partial class LockWindow : Window
 
         var c = Theme.Accent;
         Fallback.Fill = Theme.Frozen(new LinearGradientBrush(Color.FromRgb((byte)(c.R / 3), (byte)(c.G / 3), (byte)(c.B / 3)), Colors.Black, 60));
-        Wallpaper.Source = WallpaperProvider.GetBlurred((double)screen.Width / screen.Height);
+        WallpaperSharp.Source = WallpaperProvider.GetSharp(screen.Width);
+        WallpaperBlur.Source = WallpaperProvider.GetBlurred((double)screen.Width / screen.Height);
+        if (WallpaperSharp.Source == null) WallpaperBlur.Opacity = 1;
+
+        var hi = Color.FromRgb((byte)Math.Min(255, c.R + 40), (byte)Math.Min(255, c.G + 40), (byte)Math.Min(255, c.B + 40));
+        var lo = Color.FromRgb((byte)(c.R * 0.55), (byte)(c.G * 0.55), (byte)(c.B * 0.55));
+        AvatarDisc.Background = Theme.Frozen(new LinearGradientBrush(hi, lo, 45));
 
         var name = Environment.UserName;
-        AvatarText.Text = name.Length > 0 ? char.ToUpperInvariant(name[0]).ToString() : "?";
-        UserText.Text = name;
-        BrandText.Text = Config.Current.Title;
+        var initial = name.Length > 0 ? char.ToUpperInvariant(name[0]).ToString() : "?";
+        AvatarText.Text = SmallAvatarText.Text = initial;
+        UserText.Text = SmallUserText.Text = name;
+        BrandText.Text = Txt.Spaced((Config.Current.Title ?? "").ToUpper());
 
         BuildKeypad();
         UpdateDots();
@@ -52,6 +61,7 @@ public partial class LockWindow : Window
         {
             Native.PlaceOn(this, screen);
             Root.BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(400)));
+            Zoom(1.0, 1100);
             Keyboard.Focus(this);
         };
         Deactivated += (_, _) =>
@@ -69,16 +79,18 @@ public partial class LockWindow : Window
     void UpdateClock()
     {
         var now = DateTime.Now;
-        DayText.FontFamily = TimeText.FontFamily = DateText.FontFamily = Txt.Font;
-        DayText.Text = Txt.Spaced(now.ToString("dddd").ToUpper(), "  ");
+        DayText.FontFamily = TimeText.FontFamily = BrandText.FontFamily = Txt.Font;
+        DayText.Text = Txt.Spaced(now.ToString("dddd, d. MMMM").ToUpper());
         TimeText.Text = now.ToString(Config.Current.Clock24h ? "HH:mm" : "h:mm");
-        DateText.Text = Txt.Spaced(now.ToString("d. MMMM yyyy").ToUpper());
         // Nur einmal pro Minute aufwachen statt jede Sekunde
         _clock.Interval = TimeSpan.FromSeconds(60 - now.Second) + TimeSpan.FromMilliseconds(50);
         _clock.Start();
     }
 
     // ---------- Ansichten ----------
+    internal void PreviewPin() { ShowPin(); _backToClock.Stop(); }
+    internal void PreviewClose() { _allowClose = true; Close(); }
+
     void ShowPin()
     {
         _backToClock.Stop(); _backToClock.Start();
@@ -89,6 +101,27 @@ public partial class LockWindow : Window
         ClockShift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-60, TimeSpan.FromMilliseconds(300)) { EasingFunction = ease });
         PinPanel.Visibility = Visibility.Visible;
         PinPanel.BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(300)) { BeginTime = TimeSpan.FromMilliseconds(100) });
+        var pop = new DoubleAnimation(0.94, 1, TimeSpan.FromMilliseconds(380)) { EasingFunction = new BackEase { Amplitude = 0.35, EasingMode = EasingMode.EaseOut }, BeginTime = TimeSpan.FromMilliseconds(60) };
+        CardScale.BeginAnimation(ScaleTransform.ScaleXProperty, pop);
+        CardScale.BeginAnimation(ScaleTransform.ScaleYProperty, pop);
+        SetBackdrop(true);
+    }
+
+    /// <summary>Hintergrund weichzeichnen und abdunkeln (PIN) bzw. wieder scharf (Uhr).</summary>
+    void SetBackdrop(bool soft)
+    {
+        var d = TimeSpan.FromMilliseconds(soft ? 350 : 450);
+        if (WallpaperSharp.Source != null)
+            WallpaperBlur.BeginAnimation(OpacityProperty, new DoubleAnimation(soft ? 1 : 0, d));
+        Dim.BeginAnimation(OpacityProperty, new DoubleAnimation(soft ? 0.32 : 0, d));
+        Zoom(soft ? 1.04 : 1.0, soft ? 500 : 600);
+    }
+
+    void Zoom(double to, int ms)
+    {
+        var a = new DoubleAnimation(to, TimeSpan.FromMilliseconds(ms)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
+        WallScale.BeginAnimation(ScaleTransform.ScaleXProperty, a);
+        WallScale.BeginAnimation(ScaleTransform.ScaleYProperty, a);
     }
 
     void HidePin()
@@ -104,6 +137,7 @@ public partial class LockWindow : Window
         PinPanel.BeginAnimation(OpacityProperty, hide);
         ClockPanel.BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(300)));
         ClockShift.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(300)) { EasingFunction = new CubicEase() });
+        SetBackdrop(false);
     }
 
     // ---------- Eingabe ----------
@@ -142,10 +176,12 @@ public partial class LockWindow : Window
             {
                 case "back":
                     b.Content = ""; b.FontFamily = iconFont; b.FontSize = 20;
+                    b.Background = Brushes.Transparent; b.BorderBrush = Brushes.Transparent;
                     b.Click += (_, _) => Backspace();
                     break;
                 case "ok":
                     b.Content = ""; b.FontFamily = iconFont; b.FontSize = 20;
+                    b.SetResourceReference(BackgroundProperty, "AccentSoftBrush"); b.BorderBrush = Brushes.Transparent;
                     b.Click += (_, _) => _ = Submit();
                     break;
                 default:
@@ -182,12 +218,23 @@ public partial class LockWindow : Window
         int slots = Math.Max(Math.Max(Config.Current.PinLength, _pin.Length), 4);
         for (int i = 0; i < slots; i++)
         {
-            Dots.Children.Add(new Ellipse
+            bool filled = i < _pin.Length;
+            var dot = new Ellipse
             {
-                Width = 14, Height = 14, Margin = new Thickness(7, 0, 7, 0),
-                Stroke = Brushes.White, StrokeThickness = 1.5,
-                Fill = i < _pin.Length ? Brushes.White : Brushes.Transparent
-            });
+                Width = 13, Height = 13, Margin = new Thickness(8, 0, 8, 0),
+                Stroke = filled ? Brushes.Transparent : _dotStroke, StrokeThickness = 1.5,
+                Fill = filled ? (Brush)FindResource("AccentBrush") : Brushes.Transparent,
+                RenderTransformOrigin = new Point(0.5, 0.5)
+            };
+            if (filled && i == _pin.Length - 1)
+            {
+                var st = new ScaleTransform();
+                dot.RenderTransform = st;
+                var pop = new DoubleAnimation(0.4, 1, TimeSpan.FromMilliseconds(220)) { EasingFunction = new BackEase { Amplitude = 0.6, EasingMode = EasingMode.EaseOut } };
+                st.BeginAnimation(ScaleTransform.ScaleXProperty, pop);
+                st.BeginAnimation(ScaleTransform.ScaleYProperty, pop);
+            }
+            Dots.Children.Add(dot);
         }
     }
 
