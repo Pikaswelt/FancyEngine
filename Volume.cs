@@ -187,6 +187,80 @@ public static class VolumeEngine
         }
     }
 
+    // ---------------- Booster über 100 % (Equalizer APO) ----------------
+    public const float BoostMaxDb = 20f;
+    const string BoostFile = "fancyengine-boost.txt";
+
+    /// <summary>Konfigurationsordner von Equalizer APO oder null, wenn es nicht installiert ist.</summary>
+    public static string? ApoConfigDir()
+    {
+        try
+        {
+            using var k = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64).OpenSubKey(@"SOFTWARE\EqualizerAPO");
+            var dir = k?.GetValue("ConfigPath") as string;
+            if (!string.IsNullOrWhiteSpace(dir) && System.IO.Directory.Exists(dir)) return dir;
+        }
+        catch { }
+        var def = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "EqualizerAPO", "config");
+        return System.IO.Directory.Exists(def) ? def : null;
+    }
+
+    /// <summary>
+    /// Schreibt die Verstärkung für Standard-Headset und -Mikrofon. Equalizer APO lädt die Datei sofort neu.
+    /// Rückgabe: null = ok, sonst Fehlermeldung.
+    /// </summary>
+    public static string? ApplyBoost()
+    {
+        var dir = ApoConfigDir();
+        if (dir == null) return "Equalizer APO ist nicht installiert.";
+        var s = Config.Current;
+        try
+        {
+            var outId = WithDefault(DataFlow.Render, d => d.ID);
+            var micId = WithDefault(DataFlow.Capture, d => d.ID);
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine("# Von FancyEngine verwaltet (Einstellungen -> Lautstärke -> Booster). Nicht von Hand ändern.");
+            if (outId != null && s.BoostOutputDb > 0.05f)
+            {
+                sb.AppendLine($"Device: {outId}");
+                sb.AppendLine(FormattableString.Invariant($"Preamp: {Math.Clamp(s.BoostOutputDb, 0, BoostMaxDb):0.0} dB"));
+            }
+            if (micId != null && s.BoostMicDb > 0.05f)
+            {
+                sb.AppendLine($"Device: {micId}");
+                sb.AppendLine(FormattableString.Invariant($"Preamp: {Math.Clamp(s.BoostMicDb, 0, BoostMaxDb):0.0} dB"));
+            }
+            sb.AppendLine("Device: all");
+            System.IO.File.WriteAllText(System.IO.Path.Combine(dir, BoostFile), sb.ToString());
+
+            // Einmalig in die Haupt-Konfiguration einhängen
+            var main = System.IO.Path.Combine(dir, "config.txt");
+            var text = System.IO.File.Exists(main) ? System.IO.File.ReadAllText(main) : "";
+            if (!text.Contains(BoostFile, StringComparison.OrdinalIgnoreCase))
+            {
+                var add = (text.Length > 0 && !text.EndsWith("\n") ? Environment.NewLine : "") + "Include: " + BoostFile + Environment.NewLine;
+                System.IO.File.AppendAllText(main, add);
+            }
+            return null;
+        }
+        catch (UnauthorizedAccessException) { return "Kein Schreibzugriff auf den Equalizer-APO-Ordner."; }
+        catch (Exception ex) { Config.Log(ex); return ex.Message; }
+    }
+
+    /// <summary>Gibt Benutzern einmalig Schreibrechte auf den Konfigurationsordner (Windows fragt nach Admin-Rechten).</summary>
+    public static void GrantApoAccess()
+    {
+        var dir = ApoConfigDir();
+        if (dir == null) return;
+        try
+        {
+            var p = Process.Start(new ProcessStartInfo("icacls.exe", $"\"{dir}\" /grant *S-1-5-32-545:(OI)(CI)M")
+            { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden });
+            p?.WaitForExit(15000);
+        }
+        catch (Exception ex) { Config.Log(ex); }
+    }
+
     // ---------------- Automatik ----------------
     /// <summary>Startet/stoppt den Timer, der Ausgabe, Apps und Mikrofon auf Maximum hält.</summary>
     public static void Apply()

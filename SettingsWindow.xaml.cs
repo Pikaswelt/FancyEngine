@@ -738,6 +738,8 @@ public partial class SettingsWindow : Window
         p.Children.Add(Card(
             Row("Alles auf 100 %", "Headset/Lautsprecher, jede App und alle Mikrofone samt Verstärkung auf Maximum – Stummschaltung aus.", maxAll, "")));
 
+        p.Children.Add(BoostCard());
+
         // ---- Ausgabe ----
         p.Children.Add(Section("Kopfhörer & Lautsprecher"));
         var outRows = new List<UIElement>
@@ -796,6 +798,60 @@ public partial class SettingsWindow : Window
                     catch (Exception ex) { Config.Log(ex); }
                 }), "")));
         return p;
+    }
+
+    /// <summary>Booster über 100 % mit Equalizer APO – oder Anleitung, falls es fehlt.</summary>
+    FrameworkElement BoostCard()
+    {
+        var s = Config.Current;
+        var wrap = new StackPanel();
+        wrap.Children.Add(Section("Booster – lauter als 100 %"));
+
+        if (VolumeEngine.ApoConfigDir() == null)
+        {
+            wrap.Children.Add(Card(
+                Row("Equalizer APO fehlt", "Windows kann höchstens 100 %. Für mehr braucht es das kostenlose Equalizer APO: herunterladen, installieren, im Fenster dein Headset UND dein Mikrofon anhaken, PC neu starten.",
+                    Btn("Download-Seite öffnen", () =>
+                    {
+                        try { Process.Start(new ProcessStartInfo("https://sourceforge.net/projects/equalizerapo/") { UseShellExecute = true }); }
+                        catch (Exception ex) { Config.Log(ex); }
+                    }, accent: true), ""),
+                Row("Schon installiert?", null, Btn("Erneut prüfen", () => RefreshPage("volume")))));
+            return wrap;
+        }
+
+        var msg = new TextBlock { FontSize = 12.5, Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x6B)), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) };
+        var debounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        debounce.Tick += (_, _) =>
+        {
+            debounce.Stop();
+            msg.Text = VolumeEngine.ApplyBoost() ?? "";
+        };
+
+        FrameworkElement BoostSlider(float value, Action<float> set)
+        {
+            var sl = new Slider { Minimum = 0, Maximum = VolumeEngine.BoostMaxDb, Value = Math.Clamp(value, 0, VolumeEngine.BoostMaxDb), Width = 220, TickFrequency = 1, IsSnapToTickEnabled = true };
+            var lbl = new TextBlock { Text = $"+{sl.Value:0} dB", Width = 58, TextAlignment = TextAlignment.Right, Foreground = Subtle, FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+            sl.ValueChanged += (_, e) => { lbl.Text = $"+{e.NewValue:0} dB"; set((float)e.NewValue); Changed(); debounce.Stop(); debounce.Start(); };
+            return new StackPanel { Orientation = Orientation.Horizontal, Children = { sl, lbl } };
+        }
+
+        var rows = new List<UIElement>
+        {
+            Row("Headset-Booster", $"{VolumeEngine.OutputName()} · +6 dB ≈ deutlich lauter", BoostSlider(s.BoostOutputDb, v => s.BoostOutputDb = v), ""),
+            Row("Mikrofon-Booster", $"{VolumeEngine.MicName()} · andere hören dich lauter", BoostSlider(s.BoostMicDb, v => s.BoostMicDb = v), ""),
+            Row("", "Vorsicht mit den Ohren: langsam hochdrehen. Ab etwa +10 dB kann lauter Ton übersteuern und krachen. Wirkt nur auf Geräte, die bei der Installation von Equalizer APO angehakt wurden.", null, content: msg)
+        };
+
+        // Gleich beim Öffnen prüfen, ob FancyEngine die Datei schreiben darf
+        var first = VolumeEngine.ApplyBoost();
+        if (first != null && first.StartsWith("Kein Schreibzugriff"))
+            rows.Insert(0, Row("Einmal freischalten", "FancyEngine darf die Booster-Einstellung noch nicht speichern. Windows fragt einmal nach Admin-Rechten.",
+                Btn("Freischalten", () => { VolumeEngine.GrantApoAccess(); RefreshPage("volume"); }, accent: true), ""));
+        else msg.Text = first ?? "";
+
+        wrap.Children.Add(Card(rows.ToArray()));
+        return wrap;
     }
 
     /// <summary>Regler 0–100 %, der sofort die echte Lautstärke setzt (nicht in der Konfiguration).</summary>
