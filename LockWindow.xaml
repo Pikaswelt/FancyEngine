@@ -10,7 +10,7 @@
     <Grid RenderTransformOrigin="0.5,0.5">
       <Grid.RenderTransform><ScaleTransform x:Name="WallScale" ScaleX="1.06" ScaleY="1.06"/></Grid.RenderTransform>
       <Image x:Name="WallpaperSharp" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality"/>
-      <Image x:Name="WallpaperBlur" Stretch="UniformToFill" Opacity="0" RenderOptions.BitmapScalingMode="HighQuality"/>
+      <Image x:Name="WallpaperBlur" Stretch="UniformToFill" Opacity="0" Margin="-90" RenderOptions.BitmapScalingMode="HighQuality"/>
     </Grid>
 
     <!-- Vignette + Verlauf für gut lesbare Schrift -->

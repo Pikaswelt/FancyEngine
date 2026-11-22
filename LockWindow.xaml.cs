@@ -35,8 +35,17 @@ public partial class LockWindow : Window
         var c = Theme.Accent;
         Fallback.Fill = Theme.Frozen(new LinearGradientBrush(Color.FromRgb((byte)(c.R / 3), (byte)(c.G / 3), (byte)(c.B / 3)), Colors.Black, 60));
         WallpaperSharp.Source = WallpaperProvider.GetSharp(screen.Width);
-        WallpaperBlur.Source = WallpaperProvider.GetBlurred((double)screen.Width / screen.Height);
-        if (WallpaperSharp.Source == null) WallpaperBlur.Opacity = 1;
+        if (WallpaperSharp.Source != null)
+        {
+            // Echter Weichzeichner auf dem scharfen Bild – kein Pixelraster wie beim hochskalierten Mini-Bild
+            WallpaperBlur.Source = WallpaperSharp.Source;
+            WallpaperBlur.Effect = new System.Windows.Media.Effects.BlurEffect { Radius = 60, KernelType = System.Windows.Media.Effects.KernelType.Gaussian, RenderingBias = System.Windows.Media.Effects.RenderingBias.Performance };
+        }
+        else
+        {
+            WallpaperBlur.Source = WallpaperProvider.GetBlurred((double)screen.Width / screen.Height);
+            WallpaperBlur.Opacity = 1;
+        }
 
         var hi = Color.FromRgb((byte)Math.Min(255, c.R + 40), (byte)Math.Min(255, c.G + 40), (byte)Math.Min(255, c.B + 40));
         var lo = Color.FromRgb((byte)(c.R * 0.55), (byte)(c.G * 0.55), (byte)(c.B * 0.55));
