@@ -217,19 +217,19 @@ public static class VolumeEngine
         try
         {
             // Equalizer APO vergleicht mit "Name Gerät {GUID}" -> nur die GUID verwenden
-            static string? Guid(string? id) => id == null ? null : id[(id.LastIndexOf('.') + 1)..].ToUpperInvariant();
+            static string? Guid(string? id) => id == null ? null : id[(id.LastIndexOf('.') + 1)..].ToLowerInvariant();
             var outId = Guid(WithDefault(DataFlow.Render, d => d.ID));
             var micId = Guid(WithDefault(DataFlow.Capture, d => d.ID));
             var sb = new System.Text.StringBuilder();
             sb.AppendLine("# Von FancyEngine verwaltet (Einstellungen -> Lautstärke -> Booster). Nicht von Hand ändern.");
             if (outId != null && s.BoostOutputDb > 0.05f)
             {
-                sb.AppendLine($"Device: *{outId}");
+                sb.AppendLine($"Device: {outId}");
                 sb.AppendLine(FormattableString.Invariant($"Preamp: {Math.Clamp(s.BoostOutputDb, 0, BoostMaxDb):0.0} dB"));
             }
             if (micId != null && s.BoostMicDb > 0.05f)
             {
-                sb.AppendLine($"Device: *{micId}");
+                sb.AppendLine($"Device: {micId}");
                 sb.AppendLine(FormattableString.Invariant($"Preamp: {Math.Clamp(s.BoostMicDb, 0, BoostMaxDb):0.0} dB"));
             }
             sb.AppendLine("Device: all");
