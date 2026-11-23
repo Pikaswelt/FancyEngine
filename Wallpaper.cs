@@ -297,18 +297,42 @@ public static class WallpaperPoster
             var rtb = new RenderTargetBitmap(w, h, dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
             rtb.Render(video);
             if (IsBlank(rtb)) return false; // Video noch nicht gezeichnet -> beim nächsten Abspielen erneut
+            // RenderTargetBitmap zeichnet das Video in Originalgröße statt gestreckt – Rest bleibt schwarz -> abschneiden
+            BitmapSource frame = CropToContent(rtb);
 
             Directory.CreateDirectory(Dir);
             // Alte Standbilder desselben Videos aufräumen (nur unsere eigenen Dateien in .poster)
             foreach (var old in Directory.EnumerateFiles(Dir, Path.GetFileNameWithoutExtension(file) + "-*.jpg")) { try { File.Delete(old); } catch { } }
             var path = PathFor(file);
             var enc = new JpegBitmapEncoder { QualityLevel = 92 };
-            enc.Frames.Add(BitmapFrame.Create(rtb));
+            enc.Frames.Add(BitmapFrame.Create(frame));
             using (var fs = File.Create(path)) enc.Save(fs);
             EnsureWindowsWallpaper(path);
             return true;
         }
         catch (Exception ex) { Config.Log(ex); return false; }
+    }
+
+    /// <summary>Schneidet schwarze Ränder ab (Bereich, in dem wirklich Bild ist).</summary>
+    static BitmapSource CropToContent(BitmapSource b)
+    {
+        int w = b.PixelWidth, h = b.PixelHeight, stride = w * 4;
+        var px = new byte[stride * h];
+        b.CopyPixels(px, stride, 0);
+        bool Lit(int x, int y) { int i = y * stride + x * 4; return px[i] + px[i + 1] + px[i + 2] > 36; }
+        bool ColLit(int x) { for (int y = 0; y < h; y += 4) if (Lit(x, y)) return true; return false; }
+        bool RowLit(int y) { for (int x = 0; x < w; x += 4) if (Lit(x, y)) return true; return false; }
+        int l = 0, r = w - 1, t = 0, btm = h - 1;
+        while (l < r && !ColLit(l)) l++;
+        while (r > l && !ColLit(r)) r--;
+        while (t < btm && !RowLit(t)) t++;
+        while (btm > t && !RowLit(btm)) btm--;
+        int cw = r - l + 1, ch = btm - t + 1;
+        // Nur zuschneiden, wenn wirklich ein großer schwarzer Rand da ist (dunkle Videos nicht anknabbern)
+        if (cw < w * 0.2 || ch < h * 0.2 || (cw > w * 0.97 && ch > h * 0.97)) return b;
+        var c = new CroppedBitmap(b, new Int32Rect(l, t, cw, ch));
+        c.Freeze();
+        return c;
     }
 
     static bool IsBlank(BitmapSource b)
