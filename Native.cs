@@ -183,6 +183,12 @@ internal static class Native
     // ---------- Sonstiges ----------
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     public static extern bool SystemParametersInfo(uint action, uint param, string? pv, uint winIni);
+    [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW", CharSet = CharSet.Unicode)]
+    static extern bool SystemParametersInfoSb(uint action, uint param, System.Text.StringBuilder pv, uint winIni);
+
+    /// <summary>Pfad des aktuellen Windows-Hintergrundbilds.</summary>
+    public static void GetDeskWallpaper(System.Text.StringBuilder sb) =>
+        SystemParametersInfoSb(0x0073 /* SPI_GETDESKWALLPAPER */, (uint)sb.Capacity, sb, 0);
 
     [StructLayout(LayoutKind.Sequential)]
     public struct SYSTEM_POWER_STATUS { public byte ACLineStatus, BatteryFlag, BatteryLifePercent, SystemStatusFlag; public int BatteryLifeTime, BatteryFullLifeTime; }
@@ -209,6 +215,32 @@ internal static class Native
     }
 
     [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr hIcon);
+
+    // ---------- Anmeldung ----------
+    [DllImport("user32.dll", SetLastError = true)] static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
+    [DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr desktop);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern bool GetUserObjectInformation(IntPtr obj, int index, System.Text.StringBuilder info, int length, out int needed);
+
+    /// <summary>
+    /// true, sobald der Benutzer-Desktop ("Default") auf dem Bildschirm ist. Direkt nach der Anmeldung zeigt Windows
+    /// noch den "Willkommen"-Bildschirm (Winlogon-Desktop) – ein Intro, das dann läuft, sieht niemand.
+    /// </summary>
+    public static bool UserDesktopVisible()
+    {
+        var d = OpenInputDesktop(0, false, 0x0001 /* DESKTOP_READOBJECTS */);
+        if (d == IntPtr.Zero) return false; // sicherer Desktop (Winlogon/UAC) ist aktiv
+        try
+        {
+            var sb = new System.Text.StringBuilder(64);
+            return GetUserObjectInformation(d, 2 /* UOI_NAME */, sb, sb.Capacity * 2, out _) &&
+                   string.Equals(sb.ToString(), "Default", StringComparison.OrdinalIgnoreCase);
+        }
+        finally { CloseDesktop(d); }
+    }
+
+    /// <summary>Sekunden seit dem Systemstart (für Messwerte).</summary>
+    public static double SinceBoot() => Environment.TickCount64 / 1000.0;
 
     /// <summary>Millisekunden seit dem Start des Programms (für Messwerte mit FANCYENGINE_TRACE=1).</summary>
     public static double SinceStart() =>

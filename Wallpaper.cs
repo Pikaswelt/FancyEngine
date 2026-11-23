@@ -4,6 +4,7 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Interop;
 using System.Windows.Threading;
 using WF = System.Windows.Forms;
@@ -82,6 +83,13 @@ public static class WallpaperEngine
     }
 
     public static void Shutdown() => StopVideo();
+
+    /// <summary>Video-Fenster schließen; das nächste Apply baut es neu (z. B. eingebettet, sobald der Desktop da ist).</summary>
+    public static void Reset()
+    {
+        StopVideo();
+        _applied = null;
+    }
 
     /// <summary>Video-Fenster neu aufbauen (z. B. nach Umschalten von "Fest im Desktop verankern").</summary>
     public static void Restart()
@@ -192,8 +200,12 @@ public sealed class VideoWallpaperWindow : Window, IVideoSurface
     {
         _video.IsMuted = muted;
         var uri = new Uri(file);
-        if (_video.Source != uri) _video.Source = uri;
-        if (!ShouldPause()) { _video.Play(); _paused = false; }
+        if (_video.Source != uri)
+        {
+            Background = WallpaperPoster.Brush(file); // Standbild, bis das erste Videobild da ist – nie schwarz
+            _video.Source = uri;
+        }
+        if (!ShouldPause()) { _video.Play(); _paused = false; WallpaperPoster.CaptureLater(_video, file); }
         else { _video.Pause(); _paused = true; }
     }
 
@@ -211,7 +223,11 @@ public sealed class VideoWallpaperWindow : Window, IVideoSurface
     {
         bool pause = ShouldPause();
         if (pause && !_paused) { _video.Pause(); _paused = true; }
-        else if (!pause && _paused) { _video.Play(); _paused = false; }
+        else if (!pause && _paused)
+        {
+            _video.Play(); _paused = false;
+            if (_video.Source != null) WallpaperPoster.CaptureLater(_video, _video.Source.LocalPath);
+        }
     }
 
     void OnPower(object? sender, Microsoft.Win32.PowerModeChangedEventArgs e)
@@ -219,6 +235,119 @@ public sealed class VideoWallpaperWindow : Window, IVideoSurface
         if (e.Mode == Microsoft.Win32.PowerModes.StatusChange) Dispatcher.BeginInvoke(UpdatePause);
     }
 }
+/// <summary>
+/// Standbild eines Video-Hintergrunds. Wird einmal aus dem laufenden Video gesichert und als echter
+/// Windows-Hintergrund gesetzt: Direkt nach der Anmeldung (bevor FancyEngine läuft und das Video geöffnet ist)
+/// zeigt Windows schon dieses Bild statt Schwarz, und das Video übernimmt danach nahtlos.
+/// </summary>
+public static class WallpaperPoster
+{
+    static string Dir => Path.Combine(Config.WallpaperDir, ".poster");
+    static string? _armedFor;
+
+    public static string PathFor(string video)
+    {
+        var fi = new FileInfo(video);
+        return Path.Combine(Dir, $"{Path.GetFileNameWithoutExtension(video)}-{fi.Length:x}-{fi.LastWriteTimeUtc.Ticks:x}.jpg");
+    }
+
+    /// <summary>Standbild als Hintergrund-Pinsel (oder Schwarz, solange es noch keins gibt).</summary>
+    public static Brush Brush(string video)
+    {
+        try
+        {
+            var p = PathFor(video);
+            if (File.Exists(p))
+            {
+                var bi = new BitmapImage();
+                bi.BeginInit();
+                bi.CacheOption = BitmapCacheOption.OnLoad; // Datei nicht gesperrt halten
+                bi.UriSource = new Uri(p);
+                bi.EndInit();
+                bi.Freeze();
+                var b = new ImageBrush(bi) { Stretch = Stretch.UniformToFill };
+                b.Freeze();
+                EnsureWindowsWallpaper(p);
+                return b;
+            }
+        }
+        catch (Exception ex) { Config.Log(ex); }
+        return Brushes.Black;
+    }
+
+    /// <summary>Kurz nach dem Abspielstart ein Bild aus dem Video sichern (nur einmal pro Video).</summary>
+    public static void CaptureLater(MediaElement video, string file)
+    {
+        if (_armedFor == file) return;
+        try { if (File.Exists(PathFor(file))) { _armedFor = file; return; } } catch { return; }
+        _armedFor = file;
+        var t = new DispatcherTimer(DispatcherPriority.Background, video.Dispatcher) { Interval = TimeSpan.FromSeconds(1.5) };
+        t.Tick += (_, _) => { t.Stop(); if (!Capture(video, file)) _armedFor = null; };
+        t.Start();
+    }
+
+    static bool Capture(MediaElement video, string file)
+    {
+        try
+        {
+            if (video.Source == null || !string.Equals(video.Source.LocalPath, Path.GetFullPath(file), StringComparison.OrdinalIgnoreCase)) return false;
+            if (video.NaturalVideoWidth == 0 || video.ActualWidth < 2 || video.ActualHeight < 2) return false;
+            var dpi = VisualTreeHelper.GetDpi(video);
+            int w = (int)Math.Round(video.ActualWidth * dpi.DpiScaleX), h = (int)Math.Round(video.ActualHeight * dpi.DpiScaleY);
+            var rtb = new RenderTargetBitmap(w, h, dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+            rtb.Render(video);
+            if (IsBlank(rtb)) return false; // Video noch nicht gezeichnet -> beim nächsten Abspielen erneut
+
+            Directory.CreateDirectory(Dir);
+            // Alte Standbilder desselben Videos aufräumen (nur unsere eigenen Dateien in .poster)
+            foreach (var old in Directory.EnumerateFiles(Dir, Path.GetFileNameWithoutExtension(file) + "-*.jpg")) { try { File.Delete(old); } catch { } }
+            var path = PathFor(file);
+            var enc = new JpegBitmapEncoder { QualityLevel = 92 };
+            enc.Frames.Add(BitmapFrame.Create(rtb));
+            using (var fs = File.Create(path)) enc.Save(fs);
+            EnsureWindowsWallpaper(path);
+            return true;
+        }
+        catch (Exception ex) { Config.Log(ex); return false; }
+    }
+
+    static bool IsBlank(BitmapSource b)
+    {
+        int stride = b.PixelWidth * 4;
+        var px = new byte[stride * b.PixelHeight];
+        b.CopyPixels(px, stride, 0);
+        long sum = 0; int n = 0;
+        for (int y = 0; y < b.PixelHeight; y += Math.Max(1, b.PixelHeight / 16))
+            for (int x = 0; x < b.PixelWidth; x += Math.Max(1, b.PixelWidth / 16))
+            {
+                int i = y * stride + x * 4;
+                sum += px[i] + px[i + 1] + px[i + 2]; n++;
+            }
+        return n == 0 || sum / (n * 3.0) < 4; // praktisch alles schwarz
+    }
+
+    /// <summary>Standbild als Windows-Hintergrund ("Ausfüllen") – im Hintergrund, das kann kurz dauern.</summary>
+    static void EnsureWindowsWallpaper(string path)
+    {
+        System.Threading.Tasks.Task.Run(() =>
+        {
+            try
+            {
+                var cur = new System.Text.StringBuilder(520);
+                Native.GetDeskWallpaper(cur);
+                if (string.Equals(cur.ToString(), path, StringComparison.OrdinalIgnoreCase)) return;
+                using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Control Panel\Desktop"))
+                {
+                    k.SetValue("WallpaperStyle", "10"); // Ausfüllen – wie das Video (UniformToFill)
+                    k.SetValue("TileWallpaper", "0");
+                }
+                Native.SystemParametersInfo(0x0014 /* SPI_SETDESKWALLPAPER */, 0, path, 0x01 | 0x02);
+            }
+            catch (Exception ex) { Config.Log(ex); }
+        });
+    }
+}
+
 /// <summary>Video-Hintergrund als Fenster (eigenes Fenster oder eingebettet im Desktop).</summary>
 public interface IVideoSurface
 {
@@ -236,6 +365,7 @@ public sealed class EmbeddedVideo : IVideoSurface
 {
     readonly LayeredHost _host;
     readonly HwndSource _src;
+    readonly Grid _root;
     readonly MediaElement _video = new()
     {
         LoadedBehavior = MediaState.Manual, UnloadedBehavior = MediaState.Close,
@@ -257,7 +387,8 @@ public sealed class EmbeddedVideo : IVideoSurface
             WindowStyle = Native.WS_CHILD | 0x10000000 /* WS_VISIBLE */,
             PositionX = 0, PositionY = 0, Width = b.Width, Height = b.Height,
         };
-        _src = new HwndSource(p) { RootVisual = new Grid { Background = Brushes.Black, Children = { _video } } };
+        _root = new Grid { Background = Brushes.Black, Children = { _video } };
+        _src = new HwndSource(p) { RootVisual = _root };
 
         _video.MediaEnded += (_, _) => { _video.Position = TimeSpan.Zero; _video.Play(); };
         _video.MediaFailed += (_, e) => Config.Log(e.ErrorException);
@@ -278,7 +409,11 @@ public sealed class EmbeddedVideo : IVideoSurface
     {
         _video.IsMuted = muted;
         var uri = new Uri(file);
-        if (_video.Source != uri) _video.Source = uri;
+        if (_video.Source != uri)
+        {
+            _root.Background = WallpaperPoster.Brush(file); // Standbild, bis das erste Videobild da ist – nie schwarz
+            _video.Source = uri;
+        }
         UpdatePause(force: true);
     }
 
@@ -295,7 +430,11 @@ public sealed class EmbeddedVideo : IVideoSurface
     {
         bool pause = ShouldPause();
         if (pause && (!_paused || force)) { _video.Pause(); _paused = true; }
-        else if (!pause && (_paused || force)) { _video.Play(); _paused = false; }
+        else if (!pause && (_paused || force))
+        {
+            _video.Play(); _paused = false;
+            if (_video.Source != null) WallpaperPoster.CaptureLater(_video, _video.Source.LocalPath);
+        }
     }
 
     void OnPower(object? sender, Microsoft.Win32.PowerModeChangedEventArgs e)

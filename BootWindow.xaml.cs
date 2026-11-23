@@ -22,7 +22,8 @@ public partial class BootWindow : Window
     const double Duration = 3.6;
     const double FadeSeconds = 0.55;
 
-    bool _prepared, _playing, _finishing, _running, _wasWarm;
+    bool _prepared, _playing, _finishing, _running, _wasWarm, _videoReady;
+    DispatcherTimer? _openTimer;
     readonly System.Diagnostics.Stopwatch _since = new();
     TimeSpan? _start;
     DispatcherTimer? _maxTimer;
@@ -41,8 +42,11 @@ public partial class BootWindow : Window
         Video.MediaOpened += (_, _) =>
         {
             TraceOut($"Video bereit: {Video.NaturalVideoWidth}x{Video.NaturalVideoHeight}");
+            _videoReady = true;
             // Beim Vorwärmen: erstes Bild stehen lassen, kein Ton
             if (!_playing) Video.Pause();
+            // Läuft das Intro schon und hat auf das Video gewartet: ab jetzt zählt die Laufzeit
+            else if (!_finishing && _openTimer != null) { _openTimer.Stop(); _openTimer = null; StartMaxTimer(); }
         };
         Video.MediaEnded += (_, _) => Finish();
         Video.MediaFailed += (_, e) => { Config.Log(e.ErrorException); DropVideo(); if (_playing) PlayIntro(); };
@@ -104,16 +108,43 @@ public partial class BootWindow : Window
 
     void Start()
     {
-        // Harte Obergrenze: spätestens nach BootMaxSeconds (inklusive Ausblenden) ist das Intro vorbei
+        _maxTimer?.Stop();
+        _openTimer?.Stop();
+        _openTimer = null;
+        var video = Config.Current.BootVideoPath;
+        if (!string.IsNullOrWhiteSpace(video) && File.Exists(video))
+        {
+            PlayVideo(video);
+            if (_videoReady) { StartMaxTimer(); return; }
+            // Video noch nicht offen (Kaltstart, Platte voll ausgelastet): Laufzeit erst ab dem ersten Bild zählen.
+            // Kommt es nicht binnen 3 s, lieber die eingebaute Animation zeigen als einen schwarzen Bildschirm.
+            _openTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+            _openTimer.Tick += (_, _) =>
+            {
+                _openTimer?.Stop();
+                _openTimer = null;
+                if (!_playing || _finishing || _videoReady) return;
+                TraceOut("Video zu langsam – eingebaute Animation");
+                PlayIntro();
+                StartMaxTimer();
+            };
+            _openTimer.Start();
+        }
+        else
+        {
+            PlayIntro();
+            StartMaxTimer();
+        }
+    }
+
+    /// <summary>Harte Obergrenze: spätestens nach BootMaxSeconds (inklusive Ausblenden) ist das Intro vorbei.</summary>
+    void StartMaxTimer()
+    {
         double max = Math.Clamp(Config.Current.BootMaxSeconds, 1, 60);
         _maxTimer?.Stop();
         _maxTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(Math.Max(0.3, max - FadeSeconds)) };
         _maxTimer.Tick += (_, _) => { _maxTimer!.Stop(); Finish(); };
         _maxTimer.Start();
-
-        var video = Config.Current.BootVideoPath;
-        if (!string.IsNullOrWhiteSpace(video) && File.Exists(video)) PlayVideo(video);
-        else PlayIntro();
     }
 
     /// <summary>Eigenes Video: läuft weiter, war schon geöffnet – also sofort.</summary>
@@ -124,6 +155,7 @@ public partial class BootWindow : Window
         if (_videoPath != path || Video.Source == null)
         {
             Video.Stop();
+            _videoReady = false;
             Video.Source = new Uri(path);
             _videoPath = path;
         }
@@ -247,6 +279,8 @@ public partial class BootWindow : Window
         if (_finishing || !_playing) return;
         _finishing = true;
         _maxTimer?.Stop();
+        _openTimer?.Stop();
+        _openTimer = null;
         var fade = new DoubleAnimation(0, TimeSpan.FromSeconds(FadeSeconds)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn } };
         fade.Completed += (_, _) =>
         {
@@ -328,6 +362,7 @@ public partial class BootWindow : Window
         var path = Config.Current.BootVideoPath;
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
         if (_videoPath == path && Video.Source != null) return;
+        _videoReady = false;
         Video.Source = new Uri(path); // öffnet die Datei im Hintergrund
         _videoPath = path;
     }
@@ -340,6 +375,7 @@ public partial class BootWindow : Window
         Video.Close();
         Video.Source = null;
         _videoPath = null;
+        _videoReady = false;
     }
 
     // ---------- Messwerte (nur mit FANCYENGINE_TRACE=1) ----------

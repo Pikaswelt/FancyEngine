@@ -123,6 +123,12 @@ internal static class DesktopLayer
         if (explorerThread != 0) Native.AttachThreadInput(Native.GetCurrentThreadId(), explorerThread, false);
     }
 
+    /// <summary>
+    /// Ist der Windows-Desktop (Progman mit den Symbolen) schon da? Direkt nach der Anmeldung startet FancyEngine
+    /// vor Explorer – dann gibt es noch nichts zum Einhängen.
+    /// </summary>
+    public static bool HostReady => EmbedHost() != IntPtr.Zero;
+
     /// <summary>Progman, falls Einbetten möglich ist (sonst 0).</summary>
     public static IntPtr EmbedHostHandle() => CanEmbed ? EmbedHost() : IntPtr.Zero;
 

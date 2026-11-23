@@ -82,6 +82,9 @@ public partial class App : Application
         Config.Load();
         Theme.Apply(Config.Current.Accent);
         TraceBegin();
+        // Beim Windows-Start starten zig Autostart-Apps gleichzeitig. Bis Intro und Desktop stehen,
+        // bekommt FancyEngine Vorrang – danach wieder normal (StartWork).
+        try { System.Diagnostics.Process.GetCurrentProcess().PriorityClass = System.Diagnostics.ProcessPriorityClass.AboveNormal; } catch { }
 
         _kb = new KeyboardHook();
         _kb.WinKeyTapped += () => Dispatcher.BeginInvoke(ToggleLauncher);
@@ -111,9 +114,15 @@ public partial class App : Application
         else if (_bootPending)
         {
             _bootPending = false;
-            PlayBoot(null); // erstes sichtbares Bild ist das Intro
-            // Tray, Widgets und Taskleiste entstehen dahinter
-            Dispatcher.BeginInvoke(() => { CreateTray(); FinishStartup(); }, DispatcherPriority.Background);
+            if (Native.UserDesktopVisible()) StartWithIntro();
+            else
+            {
+                // Direkt nach der Anmeldung zeigt Windows noch "Willkommen": das Intro würde ungesehen ablaufen.
+                // Die Zeit nutzen, um Intro und Video vorzubereiten – und genau dann starten, wenn der Desktop erscheint.
+                TraceLabel("Warte auf Desktop");
+                WarmBoot();
+                WhenUserDesktopVisible(StartWithIntro);
+            }
         }
         else
         {
@@ -121,6 +130,58 @@ public partial class App : Application
             FinishStartup();
             WarmBootLater(); // Intro samt Video im Hintergrund bereitstellen
         }
+    }
+
+    void StartWithIntro()
+    {
+        TraceLabel("Intro startet");
+        PlayBoot(null); // erstes sichtbares Bild ist das Intro
+        // Tray, Widgets und Taskleiste entstehen dahinter
+        Dispatcher.BeginInvoke(() => { CreateTray(); FinishStartup(); }, DispatcherPriority.Background);
+    }
+
+    /// <summary>Wartet (ohne zu blockieren), bis der Benutzer-Desktop sichtbar ist – höchstens 60 s.</summary>
+    void WhenUserDesktopVisible(Action then)
+    {
+        var started = DateTime.UtcNow;
+        var t = new DispatcherTimer(DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(100) };
+        t.Tick += (_, _) =>
+        {
+            if (!Native.UserDesktopVisible() && DateTime.UtcNow - started < TimeSpan.FromSeconds(60)) return;
+            t.Stop();
+            then();
+        };
+        t.Start();
+    }
+
+    DispatcherTimer? _hostWait;
+
+    /// <summary>
+    /// "Fest im Desktop verankern", aber Explorer ist noch nicht da (Autostart läuft vor Explorer, oder Explorer
+    /// wurde neu gestartet): Widgets laufen solange als normales Fenster und werden eingehängt, sobald der Desktop steht.
+    /// </summary>
+    void WaitForDesktopHost()
+    {
+        if (_hostWait != null) return;
+        var started = DateTime.UtcNow;
+        _hostWait = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(250) };
+        _hostWait.Tick += (_, _) =>
+        {
+            if (Exiting) { _hostWait!.Stop(); _hostWait = null; return; }
+            if (!DesktopLayer.HostReady)
+            {
+                if (DateTime.UtcNow - started < TimeSpan.FromMinutes(3)) return;
+                _hostWait!.Stop(); _hostWait = null; // Desktop kommt nicht – beim bisherigen Modus bleiben
+                return;
+            }
+            _hostWait!.Stop(); _hostWait = null;
+            TraceLabel("Desktop bereit – Widgets werden eingehängt");
+            foreach (var w in _widgets.Values.ToList()) w.CloseByApp();
+            _widgets.Clear();
+            WallpaperEngine.Reset();
+            ApplySettings();
+        };
+        _hostWait.Start();
     }
 
     void FinishStartup()
@@ -142,6 +203,7 @@ public partial class App : Application
         _ = AppIndex.GetAsync();                            // App-Liste erst nach dem Start vorwärmen
         Install.EnsureRegistered();                         // Startmenü + "Installierte Apps"
         System.Threading.Tasks.Task.Run(Autostart.Upgrade); // Autostart ohne Windows-Startverzögerung
+        try { System.Diagnostics.Process.GetCurrentProcess().PriorityClass = System.Diagnostics.ProcessPriorityClass.Normal; } catch { }
         WallpaperEngine.Apply();
         _workStarted = true;
         NotificationCenter.Apply();                         // eigene Benachrichtigungen
@@ -161,6 +223,8 @@ public partial class App : Application
             WallpaperEngine.Restart();
         }
         _embedApplied = s.EmbedInDesktop;
+        // Verankern gewünscht, aber Explorer noch nicht bereit -> jetzt als Fenster, gleich danach eingehängt
+        if (DesktopLayer.CanEmbed && !DesktopLayer.HostReady) WaitForDesktopHost();
 
         foreach (var (key, _, create) in WidgetTypes)
         {
@@ -392,7 +456,7 @@ public partial class App : Application
     static void TraceBegin()
     {
         if (!Trace) return;
-        try { System.IO.File.WriteAllText(System.IO.Path.Combine(Config.Dir, "startup.txt"), $"Start {DateTime.Now:HH:mm:ss.fff}"); } catch { }
+        try { System.IO.File.WriteAllText(System.IO.Path.Combine(Config.Dir, "startup.txt"), $"Start {DateTime.Now:HH:mm:ss.fff} ({Native.SinceBoot():0.0} s nach Systemstart, Prozess +{Native.SinceStart():0} ms)"); } catch { }
     }
 
     static void TraceLabel(string label)

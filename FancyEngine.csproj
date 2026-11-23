@@ -16,6 +16,8 @@
 
     <!-- Performance: schneller Start, wenig RAM -->
     <TieredPGO>true</TieredPGO>
+    <!-- Vorkompiliert: beim Kaltstart nach der Anmeldung (Platte/CPU voll ausgelastet) kaum noch JIT -->
+    <PublishReadyToRun>true</PublishReadyToRun>
     <ServerGarbageCollector>false</ServerGarbageCollector>
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     <SatelliteResourceLanguages>de;en</SatelliteResourceLanguages>
