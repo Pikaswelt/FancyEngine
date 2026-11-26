@@ -60,7 +60,7 @@ public sealed class ClockWidget : WidgetWindow
         {
             Padding = new Thickness(8),
             Child = panel,
-            Effect = new DropShadowEffect { BlurRadius = 10, ShadowDepth = 0, Opacity = 0.45 }
+            Effect = InfoCard.MakeShadow(10, 0, 0.45)
         });
         _timer.Tick += (_, _) => Tick();
         Closed += (_, _) => _timer.Stop();
@@ -104,16 +104,7 @@ public sealed class CalendarWidget : WidgetWindow
     public CalendarWidget() : base("calendar")
     {
         for (int i = 0; i < 7; i++) _grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
-        SetBody(new Border
-        {
-            Margin = new Thickness(4),
-            Padding = new Thickness(12, 12, 12, 10),
-            CornerRadius = new CornerRadius(10),
-            Background = new SolidColorBrush(Color.FromArgb(0xD0, 0x17, 0x17, 0x1D)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF)),
-            BorderThickness = new Thickness(1),
-            Child = new StackPanel { Children = { _header, _grid } }
-        });
+        SetBody(InfoCard.Glass(new StackPanel { Children = { _header, _grid } }, new Thickness(13, 12, 13, 11), radius: 14));
         _midnight.Tick += (_, _) => Build();
         Closed += (_, _) => _midnight.Stop();
     }
@@ -214,11 +205,11 @@ public sealed class VisualizerWidget : WidgetWindow
         base.ApplyConfig();
     }
 
-    // Spart Strom: keine Audio-Aufnahme, solange ein Fenster den Desktop verdeckt
+    // Spart Strom: keine Audio-Aufnahme und kein Watch-Timer, solange ein Fenster den Desktop verdeckt
     void OnCovered(bool covered)
     {
-        if (covered) { AudioMonitor.Instance.Stop(); SetRendering(false); }
-        else AudioMonitor.Instance.Start();
+        if (covered) { _watch.Stop(); AudioMonitor.Instance.Stop(); SetRendering(false); }
+        else { AudioMonitor.Instance.Start(); _watch.Start(); UpdateRendering(); }
     }
 
     void UpdateRendering() => SetRendering((!DesktopLayer.Covered || Preview.Active) &&
@@ -265,8 +256,24 @@ public sealed class WaveView : FrameworkElement
     readonly float[] _samples = new float[FftSize];
     readonly NAudio.Dsp.Complex[] _fft = new NAudio.Dsp.Complex[FftSize];
     static readonly float[] Window = MakeWindow();
+    static readonly (double F0, double F1, double Weight)[] BandTable = MakeBandTable();
+    double[] _envBuf = [];
     double _sensitivity = 1;
     Pen _core = new(), _glow = new(), _halo = new(), _soft = new(), _faint = new();
+
+    static (double, double, double)[] MakeBandTable()
+    {
+        const double lo = 35, hi = 14000;
+        var t = new (double, double, double)[Bands];
+        for (int b = 0; b < Bands; b++)
+        {
+            double f0 = lo * Math.Pow(hi / lo, (double)b / Bands);
+            double f1 = lo * Math.Pow(hi / lo, (double)(b + 1) / Bands);
+            double w = Math.Pow(Math.Sqrt(f0 * f1) / 120, 0.42);
+            t[b] = (f0, f1, w);
+        }
+        return t;
+    }
 
     public bool Settled { get; private set; } = true;
 
@@ -384,18 +391,20 @@ public sealed class WaveView : FrameworkElement
         NAudio.Dsp.FastFourierTransform.FFT(true, FftBits, _fft);
 
         double rate = m.SampleRate, binHz = rate / FftSize, frameMax = 0;
-        const double lo = 35, hi = 14000;
         for (int b = 0; b < Bands; b++)
         {
-            double f0 = lo * Math.Pow(hi / lo, (double)b / Bands), f1 = lo * Math.Pow(hi / lo, (double)(b + 1) / Bands);
+            var (f0, f1, weight) = BandTable[b];
             int i0 = Math.Max(1, (int)(f0 / binHz)), i1 = Math.Min(FftSize / 2 - 1, Math.Max(i0, (int)(f1 / binHz)));
-            double peak = 0;
+            double peakSq = 0;
             for (int i = i0; i <= i1; i++)
-                peak = Math.Max(peak, Math.Sqrt(_fft[i].X * _fft[i].X + _fft[i].Y * _fft[i].Y));
+            {
+                double magSq = _fft[i].X * _fft[i].X + _fft[i].Y * _fft[i].Y;
+                if (magSq > peakSq) peakSq = magSq;
+            }
             // Musik hat oben weniger Energie -> Höhen etwas anheben, damit die Ränder nicht tot sind
-            peak *= Math.Pow(Math.Sqrt(f0 * f1) / 120, 0.42);
+            double peak = Math.Sqrt(peakSq) * weight;
             _bands[b] = peak;
-            frameMax = Math.Max(frameMax, peak);
+            if (peak > frameMax) frameMax = peak;
         }
         // schnell rauf bei lauten Stellen, langsam runter (~3 s) -> leise Lieder werden hochgezogen
         _gain = frameMax > _gain ? frameMax : Math.Max(1e-5, _gain * 0.993);
@@ -450,7 +459,8 @@ public sealed class WaveView : FrameworkElement
 
         // Drei weiche Wellen mit unterschiedlicher Länge und Geschwindigkeit, gemeinsame Hüllkurve
         int steps = (int)Math.Clamp(w / 3, 60, 260);
-        var env = new double[steps + 1];
+        if (_envBuf.Length != steps + 1) _envBuf = new double[steps + 1];
+        var env = _envBuf;
         for (int s = 0; s <= steps; s++)
         {
             double t = (double)s / steps, x = t * (n - 1);
@@ -618,12 +628,13 @@ public sealed class DockWidget : WidgetWindow
 
         SetBody(new Border
         {
-            Margin = new Thickness(10, 14, 10, 4), // Platz für die Vergrößerung beim Überfahren
-            Padding = new Thickness(5, 3, 5, 3),
-            CornerRadius = new CornerRadius(14),
-            Background = new SolidColorBrush(Color.FromArgb(0xD8, 0x16, 0x16, 0x1C)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(0x38, 0xFF, 0xFF, 0xFF)),
+            Margin = new Thickness(12, 16, 12, 6), // Platz für die Vergrößerung beim Überfahren
+            Padding = new Thickness(7, 4, 7, 4),
+            CornerRadius = new CornerRadius(16),
+            Background = InfoCard.GlassFill,
+            BorderBrush = InfoCard.GlassEdge,
             BorderThickness = new Thickness(1),
+            Effect = InfoCard.CardShadow,
             Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { _start, _items } }
         });
     }
@@ -676,14 +687,16 @@ public sealed class DockWidget : WidgetWindow
 public sealed class DesktopAppWidget : WidgetWindow
 {
     readonly DesktopApp _app;
-    readonly Border _box = new() { CornerRadius = new CornerRadius(8), Padding = new Thickness(6, 6, 6, 4), Background = Brushes.Transparent, Cursor = System.Windows.Input.Cursors.Hand };
-    static readonly Brush Hover = Theme.Frozen(new SolidColorBrush(Color.FromArgb(0x26, 255, 255, 255)));
+    readonly Border _box = new() { CornerRadius = new CornerRadius(10), Padding = new Thickness(6, 6, 6, 5), Background = Brushes.Transparent, BorderBrush = Brushes.Transparent, BorderThickness = new Thickness(1), Cursor = System.Windows.Input.Cursors.Hand };
+    static readonly Brush Hover = Theme.Frozen(new SolidColorBrush(Color.FromArgb(0x28, 255, 255, 255)));
+    static readonly Brush HoverEdge = Theme.Frozen(new SolidColorBrush(Color.FromArgb(0x36, 255, 255, 255)));
+    static readonly DropShadowEffect LabelShadow = InfoCard.MakeShadow(6, 0, 0.9);
 
     public DesktopAppWidget(DesktopApp app) : base("icon:" + app.Id)
     {
         _app = app;
-        _box.MouseEnter += (_, _) => { if (!App.Current.EditMode) _box.Background = Hover; };
-        _box.MouseLeave += (_, _) => _box.Background = Brushes.Transparent;
+        _box.MouseEnter += (_, _) => { if (!App.Current.EditMode) { _box.Background = Hover; _box.BorderBrush = HoverEdge; } };
+        _box.MouseLeave += (_, _) => { _box.Background = Brushes.Transparent; _box.BorderBrush = Brushes.Transparent; };
         _box.MouseLeftButtonUp += (_, _) => { if (!App.Current.EditMode) Launch.Start(_app.Path); };
 
         var remove = new MenuItem { Header = "Vom Desktop entfernen" };
@@ -705,7 +718,7 @@ public sealed class DesktopAppWidget : WidgetWindow
             Text = _app.Name, Foreground = Brushes.White, FontSize = 11.5, FontFamily = Txt.Font,
             TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis,
             MaxHeight = 32, Width = Math.Max(72, size + 26), Margin = new Thickness(0, 5, 0, 0),
-            Effect = new DropShadowEffect { BlurRadius = 6, ShadowDepth = 0, Opacity = 0.9 }
+            Effect = LabelShadow
         };
         var icon = DockWidget.DockIcon(item, size);
         icon.HorizontalAlignment = HorizontalAlignment.Center;

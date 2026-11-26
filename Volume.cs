@@ -188,7 +188,7 @@ public static class VolumeEngine
     }
 
     // ---------------- Booster über 100 % (Equalizer APO) ----------------
-    public const float BoostMaxDb = 20f;
+    public const float BoostMaxDb = 24f;
     const string BoostFile = "fancyengine-boost.txt";
 
     /// <summary>Konfigurationsordner von Equalizer APO oder null, wenn es nicht installiert ist.</summary>
@@ -205,8 +205,38 @@ public static class VolumeEngine
         return System.IO.Directory.Exists(def) ? def : null;
     }
 
+    /// <summary>Prüft, ob Equalizer APO auf dem aktuellen Standard-Gerät überhaupt eingehängt ist.</summary>
+    public static bool IsApoEnabledOnDefault(DataFlow flow = DataFlow.Render)
+    {
+        try
+        {
+            var id = WithDefault(flow, d => d.ID);
+            if (string.IsNullOrWhiteSpace(id)) return false;
+            var guid = id[(id.LastIndexOf('.') + 1)..];
+            using var k = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64)
+                .OpenSubKey($@"SOFTWARE\EqualizerAPO\Child APOs\{guid}");
+            return k != null;
+        }
+        catch { return false; }
+    }
+
+    /// <summary>Öffnet den Equalizer-APO-Configurator, um ein neues Headset/Gerät anzuhaken.</summary>
+    public static void OpenApoConfigurator()
+    {
+        try
+        {
+            var dir = ApoConfigDir();
+            var root = dir != null ? System.IO.Path.GetDirectoryName(dir) : System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "EqualizerAPO");
+            var exe = System.IO.Path.Combine(root ?? "", "Configurator.exe");
+            if (System.IO.File.Exists(exe))
+                Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, Verb = "runas" });
+        }
+        catch (Exception ex) { Config.Log(ex); }
+    }
+
     /// <summary>
-    /// Schreibt die Verstärkung für Standard-Headset und -Mikrofon. Equalizer APO lädt die Datei sofort neu.
+    /// Schreibt die Verstärkung für alle Ausgabegeräte (Stage: post-mix) und Mikrofone (Stage: capture).
+    /// Equalizer APO lädt die Datei sofort neu – auch nach Gerätewechsel ohne GUID-Probleme.
     /// Rückgabe: null = ok, sonst Fehlermeldung.
     /// </summary>
     public static string? ApplyBoost()
@@ -216,22 +246,33 @@ public static class VolumeEngine
         var s = Config.Current;
         try
         {
-            // Equalizer APO vergleicht mit "Name Gerät {GUID}" -> nur die GUID verwenden
-            static string? Guid(string? id) => id == null ? null : id[(id.LastIndexOf('.') + 1)..].ToLowerInvariant();
-            var outId = Guid(WithDefault(DataFlow.Render, d => d.ID));
-            var micId = Guid(WithDefault(DataFlow.Capture, d => d.ID));
+            float outDb = Math.Clamp(s.BoostOutputDb, 0, BoostMaxDb);
+            float micDb = Math.Clamp(s.BoostMicDb, 0, BoostMaxDb);
             var sb = new System.Text.StringBuilder();
             sb.AppendLine("# Von FancyEngine verwaltet (Einstellungen -> Lautstärke -> Booster). Nicht von Hand ändern.");
-            if (outId != null && s.BoostOutputDb > 0.05f)
+
+            if (outDb > 0.05f || s.BoostLoudness)
             {
-                sb.AppendLine($"Device: {outId}");
-                sb.AppendLine(FormattableString.Invariant($"Preamp: {Math.Clamp(s.BoostOutputDb, 0, BoostMaxDb):0.0} dB"));
+                sb.AppendLine("Stage: post-mix");
+                sb.AppendLine("Device: all");
+                if (outDb > 0.05f)
+                    sb.AppendLine(FormattableString.Invariant($"Preamp: {outDb:0.0} dB"));
+                if (s.BoostLoudness)
+                {
+                    // Hebt Stimmen, Präsenz und leise YouTube-Videos an, damit sie ähnlich laut wirken wie Musik
+                    sb.AppendLine("Filter: ON PK Fc 120 Hz Gain 2.0 dB Q 0.7");
+                    sb.AppendLine("Filter: ON PK Fc 1200 Hz Gain 3.0 dB Q 0.8");
+                    sb.AppendLine("Filter: ON PK Fc 3500 Hz Gain 3.5 dB Q 0.9");
+                    sb.AppendLine("Filter: ON HS Fc 8000 Hz Gain 1.5 dB");
+                }
             }
-            if (micId != null && s.BoostMicDb > 0.05f)
+            if (micDb > 0.05f)
             {
-                sb.AppendLine($"Device: {micId}");
-                sb.AppendLine(FormattableString.Invariant($"Preamp: {Math.Clamp(s.BoostMicDb, 0, BoostMaxDb):0.0} dB"));
+                sb.AppendLine("Stage: capture");
+                sb.AppendLine("Device: all");
+                sb.AppendLine(FormattableString.Invariant($"Preamp: {micDb:0.0} dB"));
             }
+            sb.AppendLine("Stage: post-mix");
             sb.AppendLine("Device: all");
             System.IO.File.WriteAllText(System.IO.Path.Combine(dir, BoostFile), sb.ToString());
 
@@ -263,11 +304,18 @@ public static class VolumeEngine
         catch (Exception ex) { Config.Log(ex); }
     }
 
+    /// <summary>Spielt einen kurzen Windows-Klang ab, damit man den Booster sofort hören kann.</summary>
+    public static void PlayTestTone()
+    {
+        try { System.Media.SystemSounds.Asterisk.Play(); } catch { }
+    }
+
     // ---------------- Automatik ----------------
-    /// <summary>Startet/stoppt den Timer, der Ausgabe, Apps und Mikrofon auf Maximum hält.</summary>
+    /// <summary>Startet/stoppt den Timer, der Ausgabe, Apps und Mikrofon auf Maximum hält, und wendet den Booster an.</summary>
     public static void Apply()
     {
         var s = Config.Current;
+        if (ApoConfigDir() != null) ApplyBoost();
         bool on = s.VolumeKeepMax || s.VolumeKeepMicMax;
         if (on && _keep == null) _keep = new Timer(_ => Keep(), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(4));
         else if (!on && _keep != null) { _keep.Dispose(); _keep = null; }

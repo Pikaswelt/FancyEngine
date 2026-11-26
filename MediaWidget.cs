@@ -20,12 +20,12 @@ public sealed class MediaWidget : WidgetWindow
     static readonly Brush Dim = Theme.Frozen(new SolidColorBrush(Color.FromArgb(0xA0, 0xFF, 0xFF, 0xFF)));
     static readonly Brush SpotifyGreen = Theme.Frozen(new SolidColorBrush(Color.FromRgb(0x1E, 0xD7, 0x60)));
 
-    readonly Border _cover = new() { Width = 76, Height = 76, CornerRadius = new CornerRadius(8), Background = new SolidColorBrush(Color.FromArgb(0x30, 255, 255, 255)) };
+    readonly Border _cover = new() { Width = 76, Height = 76, CornerRadius = new CornerRadius(10), Background = Theme.Frozen(new SolidColorBrush(Color.FromArgb(0x30, 255, 255, 255))), BorderBrush = Theme.Frozen(new SolidColorBrush(Color.FromArgb(0x28, 255, 255, 255))), BorderThickness = new Thickness(1) };
     readonly TextBlock _coverGlyph = new() { Text = "", FontSize = 26, Foreground = Dim, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
     readonly TextBlock _source = new() { FontSize = 9.5, FontWeight = FontWeights.Bold, Foreground = SpotifyGreen };
     readonly TextBlock _title = new() { FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 3, 0, 0) };
     readonly TextBlock _artist = new() { FontSize = 12, Foreground = Dim, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 1, 0, 0) };
-    readonly Border _barFill = new() { Height = 3, CornerRadius = new CornerRadius(1.5), HorizontalAlignment = HorizontalAlignment.Left, Width = 0 };
+    readonly Border _barFill = new() { Height = 4, CornerRadius = new CornerRadius(2), HorizontalAlignment = HorizontalAlignment.Left, Width = 0 };
     readonly Button _play;
     readonly Border _root = new();
     readonly DispatcherTimer _progress = new() { Interval = TimeSpan.FromSeconds(1) };
@@ -53,7 +53,7 @@ public sealed class MediaWidget : WidgetWindow
         var bar = new Grid
         {
             Width = BarWidth, Margin = new Thickness(0, 9, 0, 4),
-            Children = { new Border { Height = 3, CornerRadius = new CornerRadius(1.5), Background = new SolidColorBrush(Color.FromArgb(0x30, 255, 255, 255)) }, _barFill }
+            Children = { new Border { Height = 4, CornerRadius = new CornerRadius(2), Background = InfoCard.Faint }, _barFill }
         };
         var info = new StackPanel
         {
@@ -66,7 +66,7 @@ public sealed class MediaWidget : WidgetWindow
         _root.Background = InfoCard.GlassFill;
         _root.BorderBrush = InfoCard.GlassEdge;
         _root.BorderThickness = new Thickness(1);
-        _root.Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 22, ShadowDepth = 5, Direction = 270, Opacity = 0.4 };
+        _root.Effect = InfoCard.CardShadow;
         _root.Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { _cover, info } };
         SetBody(_root);
 

@@ -723,7 +723,7 @@ public partial class SettingsWindow : Window
 
     FrameworkElement VolumePage()
     {
-        var p = Page("Lautstärke", "Die Lautstärke des ganzen PCs an einem Ort: Headset, jede App einzeln und dein Mikrofon. Ein Klick stellt alles auf Maximum.");
+        var p = Page("Lautstärke", "Hol das Maximum aus deinem Sound heraus: Alle Apps auf 100 % plus echter System-Booster über 100 % – ideal, wenn YouTube leiser ist als Spotify.");
         var s = Config.Current;
 
         // ---- Großer Maximum-Knopf ----
@@ -731,12 +731,21 @@ public partial class SettingsWindow : Window
         {
             VolumeEngine.MaxAllOutputs();
             VolumeEngine.MaxAllMics(boost: true);
+            if (s.BoostOutputDb < 0.1f && VolumeEngine.ApoConfigDir() != null)
+            {
+                s.BoostOutputDb = 10f;
+                s.BoostLoudness = true;
+                s.VolumeKeepMax = true;
+                Changed();
+                VolumeEngine.ApplyBoost();
+            }
+            VolumeEngine.PlayTestTone();
             RefreshPage("volume");
         }, accent: true);
         maxAll.Padding = new Thickness(22, 12, 22, 12);
         maxAll.FontSize = 14.5;
         p.Children.Add(Card(
-            Row("Alles auf 100 %", "Headset/Lautsprecher, jede App und alle Mikrofone samt Verstärkung auf Maximum – Stummschaltung aus.", maxAll, "")));
+            Row("Maximale Lautstärke", "Stellt Headset/Lautsprecher, alle Apps (Chrome, Spotify, …) und Mikrofon auf 100 % und aktiviert bei Bedarf direkt den Booster (+10 dB).", maxAll, "")));
 
         p.Children.Add(BoostCard());
 
@@ -781,17 +790,17 @@ public partial class SettingsWindow : Window
         // ---- Automatik ----
         p.Children.Add(Section("Automatisch"));
         p.Children.Add(Card(
-            Row("Ton immer auf Maximum halten", "Setzt Headset und jede App alle paar Sekunden wieder auf 100 % – auch Apps, die neu starten.",
+            Row("Ton immer auf Maximum halten", "Setzt Headset und jede App (z. B. Browser/YouTube) alle paar Sekunden wieder auf 100 % – auch nach Neustart.",
                 Toggle(s.VolumeKeepMax, v => s.VolumeKeepMax = v), ""),
             Row("Mikrofon immer auf Maximum halten", "Falls Discord, Spiele oder Windows den Pegel wieder herunterregeln.",
-                Toggle(s.VolumeKeepMicMax, v => s.VolumeKeepMicMax = v),null),
+                Toggle(s.VolumeKeepMicMax, v => s.VolumeKeepMicMax = v), null),
             Row("Dabei auch Mikrofon-Verstärkung maximal", null,
-                Toggle(s.VolumeKeepMicBoost, v => s.VolumeKeepMicBoost = v),null),
+                Toggle(s.VolumeKeepMicBoost, v => s.VolumeKeepMicBoost = v), null),
             Row("Bei Anrufen nichts leiser machen", "Windows senkt sonst andere Töne um 80 %, sobald Discord & Co. ein Gespräch erkennen.",
-                LiveToggle(VolumeEngine.DuckingOff, v => VolumeEngine.DuckingOff = v),null)));
+                LiveToggle(VolumeEngine.DuckingOff, v => VolumeEngine.DuckingOff = v), null)));
 
         p.Children.Add(Card(
-            Row("Noch lauter?", "Windows geht maximal bis 100 %. Mehr Pegel bringt „Lautstärkeausgleich“: Windows-Sound → Gerät → Eigenschaften → Verbesserungen.",
+            Row("Windows-Sound-Verbesserungen", "Optional für noch gleichmäßigere Lautstärke: Gerät → Eigenschaften → Verbesserungen → „Lautstärkeausgleich“.",
                 Btn("Windows-Sound öffnen", () =>
                 {
                     try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("mmsys.cpl") { UseShellExecute = true }); }
@@ -821,34 +830,93 @@ public partial class SettingsWindow : Window
         }
 
         var msg = new TextBlock { FontSize = 12.5, Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x6B)), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) };
-        var debounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        var debounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(80) };
         debounce.Tick += (_, _) =>
         {
             debounce.Stop();
             msg.Text = VolumeEngine.ApplyBoost() ?? "";
         };
 
-        FrameworkElement BoostSlider(float value, Action<float> set)
+        static string BoostLabel(double db)
         {
-            var sl = new Slider { Minimum = 0, Maximum = VolumeEngine.BoostMaxDb, Value = Math.Clamp(value, 0, VolumeEngine.BoostMaxDb), Width = 220, TickFrequency = 1, IsSnapToTickEnabled = true };
-            var lbl = new TextBlock { Text = $"+{sl.Value:0} dB", Width = 58, TextAlignment = TextAlignment.Right, Foreground = Subtle, FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
-            sl.ValueChanged += (_, e) => { lbl.Text = $"+{e.NewValue:0} dB"; set((float)e.NewValue); Changed(); debounce.Stop(); debounce.Start(); };
+            int pct = (int)Math.Round(100 + db / VolumeEngine.BoostMaxDb * 300);
+            return db < 0.5 ? "100 % (0 dB)" : $"{pct} % (+{db:0} dB)";
+        }
+
+        Slider? outSlider = null;
+        FrameworkElement BoostSlider(float value, Action<float> set, bool isOutput)
+        {
+            var sl = new Slider { Minimum = 0, Maximum = VolumeEngine.BoostMaxDb, Value = Math.Clamp(value, 0, VolumeEngine.BoostMaxDb), Width = 200, TickFrequency = 1, IsSnapToTickEnabled = true };
+            var lbl = new TextBlock { Text = BoostLabel(sl.Value), Width = 96, TextAlignment = TextAlignment.Right, Foreground = Subtle, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center };
+            sl.ValueChanged += (_, e) =>
+            {
+                lbl.Text = BoostLabel(e.NewValue);
+                set((float)e.NewValue);
+                Changed();
+                debounce.Stop();
+                debounce.Start();
+            };
+            if (isOutput) outSlider = sl;
             return new StackPanel { Orientation = Orientation.Horizontal, Children = { sl, lbl } };
         }
 
+        void SetPreset(float db)
+        {
+            s.BoostOutputDb = db;
+            if (db > 0.5f) VolumeEngine.MaxAllOutputs();
+            if (outSlider != null) outSlider.Value = db;
+            Changed();
+            msg.Text = VolumeEngine.ApplyBoost() ?? "";
+            VolumeEngine.PlayTestTone();
+        }
+
+        var presets = new WrapPanel { Margin = new Thickness(0, 2, 0, 2) };
+        foreach (var (label, db) in new (string, float)[] { ("Normal", 0), ("Laut +6 dB", 6), ("Sehr laut +12 dB", 12), ("Max +20 dB", 20) })
+        {
+            var b = Btn(label, () => SetPreset(db), accent: Math.Abs(s.BoostOutputDb - db) < 0.5f && db > 0);
+            b.Padding = new Thickness(12, 6, 12, 6);
+            b.FontSize = 12.5;
+            b.Margin = new Thickness(0, 0, 6, 0);
+            presets.Children.Add(b);
+        }
+        var testBtn = Btn("Testton", VolumeEngine.PlayTestTone);
+        testBtn.Padding = new Thickness(12, 6, 12, 6);
+        testBtn.FontSize = 12.5;
+        presets.Children.Add(testBtn);
+
+        bool apoActive = VolumeEngine.IsApoEnabledOnDefault(NAudio.CoreAudioApi.DataFlow.Render);
+        var statusBrush = new SolidColorBrush(apoActive ? Color.FromRgb(0x30, 0xD1, 0x58) : Color.FromRgb(0xFF, 0xB0, 0x20));
+        var statusText = new TextBlock
+        {
+            Text = apoActive
+                ? $"✓ Booster aktiv auf „{VolumeEngine.OutputName()}“ – Änderungen wirken sofort live"
+                : $"⚠ Equalizer APO ist für „{VolumeEngine.OutputName()}“ noch nicht angehakt – rechts aktivieren & PC neu starten",
+            FontSize = 12, Foreground = statusBrush, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0)
+        };
+
         var rows = new List<UIElement>
         {
-            Row("Headset-Booster", $"{VolumeEngine.OutputName()} · +6 dB ≈ deutlich lauter", BoostSlider(s.BoostOutputDb, v => s.BoostOutputDb = v), ""),
-            Row("Mikrofon-Booster", $"{VolumeEngine.MicName()} · andere hören dich lauter", BoostSlider(s.BoostMicDb, v => s.BoostMicDb = v), ""),
-            Row("", "Vorsicht mit den Ohren: langsam hochdrehen. Ab etwa +10 dB kann lauter Ton übersteuern und krachen. Wirkt nur auf Geräte, die bei der Installation von Equalizer APO angehakt wurden.", null, content: msg)
+            Row("Ausgabe-Booster (100 % – 400 %)", null, BoostSlider(s.BoostOutputDb, v => s.BoostOutputDb = v, isOutput: true), "", statusText),
+            Row("Schnellwahl", "Setzt alle Apps auf 100 % und wendet den Boost sofort an", presets, ""),
+            Row("YouTube / Leise-Videos-Boost", "Hebt Stimmen und Mitten zusätzlich an, damit leise YouTube-Videos ähnlich laut klingen wie Spotify",
+                Toggle(s.BoostLoudness, v => { s.BoostLoudness = v; debounce.Stop(); debounce.Start(); }), ""),
+            Row("Mikrofon-Booster", $"{VolumeEngine.MicName()} · andere hören dich lauter", BoostSlider(s.BoostMicDb, v => s.BoostMicDb = v, isOutput: false), ""),
         };
+
+        if (!apoActive)
+            rows.Insert(1, Row("Gerät für Booster aktivieren", "Öffnet den Equalizer-APO-Configurator – dort dein aktuelles Ausgabegerät anhaken.",
+                Btn("Configurator öffnen", VolumeEngine.OpenApoConfigurator, accent: true), ""));
 
         // Gleich beim Öffnen prüfen, ob FancyEngine die Datei schreiben darf
         var first = VolumeEngine.ApplyBoost();
         if (first != null && first.StartsWith("Kein Schreibzugriff"))
             rows.Insert(0, Row("Einmal freischalten", "FancyEngine darf die Booster-Einstellung noch nicht speichern. Windows fragt einmal nach Admin-Rechten.",
                 Btn("Freischalten", () => { VolumeEngine.GrantApoAccess(); RefreshPage("volume"); }, accent: true), ""));
-        else msg.Text = first ?? "";
+        else if (!string.IsNullOrEmpty(first))
+        {
+            msg.Text = first;
+            rows.Add(Row("", null, null, content: msg));
+        }
 
         wrap.Children.Add(Card(rows.ToArray()));
         return wrap;
@@ -998,21 +1066,35 @@ public partial class SettingsWindow : Window
         return t;
     }
 
+    static readonly Brush CardFill = Theme.Frozen(new LinearGradientBrush(
+        new GradientStopCollection
+        {
+            new(Color.FromRgb(0x19, 0x19, 0x22), 0),
+            new(Color.FromRgb(0x14, 0x14, 0x1B), 1),
+        }, new Point(0, 0), new Point(0, 1)));
+    static readonly Brush CardEdge = Theme.Frozen(new LinearGradientBrush(
+        new GradientStopCollection
+        {
+            new(Color.FromArgb(0x28, 255, 255, 255), 0),
+            new(Color.FromArgb(0x10, 255, 255, 255), 1),
+        }, new Point(0, 0), new Point(0, 1)));
+    static readonly Brush DividerFill = Theme.Frozen(new SolidColorBrush(Color.FromArgb(0x12, 255, 255, 255)));
+
     static Border Card(params UIElement[] rows)
     {
         var sp = new StackPanel();
         for (int i = 0; i < rows.Length; i++)
         {
             if (i > 0 && rows[i] is not WrapPanel && rows[i - 1] is not WrapPanel)
-                sp.Children.Add(new Rectangle { Height = 1, Fill = new SolidColorBrush(Color.FromArgb(0x0F, 255, 255, 255)) });
+                sp.Children.Add(new Rectangle { Height = 1, Fill = DividerFill });
             sp.Children.Add(rows[i]);
         }
         return new Border
         {
-            Background = new SolidColorBrush(Color.FromRgb(0x16, 0x16, 0x1D)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(0x12, 255, 255, 255)),
+            Background = CardFill,
+            BorderBrush = CardEdge,
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(14),
+            CornerRadius = new CornerRadius(15),
             Padding = new Thickness(20, 4, 20, 4),
             Margin = new Thickness(0, 0, 0, 14),
             Child = sp
@@ -1031,10 +1113,11 @@ public partial class SettingsWindow : Window
             var ic = new Border
             {
                 Width = 36, Height = 36, CornerRadius = new CornerRadius(10), Margin = new Thickness(0, 0, 14, 0), VerticalAlignment = VerticalAlignment.Center,
-                Background = new SolidColorBrush(Color.FromArgb(0x10, 255, 255, 255)),
+                BorderBrush = Theme.Frozen(new SolidColorBrush(Color.FromArgb(0x1A, 255, 255, 255))), BorderThickness = new Thickness(1),
                 Child = new TextBlock { Text = glyph, FontFamily = (FontFamily)Application.Current.Resources["IconFont"], FontSize = 16, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
             };
-            ((TextBlock)ic.Child).SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+            ic.SetResourceReference(Border.BackgroundProperty, "AccentSoftBrush");
+            ((TextBlock)ic.Child).Foreground = Brushes.White;
             g.Children.Add(ic);
         }
 

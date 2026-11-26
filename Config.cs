@@ -138,6 +138,7 @@ public sealed class ShellSettings
     public bool VolumeKeepMicBoost { get; set; }
     public float BoostOutputDb { get; set; }
     public float BoostMicDb { get; set; }
+    public bool BoostLoudness { get; set; }
 
     // Sperrbildschirm
     public bool LockOnStart { get; set; } = true;

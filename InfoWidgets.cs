@@ -21,18 +21,31 @@ internal static class InfoCard
     public static readonly Brush GlassFill = Theme.Frozen(new LinearGradientBrush(
         new GradientStopCollection
         {
-            new(Color.FromArgb(0xC4, 0x2A, 0x20, 0x3A), 0),
-            new(Color.FromArgb(0xB8, 0x16, 0x12, 0x22), 0.55),
-            new(Color.FromArgb(0xC8, 0x0E, 0x0B, 0x16), 1),
+            new(Color.FromArgb(0xCC, 0x28, 0x20, 0x3A), 0),
+            new(Color.FromArgb(0xC0, 0x15, 0x12, 0x21), 0.52),
+            new(Color.FromArgb(0xD2, 0x0C, 0x0A, 0x14), 1),
         }, new Point(0, 0), new Point(1, 1)));
 
     public static readonly Brush GlassEdge = Theme.Frozen(new LinearGradientBrush(
         new GradientStopCollection
         {
-            new(Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF), 0),
-            new(Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF), 0.45),
-            new(Color.FromArgb(0x0C, 0xFF, 0xFF, 0xFF), 1),
+            new(Color.FromArgb(0x78, 0xFF, 0xFF, 0xFF), 0),
+            new(Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF), 0.45),
+            new(Color.FromArgb(0x10, 0xFF, 0xFF, 0xFF), 1),
         }, new Point(0, 0), new Point(1, 1)));
+
+    public static readonly System.Windows.Media.Effects.DropShadowEffect CardShadow = MakeShadow(20, 5, 0.38);
+
+    public static System.Windows.Media.Effects.DropShadowEffect MakeShadow(double blur, double depth, double opacity)
+    {
+        var s = new System.Windows.Media.Effects.DropShadowEffect
+        {
+            BlurRadius = blur, ShadowDepth = depth, Direction = 270, Opacity = opacity,
+            RenderingBias = System.Windows.Media.Effects.RenderingBias.Performance
+        };
+        s.Freeze();
+        return s;
+    }
 
     public static Border Make(UIElement child) => Glass(child, new Thickness(18, 14, 18, 14));
 
@@ -40,7 +53,7 @@ internal static class InfoCard
     {
         Margin = new Thickness(12), Padding = padding, CornerRadius = new CornerRadius(radius),
         Background = GlassFill, BorderBrush = GlassEdge, BorderThickness = new Thickness(1),
-        Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 22, ShadowDepth = 5, Direction = 270, Opacity = 0.4 },
+        Effect = CardShadow,
         Child = child
     };
 
@@ -216,10 +229,10 @@ public sealed class SystemWidget : WidgetWindow
         var label = InfoCard.Caption();
         label.Text = Txt.Spaced(name);
         var value = new TextBlock { FontSize = 12, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Right };
-        var fill = new Border { Height = 3, CornerRadius = new CornerRadius(1.5), HorizontalAlignment = HorizontalAlignment.Left, Width = 0 };
+        var fill = new Border { Height = 5, CornerRadius = new CornerRadius(2.5), HorizontalAlignment = HorizontalAlignment.Left, Width = 0 };
         fill.SetResourceReference(Border.BackgroundProperty, "AccentBrush");
         var top = new Grid { Children = { label, value } };
-        var bar = new Grid { Margin = new Thickness(0, 5, 0, 0), Children = { new Border { Height = 3, CornerRadius = new CornerRadius(1.5), Background = InfoCard.Faint }, fill } };
+        var bar = new Grid { Margin = new Thickness(0, 6, 0, 0), Children = { new Border { Height = 5, CornerRadius = new CornerRadius(2.5), Background = InfoCard.Faint }, fill } };
         var row = new StackPanel { Width = BarWidth, Margin = new Thickness(0, 3, 0, 5), Children = { top, bar } };
         return (value, fill, row);
     }

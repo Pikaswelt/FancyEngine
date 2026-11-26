@@ -18,11 +18,20 @@ public sealed class CountdownWidget : WidgetWindow
 {
     const double CardWidth = 420, CardHeight = 236;
 
+    static readonly Brush CellFill = Theme.Frozen(new SolidColorBrush(Color.FromArgb(0x62, 0x10, 0x0C, 0x1A)));
+    static readonly Brush CellEdge = Theme.Frozen(new SolidColorBrush(Color.FromArgb(0x36, 0xFF, 0xFF, 0xFF)));
+    static readonly Brush ShadeBrush = Theme.Frozen(new LinearGradientBrush(new GradientStopCollection
+    {
+        new(Color.FromArgb(0x10, 0, 0, 0), 0),
+        new(Color.FromArgb(0x40, 0x08, 0x05, 0x10), 0.45),
+        new(Color.FromArgb(0xE0, 0x08, 0x05, 0x10), 1),
+    }, new Point(0, 0), new Point(0, 1)));
+
     readonly Border _card = new()
     {
         Width = CardWidth, Height = CardHeight, Margin = new Thickness(12), CornerRadius = new CornerRadius(20),
         BorderBrush = InfoCard.GlassEdge, BorderThickness = new Thickness(1), ClipToBounds = true,
-        Effect = new DropShadowEffect { BlurRadius = 26, ShadowDepth = 6, Direction = 270, Opacity = 0.45 },
+        Effect = InfoCard.CardShadow,
     };
     readonly Border _image = new() { CornerRadius = new CornerRadius(19) };
     readonly Border _chip = new() { CornerRadius = new CornerRadius(10), Padding = new Thickness(10, 3, 10, 4), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
@@ -47,8 +56,8 @@ public sealed class CountdownWidget : WidgetWindow
             _units.Children.Add(new Border
             {
                 Width = 72, Padding = new Thickness(0, 5, 0, 7), Margin = new Thickness(0, 0, 8, 0), CornerRadius = new CornerRadius(12),
-                Background = new SolidColorBrush(Color.FromArgb(0x55, 0x10, 0x0C, 0x1A)),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF)), BorderThickness = new Thickness(1),
+                Background = CellFill,
+                BorderBrush = CellEdge, BorderThickness = new Thickness(1),
                 Child = new StackPanel { Children = { v, l } }
             });
         }
@@ -56,16 +65,7 @@ public sealed class CountdownWidget : WidgetWindow
         _chip.SetResourceReference(Border.BackgroundProperty, "AccentSoftBrush");
 
         // Dunkler Verlauf von unten, damit die Schrift auf jedem Bild lesbar bleibt
-        var shade = new Border
-        {
-            CornerRadius = new CornerRadius(19),
-            Background = new LinearGradientBrush(new GradientStopCollection
-            {
-                new(Color.FromArgb(0x10, 0, 0, 0), 0),
-                new(Color.FromArgb(0x40, 0x08, 0x05, 0x10), 0.45),
-                new(Color.FromArgb(0xE0, 0x08, 0x05, 0x10), 1),
-            }, new Point(0, 0), new Point(0, 1))
-        };
+        var shade = new Border { CornerRadius = new CornerRadius(19), Background = ShadeBrush };
 
         var bottom = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom, Children = { _title, _date, _units, _message } };
         var content = new Grid { Margin = new Thickness(20, 16, 20, 16), Children = { _chip, bottom } };

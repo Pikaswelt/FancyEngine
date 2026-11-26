@@ -3,19 +3,29 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="FancyEngine" Width="1020" Height="700" MinWidth="820" MinHeight="520"
         WindowStartupLocation="CenterScreen" WindowStyle="None" ResizeMode="CanResize"
-        Background="#0E0E13" UseLayoutRounding="True">
+        Background="#0C0C12" UseLayoutRounding="True">
   <WindowChrome.WindowChrome>
     <WindowChrome CaptionHeight="48" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False"/>
   </WindowChrome.WindowChrome>
 
   <Grid>
     <Grid.ColumnDefinitions>
-      <ColumnDefinition Width="248"/>
+      <ColumnDefinition Width="252"/>
       <ColumnDefinition Width="*"/>
     </Grid.ColumnDefinitions>
 
+    <!-- Subtiler Ambient-Glow im Hintergrund -->
+    <Border Grid.ColumnSpan="2" IsHitTestVisible="False" Opacity="0.14">
+      <Border.Background>
+        <RadialGradientBrush Center="0.82,0.08" GradientOrigin="0.82,0.08" RadiusX="0.65" RadiusY="0.65">
+          <GradientStop Color="{DynamicResource AccentColor}" Offset="0"/>
+          <GradientStop Color="Transparent" Offset="1"/>
+        </RadialGradientBrush>
+      </Border.Background>
+    </Border>
+
     <!-- Seitenleiste -->
-    <Border Background="#121218" BorderBrush="#14FFFFFF" BorderThickness="0,0,1,0">
+    <Border Background="#111118" BorderBrush="#1AFFFFFF" BorderThickness="0,0,1,0">
       <Grid Margin="16,20,16,16">
         <Grid.RowDefinitions>
           <RowDefinition Height="Auto"/>
@@ -24,8 +34,8 @@
         </Grid.RowDefinitions>
 
         <StackPanel Orientation="Horizontal" Margin="6,0,0,26">
-          <Border Width="38" Height="38" CornerRadius="11" Background="{DynamicResource AccentBrush}">
-            <TextBlock Text="F" Foreground="White" FontSize="19" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          <Border Width="40" Height="40" CornerRadius="12" Background="{DynamicResource AccentBrush}" BorderBrush="#40FFFFFF" BorderThickness="1">
+            <TextBlock Text="F" Foreground="White" FontSize="20" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
           </Border>
           <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
             <TextBlock Text="FancyEngine" Foreground="White" FontSize="17" FontWeight="SemiBold"/>
@@ -42,7 +52,7 @@
               <TextBlock x:Name="EditButtonText" Text="Widgets anordnen"/>
             </StackPanel>
           </Button>
-          <TextBlock Text="v0.2 · Änderungen werden sofort gespeichert" Foreground="#66FFFFFF" FontSize="11"
+          <TextBlock Text="v0.4 · Änderungen werden sofort gespeichert" Foreground="#66FFFFFF" FontSize="11"
                      HorizontalAlignment="Center" Margin="0,12,0,0"/>
         </StackPanel>
       </Grid>

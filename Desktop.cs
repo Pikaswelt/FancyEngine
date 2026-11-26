@@ -174,7 +174,7 @@ internal static class DesktopLayer
     {
         if (_proc != null) return;
         _proc = OnEvent;
-        _debounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(60) };
+        _debounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
         _debounce.Tick += (_, _) => { _debounce.Stop(); Restack(); FixEmbeddedOrder(); UpdateCovered(); WindowsChanged?.Invoke(); };
         const uint flags = Native.WINEVENT_OUTOFCONTEXT | Native.WINEVENT_SKIPOWNPROCESS;
         foreach (var (min, max) in new[]
@@ -193,8 +193,8 @@ internal static class DesktopLayer
     static void OnEvent(IntPtr hook, uint evt, IntPtr hwnd, int idObject, int idChild, uint thread, uint time)
     {
         if (idObject != 0 || idChild != 0 || hwnd == IntPtr.Zero) return; // nur ganze Fenster
-        if (evt == Native.EVENT_OBJECT_LOCATIONCHANGE && Native.GetWindow(hwnd, 4 /* GW_OWNER */) == IntPtr.Zero
-            && GetParent(hwnd) != IntPtr.Zero) return; // Kind-Fenster ignorieren
+        if (evt == Native.EVENT_OBJECT_LOCATIONCHANGE && (!Native.IsWindowVisible(hwnd) ||
+            (Native.GetWindow(hwnd, 4 /* GW_OWNER */) == IntPtr.Zero && GetParent(hwnd) != IntPtr.Zero))) return; // unsichtbare / Kind-Fenster ignorieren
         if (evt == Native.EVENT_SYSTEM_FOREGROUND)
         {
             Restack(); // sofort, z. B. bei Win+D
@@ -344,11 +344,12 @@ internal static class DesktopLayer
         return r.left <= b.Left && r.top <= b.Top && r.right >= b.Right && r.bottom >= b.Bottom;
     }
 
+    static readonly StringBuilder _clsBuf = new(64);
     static string ClassName(IntPtr h)
     {
-        var sb = new StringBuilder(64);
-        Native.GetClassName(h, sb, sb.Capacity);
-        return sb.ToString();
+        _clsBuf.Clear();
+        Native.GetClassName(h, _clsBuf, _clsBuf.Capacity);
+        return _clsBuf.ToString();
     }
 
     public static void Shutdown()
