@@ -353,7 +353,7 @@ public sealed class ShellSettings
 
     // System
     public bool WinKeyOpensLauncher { get; set; }
-    /// <summary>Prüft 30 Sekunden nach dem Start automatisch auf neue GitHub-Releases und installiert sie.</summary>
+    /// <summary>Prüft alle 20 Sekunden automatisch auf neue GitHub-Releases und fragt per Popup nach.</summary>
     public bool AutoUpdateEnabled { get; set; } = true;
     /// <summary>Zuletzt angezeigter Update-Willkommensbildschirm (Wallpaper-Auswahl beim 1. Start nach Update).</summary>
     public string? LastUpdateWelcomeVersion { get; set; }

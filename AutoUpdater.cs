@@ -14,13 +14,16 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
 using System.Xml.Linq;
 
 namespace FancyEngine;
 
 /// <summary>
-/// Prüft 30 Sekunden nach dem Start (und danach alle 4 Stunden) automatisch auf neue GitHub-Releases
-/// (Pikaswelt/FancyEngine) und aktualisiert die App im Hintergrund samt sauberem Neustart.
+/// Prüft 20 Sekunden nach dem Start und danach alle 20 Sekunden automatisch auf neue GitHub-Releases
+/// (Pikaswelt/FancyEngine) und fragt einmalig pro Sitzung per Popup, ob aktualisiert werden soll.
 /// 3-stufige Erkennung: GitHub-Redirect (/releases/latest) + Releases-Atom-Feed (ohne API-Rate-Limit) + REST-API-Fallback.
 /// </summary>
 public static class AutoUpdater
@@ -41,12 +44,14 @@ public static class AutoUpdater
 
     static int _busy;
     static bool _scheduled;
+    static bool _promptedThisSession;
+    static UpdatePromptWindow? _promptWindow;
     static CancellationTokenSource? _bgCts;
 
     public static Version CurrentVersion { get; } = ReadAssemblyVersion();
     public static string CurrentVersionText => FormatVersion(CurrentVersion);
 
-    public static string Status { get; private set; } = "Bereit (prüft automatisch 30 s nach Start)";
+    public static string Status { get; private set; } = "Bereit (prüft alle 20 s automatisch)";
     public static bool LastCheckFailed { get; private set; }
     public static bool IsBusy => Volatile.Read(ref _busy) != 0;
     public static string? LatestFoundTag { get; private set; }
@@ -74,7 +79,7 @@ public static class AutoUpdater
                 return NormalizeVersion(v);
         }
         catch { }
-        return new Version(0, 6, 2, 0);
+        return new Version(0, 6, 3, 0);
     }
 
     static Version NormalizeVersion(Version v) =>
@@ -121,7 +126,7 @@ public static class AutoUpdater
         catch { }
     }
 
-    /// <summary>Plant automatische Update-Prüfungen: 30 s nach Start und danach alle 4 Stunden.</summary>
+    /// <summary>Plant automatische Update-Prüfungen: 20 s nach Start und danach alle 20 s (Popup einmalig pro Sitzung).</summary>
     public static void ScheduleAutoCheck()
     {
         if (_scheduled || Preview.Active) return;
@@ -133,9 +138,11 @@ public static class AutoUpdater
         {
             try
             {
-                await Task.Delay(TimeSpan.FromSeconds(30), ct);
+                await Task.Delay(TimeSpan.FromSeconds(20), ct);
                 while (!App.Exiting && !ct.IsCancellationRequested)
                 {
+                    if (_promptedThisSession) break;
+
                     if (Config.Current.AutoUpdateEnabled)
                     {
                         for (int i = 0; i < 60 && !App.Exiting && !ct.IsCancellationRequested; i++)
@@ -149,17 +156,48 @@ public static class AutoUpdater
                             }
                             catch { break; }
                             if (!locked) break;
-                            await Task.Delay(TimeSpan.FromSeconds(5), ct);
+                            await Task.Delay(TimeSpan.FromSeconds(2), ct);
                         }
-                        if (!App.Exiting && !ct.IsCancellationRequested && Config.Current.AutoUpdateEnabled)
-                            await CheckAndUpdateAsync(autoInstall: true);
+
+                        if (!App.Exiting && !ct.IsCancellationRequested && Config.Current.AutoUpdateEnabled && !_promptedThisSession)
+                        {
+                            await CheckAndUpdateAsync(autoInstall: false);
+                            if (!App.Exiting && !ct.IsCancellationRequested && UpdateAvailable && !_promptedThisSession)
+                            {
+                                ShowUpdatePrompt();
+                                break;
+                            }
+                        }
                     }
-                    await Task.Delay(TimeSpan.FromHours(4), ct);
+
+                    await Task.Delay(TimeSpan.FromSeconds(20), ct);
                 }
             }
             catch (OperationCanceledException) { }
             catch (Exception ex) { Config.Log(ex); }
         }, ct);
+    }
+
+    static void ShowUpdatePrompt()
+    {
+        try
+        {
+            var app = Application.Current;
+            if (app == null || App.Exiting) return;
+            app.Dispatcher.BeginInvoke(() =>
+            {
+                if (App.Exiting || _promptedThisSession || !UpdateAvailable) return;
+                _promptedThisSession = true;
+                if (_promptWindow != null) return;
+
+                var win = new UpdatePromptWindow();
+                _promptWindow = win;
+                win.Closed += (_, _) => { if (ReferenceEquals(_promptWindow, win)) _promptWindow = null; };
+                win.Show();
+                win.Activate();
+            });
+        }
+        catch (Exception ex) { Config.Log(ex); }
     }
 
     public static void Stop()
@@ -523,5 +561,152 @@ public static class AutoUpdater
         if (maj < 0 || min < 0 || patch < 0 || rev < 0) return false;
         version = new Version(maj, min, patch, rev);
         return true;
+    }
+}
+
+sealed class UpdatePromptWindow : Window
+{
+    readonly TextBlock _statusText;
+    readonly Button _updateBtn;
+    readonly Button _laterBtn;
+    readonly Button _closeBtn;
+
+    public UpdatePromptWindow()
+    {
+        Title = "FancyEngine Update";
+        Width = 450;
+        SizeToContent = SizeToContent.Height;
+        WindowStyle = WindowStyle.None;
+        ResizeMode = ResizeMode.NoResize;
+        ShowInTaskbar = true;
+        Topmost = true;
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        Background = new SolidColorBrush(Color.FromRgb(0x14, 0x14, 0x1F));
+
+        SourceInitialized += (_, _) =>
+        {
+            Native.UseDarkTitleBar(this);
+            Native.RoundCorners(this);
+        };
+        MouseLeftButtonDown += (_, e) =>
+        {
+            if (e.ButtonState == MouseButtonState.Pressed)
+                try { DragMove(); } catch { }
+        };
+
+        var remoteVer = AutoUpdater.LatestFoundVersion != null
+            ? $"v{AutoUpdater.LatestFoundTag?.TrimStart('v', 'V')}"
+            : "Neu";
+
+        var badge = new Border
+        {
+            CornerRadius = new CornerRadius(7),
+            Padding = new Thickness(9, 4, 9, 4),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Background = new SolidColorBrush(Color.FromArgb(0x30, 0x7C, 0x5C, 0xFF)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x70, 0x7C, 0x5C, 0xFF)),
+            BorderThickness = new Thickness(1),
+            Child = new TextBlock
+            {
+                Text = "UPDATE VERFÜGBAR",
+                FontSize = 10.5,
+                FontWeight = FontWeights.Bold,
+                Foreground = new SolidColorBrush(Color.FromRgb(0xC4, 0xA8, 0xFF))
+            }
+        };
+
+        _closeBtn = new Button
+        {
+            Content = "\uE8BB",
+            Width = 30,
+            Height = 30,
+            FontSize = 11,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Top
+        };
+        _closeBtn.SetResourceReference(StyleProperty, "IconButton");
+        _closeBtn.Click += (_, _) => Close();
+
+        var topRow = new Grid { Margin = new Thickness(0, 0, 0, 12) };
+        topRow.Children.Add(badge);
+        topRow.Children.Add(_closeBtn);
+
+        var title = new TextBlock
+        {
+            Text = $"FancyEngine {remoteVer} ist verfügbar",
+            FontSize = 19,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = Brushes.White,
+            TextWrapping = TextWrapping.Wrap
+        };
+
+        var subtitle = new TextBlock
+        {
+            Text = $"Installiert: v{AutoUpdater.CurrentVersionText} → Neu: {remoteVer}\nMöchtest du das Update jetzt herunterladen und installieren?",
+            FontSize = 13,
+            Foreground = new SolidColorBrush(Color.FromRgb(0xB4, 0xB9, 0xC6)),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 6, 0, 0)
+        };
+
+        _statusText = new TextBlock
+        {
+            FontSize = 12,
+            Foreground = new SolidColorBrush(Color.FromRgb(0x88, 0xEA, 0xB0)),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 10, 0, 0),
+            Visibility = Visibility.Collapsed
+        };
+
+        _laterBtn = new Button { Content = "Später", Margin = new Thickness(0, 0, 10, 0) };
+        _laterBtn.SetResourceReference(StyleProperty, "FlatButton");
+        _laterBtn.Click += (_, _) => Close();
+
+        _updateBtn = new Button { Content = "Jetzt aktualisieren" };
+        _updateBtn.SetResourceReference(StyleProperty, "AccentButton");
+        _updateBtn.Click += (_, _) =>
+        {
+            _statusText.Visibility = Visibility.Visible;
+            _ = AutoUpdater.CheckAndUpdateAsync(autoInstall: true);
+            SyncStatus();
+        };
+
+        var buttons = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, 18, 0, 0),
+            Children = { _laterBtn, _updateBtn }
+        };
+
+        Content = new Border
+        {
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x2A, 255, 255, 255)),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(22, 18, 22, 20),
+            Child = new StackPanel
+            {
+                Children = { topRow, title, subtitle, _statusText, buttons }
+            }
+        };
+
+        AutoUpdater.StatusChanged += SyncStatus;
+        Closed += (_, _) => AutoUpdater.StatusChanged -= SyncStatus;
+    }
+
+    void SyncStatus()
+    {
+        if (AutoUpdater.IsBusy || AutoUpdater.LastCheckFailed)
+        {
+            _statusText.Visibility = Visibility.Visible;
+            _statusText.Text = AutoUpdater.Status;
+            _statusText.Foreground = AutoUpdater.LastCheckFailed
+                ? new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x6B))
+                : new SolidColorBrush(Color.FromRgb(0x88, 0xEA, 0xB0));
+        }
+        _updateBtn.IsEnabled = !AutoUpdater.IsBusy;
+        _updateBtn.Content = AutoUpdater.IsBusy ? "Aktualisiert …" : "Jetzt aktualisieren";
+        _laterBtn.IsEnabled = !AutoUpdater.IsBusy;
+        _closeBtn.IsEnabled = !AutoUpdater.IsBusy;
     }
 }

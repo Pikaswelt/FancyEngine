@@ -209,7 +209,7 @@ public partial class App : Application
         RgbEngine.Init();
         _workStarted = true;
         NotificationCenter.Apply();                         // eigene Benachrichtigungen
-        AutoUpdater.ScheduleAutoCheck();                    // 30 s nach Start automatisch auf GitHub-Updates prüfen
+        AutoUpdater.ScheduleAutoCheck();                    // prüft alle 20 s auf GitHub-Updates (einmaliges Popup pro Sitzung)
         if (!_booting) Native.TrimMemory();
     }
 
