@@ -1815,7 +1815,7 @@ public partial class SettingsWindow : Window
             (it.IsDirectlySupported || (_weIncludeScenePreviews && it.HasPreviewFallback)) &&
             (!_weSkipExisting || !it.AlreadyImported));
 
-        async void StartTransfer(IReadOnlyList<WallpaperEngineItem>? explicitTargets, bool applySettings)
+        async void StartTransfer(IReadOnlyList<WallpaperEngineItem>? explicitTargets, bool applySettings, bool? skipExistingOverride = null)
         {
             if (_weCts != null) return;
             _weCts = new System.Threading.CancellationTokenSource();
@@ -1830,7 +1830,7 @@ public partial class SettingsWindow : Window
 
             var opts = new WallpaperEngineImportOptions
             {
-                SkipExisting = _weSkipExisting,
+                SkipExisting = skipExistingOverride ?? _weSkipExisting,
                 IncludeScenePreviews = _weIncludeScenePreviews,
                 ApplySettingsAndActive = applySettings
             };
@@ -1873,7 +1873,10 @@ public partial class SettingsWindow : Window
                             finalResult.Errors.Add($"{finalResult.SkippedUnsupportedCount} Einträge sind proprietäre .pkg-Szenen oder Web-Wallpaper (keine Videos). Aktiviere „Vorschaubilder von Szenen / Web übernehmen“, um zumindest deren Vorschaubilder zu importieren.");
                     }
                     if (finalResult.SettingsApplied || finalResult.ImportedCount > 0)
+                    {
                         WallpaperEngine.Apply();
+                        WallpaperEngine.UpdateAudio();
+                    }
                 }
 
                 _weLastSummary = finalResult.Summary;
@@ -1926,6 +1929,9 @@ public partial class SettingsWindow : Window
             _weScan = WallpaperEngineImporter.Scan(_weCustomFolder);
             RefreshPage("weimport");
         });
+
+        var reconvertAllBtn = Btn("Alle neu konvertieren", () => StartTransfer(null, _weApplySettings, skipExistingOverride: false));
+        reconvertAllBtn.IsEnabled = _weCts == null;
 
         var pickFolderBtn = Btn("Ordner wählen …", () =>
         {
@@ -1984,7 +1990,7 @@ public partial class SettingsWindow : Window
                     TextWrapping = TextWrapping.Wrap,
                     Margin = new Thickness(0, 0, 0, 10)
                 },
-                Buttons(transferBtn, cancelBtn, rescanBtn, pickFolderBtn, openGalleryBtn),
+                Buttons(transferBtn, reconvertAllBtn, cancelBtn, rescanBtn, pickFolderBtn, openGalleryBtn),
                 weBarWrap,
                 weStatus
             }

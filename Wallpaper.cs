@@ -845,13 +845,14 @@ internal static class WallpaperAudioDucking
             _enum ??= new MMDeviceEnumerator();
             using var dev = _enum.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
             var sessions = dev.AudioSessionManager.Sessions;
-            uint myPid = (uint)Environment.ProcessId;
+            // Eigene Prozess-Hierarchie ausschließen (inkl. msedgewebview2.exe Audio-Service für Web-/Szenen-/WebM-Wallpaper!)
+            var ownPids = Native.GetOwnProcessTreePids();
             for (int i = 0; i < sessions.Count; i++)
             {
                 var ses = sessions[i];
                 if (ses.State != AudioSessionState.AudioSessionStateActive) continue;
                 uint pid = ses.GetProcessID;
-                if (pid == myPid || pid == 0) continue;
+                if (pid == 0 || ownPids.Contains(pid)) continue;
                 if (ses.SimpleAudioVolume.Mute) continue;
                 if (ses.AudioMeterInformation.MasterPeakValue > 0.002f) return true;
             }

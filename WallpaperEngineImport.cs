@@ -397,7 +397,7 @@ public static class WallpaperEngineImporter
 
             case WallpaperEngineItemKind.Scene:
                 progress?.Report((pct, $"Konvertiere Szene {idx}/{total}: {item.Title} …"));
-                return await SceneWallpaper.ImportSceneAsync(item.FolderPath, item.Title, item.RelativeFile, item.PreviewPath, ct, item.Id, item.PresetPropertiesJson);
+                return await SceneWallpaper.ImportSceneAsync(item.FolderPath, item.Title, item.RelativeFile, item.PreviewPath, ct, item.Id, item.PresetPropertiesJson, steamLibraries);
 
             case WallpaperEngineItemKind.Application:
                 progress?.Report((pct, $"Konvertiere App-Wallpaper {idx}/{total}: {item.Title} …"));
@@ -430,7 +430,7 @@ public static class WallpaperEngineImporter
                 }
                 // Fallback falls Basisprojekt nicht lokal installiert: Szene/Preview aus dem Preset-Ordner
                 if (File.Exists(Path.Combine(item.FolderPath, "scene.json")) || Directory.EnumerateFiles(item.FolderPath, "*.pkg").Any())
-                    return await SceneWallpaper.ImportSceneAsync(item.FolderPath, item.Title, item.RelativeFile, item.PreviewPath, ct, item.Id, item.PresetPropertiesJson);
+                    return await SceneWallpaper.ImportSceneAsync(item.FolderPath, item.Title, item.RelativeFile, item.PreviewPath, ct, item.Id, item.PresetPropertiesJson, steamLibraries);
                 if (!string.IsNullOrEmpty(item.PreviewPath) && File.Exists(item.PreviewPath))
                     return await ImportSingleItemAsync(item, true, ffmpegExe, steamLibraries, pct, idx, total, progress, result, ct);
                 return null;
@@ -730,6 +730,29 @@ public static class WallpaperEngineImporter
                     presetPropsJson = gp.GetRawText();
             }
 
+            // Expliziten Projekttyp aus project.json vor generischer Dateiendung respektieren
+            // (sonst werden Szenen mit Bild-/Video-Referenz fälschlich als statisches Bild eingestuft!)
+            if (kind == WallpaperEngineItemKind.Unsupported)
+            {
+                if (type == "scene" &&
+                    (File.Exists(Path.Combine(folder, "scene.json")) ||
+                     Directory.EnumerateFiles(folder, "*.pkg", SearchOption.AllDirectories).Any() ||
+                     Directory.EnumerateFiles(folder, "*.mpkg", SearchOption.AllDirectories).Any()))
+                {
+                    kind = WallpaperEngineItemKind.Scene;
+                    mediaPath ??= Directory.EnumerateFiles(folder, "*.pkg", SearchOption.AllDirectories).FirstOrDefault()
+                                  ?? Directory.EnumerateFiles(folder, "*.mpkg", SearchOption.AllDirectories).FirstOrDefault()
+                                  ?? Path.Combine(folder, "scene.json");
+                }
+                else if (type == "web")
+                {
+                    kind = WallpaperEngineItemKind.Web;
+                    mediaPath ??= File.Exists(Path.Combine(folder, "index.html"))
+                        ? Path.Combine(folder, "index.html")
+                        : Directory.EnumerateFiles(folder, "*.htm*", SearchOption.AllDirectories).FirstOrDefault() ?? jsonPath;
+                }
+            }
+
             if (kind == WallpaperEngineItemKind.Unsupported && mediaPath != null)
                 kind = ClassifyFile(mediaPath);
 
@@ -877,7 +900,10 @@ public static class WallpaperEngineImporter
                     if (u.TryGetProperty("audio", out var audio) && audio.ValueKind == JsonValueKind.Object)
                     {
                         if (TryGetBool(audio, "mute", out var m)) muted = m;
+                        else if (TryGetBool(audio, "audiomute", out var am)) muted = am;
                         if (TryGetDouble(audio, "volume", out var v)) volume = v > 1.0 ? v / 100.0 : v;
+                        else if (TryGetDouble(audio, "audiovolume", out var av)) volume = av > 1.0 ? av / 100.0 : av;
+                        if (!muted.HasValue && volume.HasValue && volume.Value > 0.01) muted = false;
                     }
                     if (u.TryGetProperty("playback", out var pb) && pb.ValueKind == JsonValueKind.Object)
                     {
@@ -924,8 +950,8 @@ public static class WallpaperEngineImporter
     // ---------- Existing Lookup ----------
     sealed class ExistingLookup
     {
-        public Dictionary<string, string> ByStem { get; } = new(StringComparer.OrdinalIgnoreCase);
-        public Dictionary<string, string> BySourceId { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, (string Path, bool UpToDate)> ByStem { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, (string Path, bool UpToDate)> BySourceId { get; } = new(StringComparer.OrdinalIgnoreCase);
     }
 
     static ExistingLookup BuildExistingLookup()
@@ -935,15 +961,17 @@ public static class WallpaperEngineImporter
         try
         {
             foreach (var f in Directory.EnumerateFiles(Config.WallpaperDir))
-                map.ByStem.TryAdd(Path.GetFileNameWithoutExtension(f), f);
+                map.ByStem.TryAdd(Path.GetFileNameWithoutExtension(f), (f, true));
             foreach (var d in Directory.EnumerateDirectories(Config.WallpaperDir))
             {
                 var mf = Path.Combine(d, SceneWallpaper.ManifestFileName);
                 if (!File.Exists(mf)) continue;
-                map.ByStem.TryAdd(Path.GetFileName(d), mf);
                 var m = WebWallpaperWindow.TryReadManifest(mf);
+                // Ältere Konvertierungen (z. B. v0.6.0 ohne WebGL2/TEXB0004/Audio-Fix) automatisch als Update markieren!
+                bool upToDate = m != null && m.ConverterVersion >= SceneWallpaper.CurrentConverterVersion;
+                map.ByStem.TryAdd(Path.GetFileName(d), (mf, upToDate));
                 if (!string.IsNullOrWhiteSpace(m?.SourceId))
-                    map.BySourceId.TryAdd(m.SourceId, mf);
+                    map.BySourceId.TryAdd(m.SourceId, (mf, upToDate));
             }
         }
         catch { }
@@ -954,22 +982,22 @@ public static class WallpaperEngineImporter
     {
         if (!string.IsNullOrWhiteSpace(item.Id) && lookup.BySourceId.TryGetValue(item.Id, out var byId))
         {
-            item.AlreadyImported = true;
-            item.ExistingTargetPath = byId;
+            item.AlreadyImported = byId.UpToDate;
+            item.ExistingTargetPath = byId.Path;
             return;
         }
         var baseName = BuildSafeFileStem(item);
         if (lookup.ByStem.TryGetValue(baseName, out var found))
         {
-            item.AlreadyImported = true;
-            item.ExistingTargetPath = found;
+            item.AlreadyImported = found.UpToDate;
+            item.ExistingTargetPath = found.Path;
             return;
         }
         var withId = $"{baseName} [{item.Id}]";
         if (lookup.ByStem.TryGetValue(withId, out found))
         {
-            item.AlreadyImported = true;
-            item.ExistingTargetPath = found;
+            item.AlreadyImported = found.UpToDate;
+            item.ExistingTargetPath = found.Path;
         }
     }
 

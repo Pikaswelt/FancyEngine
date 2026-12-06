@@ -27,6 +27,7 @@ public sealed class WebWallpaperManifest
     public string? Arguments { get; set; }    // optionale Start-Argumente für application
     public string? SourceId { get; set; }     // Steam Workshop ID / Projektordnername
     public string? UserPropertiesJson { get; set; } // Preset-/User-Property-Overrides
+    public int ConverterVersion { get; set; } = 1;  // Konverter-Generation (alt < aktuell -> automatisch neu konvertieren)
 }
 
 /// <summary>
@@ -58,6 +59,7 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
     bool _muted = true;
     double _volume = 0.65;
     string? _loadedTarget;
+    DateTime _loadedWriteUtc;
 
     static float[] BuildHann(int n)
     {
@@ -120,7 +122,7 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
         {
             Directory.CreateDirectory(UserDataDir);
             var opts = new CoreWebView2EnvironmentOptions(
-                "--autoplay-policy=no-user-gesture-required --disable-background-timer-throttling --enable-gpu-rasterization");
+                "--autoplay-policy=no-user-gesture-required --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-features=CalculateNativeWinOcclusion --enable-gpu-rasterization --ignore-gpu-blocklist");
             var env = await CoreWebView2Environment.CreateAsync(null, UserDataDir, opts);
             await _web.EnsureCoreWebView2Async(env);
 
@@ -154,9 +156,11 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
             };
 
             // Vollständige Wallpaper-Engine-Kompatibilitäts-Bridge (Audio-Spektrum, Maus-Parallax, Properties, Volume, Pause)
-            await core.AddScriptToExecuteOnDocumentCreatedAsync("""
-                window.__feVolume = 0.65;
-                window.__feMuted = true;
+            string initMuted = _muted ? "true" : "false";
+            string initVol = _volume.ToString("0.###", CultureInfo.InvariantCulture);
+            await core.AddScriptToExecuteOnDocumentCreatedAsync($$"""
+                window.__feVolume = {{initVol}};
+                window.__feMuted = {{initMuted}};
                 window.__feCursor = { nx: 0.5, ny: 0.5, x: 960, y: 540 };
                 window.__feAudioCbs = [];
                 window.__feApplyVolume = function(muted, vol) {
@@ -164,9 +168,29 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
                   window.__feVolume = Math.max(0, Math.min(1, Number(vol) || 0));
                   try {
                     document.querySelectorAll('audio, video').forEach(el => {
+                      const base = Number(el.dataset.baseVolume ?? 1);
                       el.muted = window.__feMuted;
-                      el.volume = window.__feVolume;
+                      el.volume = Math.max(0, Math.min(1, window.__feVolume * (isFinite(base) ? base : 1)));
+                      if (!window.__feMuted && el.paused && !el.ended && el.dataset.feManual !== '1') {
+                        el.play().catch(() => {});
+                      }
                     });
+                  } catch (e) {}
+                  try {
+                    if (typeof window.__feOnVolumeChange === 'function')
+                      window.__feOnVolumeChange(window.__feMuted, window.__feVolume);
+                  } catch (e) {}
+                };
+                window.__feResumeMedia = function() {
+                  try {
+                    document.querySelectorAll('video, audio').forEach(el => {
+                      if (el.paused && !el.ended && el.dataset.feManual !== '1') {
+                        el.play().catch(() => {});
+                      }
+                    });
+                  } catch (e) {}
+                  try {
+                    if (typeof window.__feOnResume === 'function') window.__feOnResume();
                   } catch (e) {}
                 };
                 window.__feMouseMove = function(nx, ny, x, y) {
@@ -192,6 +216,7 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
 
             core.NavigationCompleted += async (_, _) =>
             {
+                core.IsMuted = _muted;
                 await ApplyAudioJsAsync();
                 await PushProjectPropertiesAsync(_loadedTarget);
                 await UpdatePauseAsync();
@@ -228,10 +253,16 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
             return;
         }
 
-        if (!string.Equals(_loadedTarget, file, StringComparison.OrdinalIgnoreCase))
+        var writeUtc = File.Exists(file) ? File.GetLastWriteTimeUtc(file) : DateTime.MinValue;
+        if (!string.Equals(_loadedTarget, file, StringComparison.OrdinalIgnoreCase) || writeUtc != _loadedWriteUtc)
+        {
+            _loadedWriteUtc = writeUtc;
             NavigateTarget(file);
+        }
         else
+        {
             SetAudio(muted, volume);
+        }
     }
 
     public void SetAudio(bool muted, double volume)
@@ -511,11 +542,12 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
                 _web.CoreWebView2.Resume();
                 _web.CoreWebView2.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Normal;
                 _suspended = false;
+                _web.CoreWebView2.IsMuted = _muted;
                 await ApplyAudioJsAsync();
                 try
                 {
                     await _web.CoreWebView2.ExecuteScriptAsync(
-                        "try { if (window.wallpaperPropertyListener && window.wallpaperPropertyListener.setPaused) window.wallpaperPropertyListener.setPaused(false); } catch(e) {}");
+                        "try { window.__feResumeMedia && window.__feResumeMedia(); if (window.wallpaperPropertyListener && window.wallpaperPropertyListener.setPaused) window.wallpaperPropertyListener.setPaused(false); } catch(e) {}");
                 }
                 catch { }
                 _bridgeTimer.Start();

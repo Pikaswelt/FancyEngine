@@ -60,19 +60,21 @@ jobs:
         run: |
           SETUP_EXE="setup-out/FancyEngine-Setup-${VER}.exe"
           cat <<'EOF' > release-notes.md
-          ## FancyEngine v0.6.0
+          ## FancyEngine v0.6.1
 
           ### Neu & Verbessert
-          - **Discord Desktop-Widget:** Direkt auf dem Homescreen für schnelle Calls, DMs & Server-Kanäle – dauerhafter Login, automatische Mikrofon-/Kamera-Rechte, Schnell-Call-Favoriten (+ Pin), Kompakt-Modus, Immer-im-Vordergrund-Pin, Anti-Throttling für stabile WebRTC-Calls und automatische Prozess-Wiederherstellung.
-          - **Discord-Kompatibilität:** Titelleisten-Styling greift nicht mehr in rahmenlose Electron-Apps wie Discord ein (keine Glitches/Aussetzer mehr).
-          - **Wallpaper Engine Komplett-Konverter:** Unterstützt jetzt **alle** Typen – Video (MP4/WebM/MKV/MOV/AVI/OGV), animierte GIFs & WebP, Bilder, Web/HTML, **Scene** (`.pkg`, `.mpkg` & entpackte `defaultprojects`/`myprojects` mit vollständigem `.tex`-Decoder inkl. RGBA/DXT1/3/5/RG88/R8/LZ4/DDS/TGA/Spritesheets, Multi-Layer-Parallax, Partikeln, Effekten & Audio), **Presets** (Basis-Projekt + Overrides) sowie **Application-Wallpapers (`.exe`)**. Automatischer Hardware-WebVideo-Fallback bei nicht unterstützten Codecs.
-          - **100 % einstellbares Custom-Startmenü (Windows-Taste & Extra-Menü-Taste):** 5 Layouts (Vollbild, Zentriert, Links, Seitenleiste, Spotlight), eigene Größe, Farben, Transparenz, eigenes Hintergrundbild, Acryl/Glow/Rahmen, Kachelgröße & Listenansicht, Live-Rechner, Web-Suche, eigene Schnellzugriffe, angeheftete Apps, Power-Buttons sowie frei belegbare Extra-Menü-Taste inkl. Live-Tastenaufnahme.
-          - **Desktop-Verankerung („Fest im Desktop verankern“) repariert:** Funktioniert jetzt zuverlässig auf Windows 10, Windows 11 21H2–23H2 (`WorkerW`), Windows 11 24H2+ (`Progman` unter `SHELLDLL_DefView`) und Multi-Monitor-Setups – mit Live-Statusanzeige.
-          - **Auto-Updater repariert:** 3-stufige Update-Erkennung (`/releases/latest` ohne Cache + `releases.atom` ohne API-Limit + REST-Fallback), periodische 4-Stunden-Prüfung, UTF-8-Batch-Updater (`chcp 65001`) auch für Umlaute im Windows-Benutzernamen, robuste Retries und dynamische Versionsanzeige.
-          - **Performance & Bugfixes:** ~95 % weniger WinEvent-CPU-Wakeups, geschlossene Event-/Timer-/COM-Lecks (`MediaWidget`, `Taskbar`, `TaskbarHider`, `VolumeEngine`, `SettingsWindow`, `App`), eindeutige WebView2-Hosts pro Wallpaper, WASAPI-Audio-Reaktivität & Maus-Parallax.
+          - **Wallpaper Engine 1:1 Konverter & WebGL2-Szenen-Engine komplett überarbeitet:**
+            - **TEXB0004 Video-Texturen & Multi-Atlas-Spritesheets (`TEXS0001`–`TEXS0003`):** Dekodiert jetzt alle modernen Wallpaper-Engine-Szenenvideos (exakter V4-Header inkl. `conditionJson`), mehrseitige & rotierte GIF-Spritesheets (ohne Abschneiden von Frames!) sowie Flowmaps (`RG88`).
+            - **Echte GPU-WebGL2-Animationen:** Maskierte Shader-Effekte (`WaterFlow`/Flowmaps, `WaterWaves`, `WaterRipple`, `Shake`, `FoliageSway`, `Scroll`, `Pulse`, `Glow`, `GodRays`, `Fire`, `Clouds`, `HueShift`, `Chromatic`, `Glitch`/`VHS`, `Blur`, `Vignette`, `Audio`), Parent-Child-Hierarchie, Keyframe-Timeline-Animationen (`c0`/`c1`/`c2` Bezier), User-Property-Overrides, Alignment & vollwertige Partikel-Emitter inkl. gemeinsam genutzter `<wallpaper_engine>/assets/`.
+            - **WebView2-Animations-Fix:** Anti-Occlusion-Flags verhindern, dass Chromium animierte Szenen/Videos hinter den Desktop-Symbolen einfriert.
+            - **Automatisches Upgrade alter Konvertierungen:** Bereits in v0.6.0 konvertierte Szenen werden automatisch neu konvertiert (+ neuer Button „Alle neu konvertieren“).
+          - **Wallpaper-Musik & Sound-Wiedergabe repariert:**
+            - `WallpaperAudioDucking` ignoriert jetzt die gesamte eigene Prozess-Hierarchie inkl. `msedgewebview2.exe` (FancyEngine schaltet seine eigene Wallpaper-Musik nicht mehr selbst stumm!).
+            - Vollständiger Audio-Playlist-Manager pro Sound-Objekt (`loop`, `random`, `single`, kein Überlappen mehr) + automatischer Fallback-Scan für Sounddateien im `.pkg` + sofortiges Unmute & Resume.
+          - **Discord Homescreen-Fokus repariert:** Klick auf Discord im Homescreen/Dock/Startmenü holt ein bereits offenes, minimiertes oder im System-Tray liegendes Discord-Fenster zuverlässig in den Vordergrund.
 
           ### Download
-          - **`FancyEngine-Setup-0.6.0.exe`** – Empfohlener 1-Klick-Installer
+          - **`FancyEngine-Setup-0.6.1.exe`** – Empfohlener 1-Klick-Installer
           - **`FancyEngine-win-x64.zip`** – Portable / Auto-Updater-Archiv
           EOF
 

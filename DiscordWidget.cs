@@ -440,7 +440,9 @@ public sealed class DiscordWidget : WidgetWindow
             var deep = _currentUrl.StartsWith("https://discord.com/", StringComparison.OrdinalIgnoreCase)
                 ? "discord://discord.com/" + _currentUrl["https://discord.com/".Length..]
                 : "discord://-/channels/@me";
+            Native.AllowSetForegroundWindow(Native.ASFW_ANY);
             Process.Start(new ProcessStartInfo(deep) { UseShellExecute = true })?.Dispose();
+            Launch.TryFocusRunningApp("Discord");
         }
         catch
         {

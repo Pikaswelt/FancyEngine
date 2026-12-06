@@ -77,7 +77,11 @@ public static class Launch
     {
         try
         {
-            var t = Environment.ExpandEnvironmentVariables(target);
+            var t = Environment.ExpandEnvironmentVariables(target).Trim();
+            if (TryFocusSingleInstanceApp(t, args))
+                return;
+
+            Native.AllowSetForegroundWindow(Native.ASFW_ANY);
             var psi = t.StartsWith("shell:", StringComparison.OrdinalIgnoreCase)
                 ? new ProcessStartInfo("explorer.exe", $"\"{t}\"") { UseShellExecute = true }
                 : new ProcessStartInfo(t) { UseShellExecute = true, Arguments = args ?? "" };
@@ -94,6 +98,220 @@ public static class Launch
     {
         try { Process.Start(new ProcessStartInfo(exe, args) { CreateNoWindow = true, UseShellExecute = false })?.Dispose(); }
         catch (Exception ex) { Config.Log(ex); }
+    }
+
+    /// <summary>Holt eine bereits laufende App (auch minimiert oder im System-Tray) zuverlässig in den Vordergrund.</summary>
+    public static bool TryFocusRunningApp(string processName)
+    {
+        var hwnd = FindMainAppWindow(processName);
+        return hwnd != IntPtr.Zero && Native.BringToForeground(hwnd);
+    }
+
+    static bool TryFocusSingleInstanceApp(string target, string? args)
+    {
+        if (string.IsNullOrWhiteSpace(target) || IconLoader.IsWebUrl(target)) return false;
+        var procName = ResolveSingleInstanceProcess(target, args);
+        return !string.IsNullOrEmpty(procName) && TryFocusRunningApp(procName);
+    }
+
+    static string? ResolveSingleInstanceProcess(string target, string? args)
+    {
+        // 1) Squirrel AppsFolder-Einträge (z. B. shell:AppsFolder\com.squirrel.Discord.Discord)
+        const string squirrelPrefix = @"shell:AppsFolder\com.squirrel.";
+        if (target.StartsWith(squirrelPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            var parts = target[squirrelPrefix.Length..].Split('.', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length > 0) return parts[^1];
+        }
+
+        if (target.StartsWith("shell:", StringComparison.OrdinalIgnoreCase))
+            return MatchDiscordToken(target);
+
+        var ext = Path.GetExtension(target);
+        var stem = Path.GetFileNameWithoutExtension(target);
+
+        // 2) Direkt auf .exe (z. B. Discord.exe oder Squirrel Update.exe)
+        if (string.Equals(ext, ".exe", StringComparison.OrdinalIgnoreCase))
+        {
+            var exact = MatchExactDiscordName(stem);
+            if (exact != null) return exact;
+
+            if (string.Equals(stem, "Update", StringComparison.OrdinalIgnoreCase))
+            {
+                var fromArgs = ExtractProcessStartArg(args);
+                if (fromArgs != null) return fromArgs;
+                return MatchDiscordFolder(Path.GetDirectoryName(target));
+            }
+            return null;
+        }
+
+        // 3) Verknüpfung (.lnk) – fängt Discord.lnk sowie umbenannte Shortcuts auf Squirrel Update.exe ab
+        if (string.Equals(ext, ".lnk", StringComparison.OrdinalIgnoreCase))
+        {
+            var exact = MatchExactDiscordName(stem);
+            if (exact != null) return exact;
+
+            if (File.Exists(target))
+            {
+                var (lnkTarget, lnkArgs) = ReadShortcut(target);
+                if (!string.IsNullOrWhiteSpace(lnkTarget))
+                {
+                    var lnkStem = Path.GetFileNameWithoutExtension(lnkTarget);
+                    var lnkExact = MatchExactDiscordName(lnkStem);
+                    if (lnkExact != null) return lnkExact;
+
+                    if (string.Equals(lnkStem, "Update", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var fromArgs = ExtractProcessStartArg(lnkArgs);
+                        if (fromArgs != null) return fromArgs;
+                        return MatchDiscordFolder(Path.GetDirectoryName(lnkTarget));
+                    }
+                }
+            }
+        }
+
+        return null;
+    }
+
+    static string? MatchExactDiscordName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return null;
+        var n = name.Trim();
+        if (n.Equals("Discord", StringComparison.OrdinalIgnoreCase)) return "Discord";
+        if (n.Equals("DiscordPTB", StringComparison.OrdinalIgnoreCase) || n.Equals("Discord PTB", StringComparison.OrdinalIgnoreCase)) return "DiscordPTB";
+        if (n.Equals("DiscordCanary", StringComparison.OrdinalIgnoreCase) || n.Equals("Discord Canary", StringComparison.OrdinalIgnoreCase)) return "DiscordCanary";
+        return null;
+    }
+
+    static string? MatchDiscordFolder(string? dir)
+    {
+        if (string.IsNullOrWhiteSpace(dir)) return null;
+        return MatchExactDiscordName(Path.GetFileName(dir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)));
+    }
+
+    static string? MatchDiscordToken(string value)
+    {
+        if (value.Contains("DiscordCanary", StringComparison.OrdinalIgnoreCase)) return "DiscordCanary";
+        if (value.Contains("DiscordPTB", StringComparison.OrdinalIgnoreCase)) return "DiscordPTB";
+        if (value.Contains("Discord", StringComparison.OrdinalIgnoreCase)) return "Discord";
+        return null;
+    }
+
+    static string? ExtractProcessStartArg(string? args)
+    {
+        if (string.IsNullOrWhiteSpace(args)) return null;
+        const string marker = "--processStart";
+        int idx = args.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+        if (idx < 0) return null;
+        var rest = args[(idx + marker.Length)..].TrimStart();
+        if (rest.Length == 0) return null;
+        string token;
+        if (rest[0] == '"')
+        {
+            int end = rest.IndexOf('"', 1);
+            token = end > 1 ? rest[1..end] : rest[1..];
+        }
+        else
+        {
+            int end = rest.IndexOf(' ');
+            token = end > 0 ? rest[..end] : rest;
+        }
+        var name = Path.GetFileNameWithoutExtension(token.Trim());
+        return string.IsNullOrWhiteSpace(name) ? null : name;
+    }
+
+    static (string? TargetPath, string? Arguments) ReadShortcut(string lnkPath)
+    {
+        object? wsh = null;
+        object? sc = null;
+        try
+        {
+            var t = Type.GetTypeFromProgID("WScript.Shell");
+            if (t == null) return (null, null);
+            wsh = Activator.CreateInstance(t);
+            if (wsh == null) return (null, null);
+            dynamic shell = wsh;
+            dynamic shortcut = shell.CreateShortcut(lnkPath);
+            sc = shortcut;
+            return (shortcut.TargetPath as string, shortcut.Arguments as string);
+        }
+        catch { return (null, null); }
+        finally
+        {
+            if (sc != null) try { Marshal.FinalReleaseComObject(sc); } catch { }
+            if (wsh != null) try { Marshal.FinalReleaseComObject(wsh); } catch { }
+        }
+    }
+
+    static IntPtr FindMainAppWindow(string processName)
+    {
+        var pids = new HashSet<uint>();
+        Process[] procs;
+        try { procs = Process.GetProcessesByName(processName); }
+        catch { return IntPtr.Zero; }
+
+        foreach (var p in procs)
+        {
+            try { pids.Add((uint)p.Id); }
+            catch { }
+            finally { p.Dispose(); }
+        }
+        if (pids.Count == 0) return IntPtr.Zero;
+
+        IntPtr best = IntPtr.Zero;
+        int bestScore = int.MinValue;
+
+        Native.EnumWindows((h, _) =>
+        {
+            Native.GetWindowThreadProcessId(h, out uint pid);
+            if (!pids.Contains(pid)) return true;
+            if (Native.GetWindow(h, Native.GW_OWNER) != IntPtr.Zero) return true;
+            if ((Native.GetWindowLong(h, Native.GWL_EXSTYLE) & Native.WS_EX_TOOLWINDOW) != 0) return true;
+
+            int style = Native.GetWindowLong(h, Native.GWL_STYLE);
+            bool appStyle = (style & (Native.WS_THICKFRAME | Native.WS_MINIMIZEBOX | Native.WS_MAXIMIZEBOX)) != 0
+                            || (style & (Native.WS_CAPTION | Native.WS_SYSMENU)) == (Native.WS_CAPTION | Native.WS_SYSMENU);
+            if (!appStyle) return true;
+
+            int titleLen = Native.GetWindowTextLength(h);
+            if (titleLen <= 0) return true;
+            var sb = new System.Text.StringBuilder(titleLen + 1);
+            Native.GetWindowText(h, sb, sb.Capacity);
+            var title = sb.ToString().Trim();
+            if (title.Length == 0) return true;
+            if (title.Equals("Default IME", StringComparison.OrdinalIgnoreCase) ||
+                title.Equals("MSCTFIME UI", StringComparison.OrdinalIgnoreCase) ||
+                title.Contains("Updater", StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            bool visible = Native.IsWindowVisible(h);
+            bool iconic = Native.IsIconic(h);
+            int w = 0, height = 0;
+            if (Native.GetWindowRect(h, out var r))
+            {
+                w = r.right - r.left;
+                height = r.bottom - r.top;
+            }
+            if (!iconic && (w < 200 || height < 150)) return true;
+
+            int score = 0;
+            if (visible) score += 100;
+            if (title.Contains(processName, StringComparison.OrdinalIgnoreCase) ||
+                (processName.StartsWith("Discord", StringComparison.OrdinalIgnoreCase) &&
+                 title.Contains("Discord", StringComparison.OrdinalIgnoreCase)))
+                score += 50;
+            if (title.Contains("Popout", StringComparison.OrdinalIgnoreCase)) score -= 40;
+            if (iconic || (w >= 600 && height >= 400)) score += 20;
+
+            if (score > bestScore)
+            {
+                bestScore = score;
+                best = h;
+            }
+            return true;
+        }, IntPtr.Zero);
+
+        return best;
     }
 }
 
