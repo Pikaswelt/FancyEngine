@@ -1472,8 +1472,8 @@ public partial class SettingsWindow : Window
                         last = await SceneWallpaper.ImportSceneAsync(System.IO.Path.GetDirectoryName(f)!, title, System.IO.Path.GetFileName(f), null, System.Threading.CancellationToken.None);
                     else if (ext is ".html" or ".htm")
                         last = await SceneWallpaper.ImportWebAsync(f, title, System.IO.Path.GetFileName(f), null, System.Threading.CancellationToken.None);
-                    else if (ext is ".webm" or ".gif" or ".ogv")
-                        last = await SceneWallpaper.ImportWebVideoAsync(f, title, null, ext == ".gif", System.Threading.CancellationToken.None);
+                    else if (ext is ".webm" or ".ogv")
+                        last = await SceneWallpaper.ImportWebVideoAsync(f, title, null, false, System.Threading.CancellationToken.None);
                     else if (ext == ".zip")
                     {
                         var r = await WallpaperEngineImporter.ImportLinksAsync(f, null, null, System.Threading.CancellationToken.None);
@@ -1675,7 +1675,7 @@ public partial class SettingsWindow : Window
         {
             var d = new OpenFileDialog
             {
-                Filter = "Videos & Bilder|*.mp4;*.m4v;*.wmv;*.mov;*.avi;*.mkv;*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.jfif|Alle Dateien|*.*"
+                Filter = "Videos & Bilder|*.mp4;*.m4v;*.wmv;*.mov;*.avi;*.mkv;*.gif;*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.jfif|Alle Dateien|*.*"
             };
             if (d.ShowDialog(this) != true) return;
             try { _newScheduleFile = WallpaperEngine.Import(d.FileName); }
