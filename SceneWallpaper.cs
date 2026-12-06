@@ -24,7 +24,7 @@ namespace FancyEngine;
 ///   Shake, FoliageSway, Scroll, Pulse, Glow, GodRays, Fire, Clouds, Spin, Tint, HueShift, Chromatic,
 ///   Glitch/VHS, Vignette, Blur, Audio), vollwertiger Partikel-Emitter &amp; Audio-Playlists.
 /// </summary>
-public static class SceneWallpaper
+public static partial class SceneWallpaper
 {
     public const string ManifestFileName = "fancy.wallpaper.json";
     public const int CurrentConverterVersion = 8;
@@ -367,7 +367,7 @@ public static class SceneWallpaper
                 }
 
                 // 3) Visueller Fallback: Falls scene.json keine Ebenen aufgelöst hat, alle Projekt-Medien direkt extrahieren
-                if (sceneData.Layers.Count == 0)
+                if (sceneData.Layers.Count == 0 && sceneData.Meshes.Count == 0)
                 {
                     var fallbackVisuals = new List<(DecodedTex Dec, string Name, long Area)>();
                     foreach (var path in vfs.ProjectPaths)
@@ -454,7 +454,7 @@ public static class SceneWallpaper
             catch { }
         }
 
-        if (sceneData.Layers.Count == 0)
+        if (sceneData.Layers.Count == 0 && sceneData.Meshes.Count == 0)
         {
             var fallbackSrc = animGifRel ?? relPreview;
             if (!string.IsNullOrEmpty(fallbackSrc))
@@ -508,6 +508,7 @@ public static class SceneWallpaper
                 converterVersion = CurrentConverterVersion,
                 orthoW = sceneData.OrthoW,
                 orthoH = sceneData.OrthoH,
+                meshes = sceneData.Meshes.Select(m => new { m.Material, m.Texture }),
                 layers = sceneData.Layers.Select(l => new
                 {
                     l.Id, l.ZOrder, l.Name, l.Src, l.IsVideo, l.IsEffectLayer, l.Width, l.Height, l.HasPuppetMdl,
@@ -550,6 +551,8 @@ public static class SceneWallpaper
         public bool Bloom { get; set; } = false;
         public double BloomStrength { get; set; } = 1.5;
         public double BloomThreshold { get; set; } = 0.65;
+        public List<Mesh> Meshes { get; } = new();
+        public double[][]? Camera { get; set; }
         public List<SceneNodeSpec> Nodes { get; } = new();
         public List<SceneLayerSpec> Layers { get; } = new();
         public List<SceneParticleSpec> Particles { get; } = new();
@@ -1110,6 +1113,8 @@ public static class SceneWallpaper
                 }
 
                 // 4) Bild- / Video- / Solid- / Puppet- / Compose- & Postprocess-Effekt-Ebene
+                if (visible && ReadStringProp(obj, "model", userProps) is string model && model.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase))
+                    LoadMeshes(model, obj, root, userProps, vfs, material => ResolveModelToTexture(material, vfs, extractTex), data);
                 var imageRef = ReadStringProp(obj, "image", userProps);
                 if (string.IsNullOrWhiteSpace(imageRef)) continue;
 
@@ -2514,6 +2519,8 @@ public static class SceneWallpaper
 <script>
 (() => {
   const scene = __SCENE_JSON__;
+  __MODEL_RENDERER__
+  if (scene.meshes.length) renderModels(scene);
   const glCanvas = document.getElementById('gl');
   const uiCanvas = document.getElementById('ui');
   const uiCtx = uiCanvas.getContext('2d');
@@ -4354,7 +4361,7 @@ public static class SceneWallpaper
       }
       gl.bindFramebuffer(gl.FRAMEBUFFER, curTargetFbo);
       gl.viewport(0, 0, curTargetW, curTargetH);
-      if (needsSceneFbo) gl.clearColor(clearRgb[0], clearRgb[1], clearRgb[2], 1);
+      if (needsSceneFbo && !scene.meshes.length) gl.clearColor(clearRgb[0], clearRgb[1], clearRgb[2], 1);
       else gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
     }
@@ -4702,6 +4709,7 @@ public static class SceneWallpaper
 </html>
 """;
         return template
+            .Replace("__MODEL_RENDERER__", ModelRenderer)
             .Replace("__TITLE__", safeTitle)
             .Replace("__CLEAR__", data.ClearColor)
             .Replace("__SCENE_JSON__", dataJson);
