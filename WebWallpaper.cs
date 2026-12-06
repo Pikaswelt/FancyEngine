@@ -287,6 +287,7 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
     {
         if (!_ready || _web.CoreWebView2 == null) return;
         _loadedTarget = target;
+        _loadedWriteUtc = File.Exists(target) ? File.GetLastWriteTimeUtc(target) : DateTime.MinValue;
         _audioSubscribedByPage = false;
         var core = _web.CoreWebView2;
         core.IsMuted = _muted;
@@ -543,6 +544,11 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
                 _web.CoreWebView2.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Normal;
                 _suspended = false;
                 _web.CoreWebView2.IsMuted = _muted;
+                if (_audioSubscribedByPage && !AudioMonitor.Instance.IsActive)
+                {
+                    AudioMonitor.Instance.Start();
+                    _audioStartedByMe = true;
+                }
                 await ApplyAudioJsAsync();
                 try
                 {

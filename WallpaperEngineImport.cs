@@ -143,9 +143,9 @@ public static class WallpaperEngineImporter
         return c;
     }
 
-    public static WallpaperEngineScanResult Scan(string? customFolder = null)
+    public static WallpaperEngineScanResult Scan(string? customFolder = null, bool includeSteamLibraries = true)
     {
-        var libraries = DiscoverSteamLibraries();
+        var libraries = includeSteamLibraries ? DiscoverSteamLibraries() : new List<string>();
         var scanRoots = new List<(string Path, string Label)>();
         var seenRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -191,6 +191,7 @@ public static class WallpaperEngineImporter
             var directCfg = Path.Combine(customFolder, "config.json");
             if (File.Exists(directCfg)) configJsonPath = directCfg;
         }
+        if (libraries.Count == 0) libraries = DiscoverSteamLibraries();
 
         var existingLookup = BuildExistingLookup();
         var items = new List<WallpaperEngineItem>();
@@ -236,7 +237,7 @@ public static class WallpaperEngineImporter
                 }
                 toProcess.Add((item, false));
             }
-            else if (item.HasPreviewFallback)
+            else if (options.IncludeScenePreviews && item.HasPreviewFallback)
             {
                 if (options.SkipExisting && item.AlreadyImported)
                 {
@@ -429,7 +430,9 @@ public static class WallpaperEngineImporter
                     }
                 }
                 // Fallback falls Basisprojekt nicht lokal installiert: Szene/Preview aus dem Preset-Ordner
-                if (File.Exists(Path.Combine(item.FolderPath, "scene.json")) || Directory.EnumerateFiles(item.FolderPath, "*.pkg").Any())
+                if (File.Exists(Path.Combine(item.FolderPath, "scene.json")) ||
+                    Directory.EnumerateFiles(item.FolderPath, "*.pkg").Any() ||
+                    Directory.EnumerateFiles(item.FolderPath, "*.mpkg").Any())
                     return await SceneWallpaper.ImportSceneAsync(item.FolderPath, item.Title, item.RelativeFile, item.PreviewPath, ct, item.Id, item.PresetPropertiesJson, steamLibraries);
                 if (!string.IsNullOrEmpty(item.PreviewPath) && File.Exists(item.PreviewPath))
                     return await ImportSingleItemAsync(item, true, ffmpegExe, steamLibraries, pct, idx, total, progress, result, ct);
@@ -719,10 +722,10 @@ public static class WallpaperEngineImporter
             if (type == "preset" || root.TryGetProperty("preset", out _))
             {
                 kind = WallpaperEngineItemKind.Preset;
-                presetBaseRef = GetString(root, "file") ?? GetString(root, "workshopid");
+                presetBaseRef = GetString(root, "file") ?? GetStringOrNumber(root, "workshopid");
                 if (root.TryGetProperty("preset", out var pObj) && pObj.ValueKind == JsonValueKind.Object)
                 {
-                    presetBaseRef ??= GetString(pObj, "file") ?? GetString(pObj, "workshopid");
+                    presetBaseRef ??= GetString(pObj, "file") ?? GetStringOrNumber(pObj, "workshopid");
                     if (pObj.TryGetProperty("properties", out var pp) && pp.ValueKind == JsonValueKind.Object)
                         presetPropsJson = pp.GetRawText();
                 }
@@ -867,7 +870,7 @@ public static class WallpaperEngineImporter
     {
         try
         {
-            using var doc = JsonDocument.Parse(File.ReadAllText(configPath));
+            using var doc = JsonDocument.Parse(File.ReadAllText(configPath), new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
             var root = doc.RootElement;
 
             JsonElement? userNode = null;
@@ -1004,14 +1007,16 @@ public static class WallpaperEngineImporter
     static string BuildSafeFileStem(WallpaperEngineItem item)
     {
         var raw = string.IsNullOrWhiteSpace(item.Title) ? item.Id : item.Title;
-        var cleaned = SceneWallpaper.SanitizeDirName(raw);
-        if (string.IsNullOrWhiteSpace(cleaned)) cleaned = $"WE_{item.Id}";
-        return $"WE - {cleaned}";
+        return SceneWallpaper.SanitizeDirName($"WE - {raw}");
     }
 
     static string BuildTargetPath(WallpaperEngineItem item, string ext)
     {
         if (!ext.StartsWith('.')) ext = "." + ext;
+        if (!string.IsNullOrWhiteSpace(item.ExistingTargetPath) &&
+            string.Equals(Path.GetExtension(item.ExistingTargetPath), ext, StringComparison.OrdinalIgnoreCase) &&
+            item.ExistingTargetPath.StartsWith(Config.WallpaperDir, StringComparison.OrdinalIgnoreCase))
+            return item.ExistingTargetPath;
         var stem = BuildSafeFileStem(item);
         var path = Path.Combine(Config.WallpaperDir, stem + ext);
         if (File.Exists(path))
@@ -1021,8 +1026,10 @@ public static class WallpaperEngineImporter
 
     static bool MatchesActiveWallpaper(WallpaperEngineItem item, string normalizedActivePath)
     {
-        var normFolder = NormalizePath(item.FolderPath);
-        if (normFolder != null && normalizedActivePath.StartsWith(normFolder, StringComparison.OrdinalIgnoreCase))
+        var normFolder = NormalizePath(item.FolderPath)?.TrimEnd('\\');
+        if (!string.IsNullOrEmpty(normFolder) &&
+            (string.Equals(normalizedActivePath.TrimEnd('\\'), normFolder, StringComparison.OrdinalIgnoreCase) ||
+             normalizedActivePath.StartsWith(normFolder + "\\", StringComparison.OrdinalIgnoreCase)))
             return true;
         var normMedia = NormalizePath(item.MediaPath);
         return normMedia != null && string.Equals(normMedia, normalizedActivePath, StringComparison.OrdinalIgnoreCase);
@@ -1180,7 +1187,7 @@ public static class WallpaperEngineImporter
                     if (!string.IsNullOrWhiteSpace(downloadUrl))
                     {
                         progress?.Report((pct, $"Lade „{title}“ ({i + 1}/{tokens.Count}) …"));
-                        var saved = await DownloadUrlToLibraryAsync(downloadUrl, $"WE - {SceneWallpaper.SanitizeDirName(title)}", wsId, ct);
+                        var saved = await DownloadUrlToLibraryAsync(downloadUrl, title, wsId, ct);
                         if (saved != null)
                         {
                             result.ImportedCount++;
@@ -1210,7 +1217,7 @@ public static class WallpaperEngineImporter
                     progress?.Report((pct, $"Lade URL ({i + 1}/{tokens.Count}) …"));
                     var name = Path.GetFileNameWithoutExtension(uri.LocalPath);
                     if (string.IsNullOrWhiteSpace(name)) name = $"Download_{DateTime.Now:HHmmss}";
-                    var saved = await DownloadUrlToLibraryAsync(token, SceneWallpaper.SanitizeDirName(name), null, ct);
+                    var saved = await DownloadUrlToLibraryAsync(token, name, null, ct);
                     if (saved != null)
                     {
                         result.ImportedCount++;
@@ -1236,7 +1243,7 @@ public static class WallpaperEngineImporter
                         try
                         {
                             ZipFile.ExtractToDirectory(token, tempDir, overwriteFiles: true);
-                            var subScan = Scan(tempDir);
+                            var subScan = Scan(tempDir, includeSteamLibraries: false);
                             if (subScan.Items.Count > 0)
                             {
                                 var sub = await ImportItemsAsync(subScan.Items, null,
@@ -1283,7 +1290,7 @@ public static class WallpaperEngineImporter
                 // 5) Lokaler Ordner
                 if (Directory.Exists(token))
                 {
-                    var subScan = Scan(token);
+                    var subScan = Scan(token, includeSteamLibraries: false);
                     if (subScan.Items.Count > 0)
                     {
                         var sub = await ImportItemsAsync(subScan.Items, null,
@@ -1378,7 +1385,7 @@ public static class WallpaperEngineImporter
         return (null, null, null);
     }
 
-    static async Task<string?> DownloadUrlToLibraryAsync(string url, string safeStem, string? idSuffix, CancellationToken ct)
+    static async Task<string?> DownloadUrlToLibraryAsync(string url, string rawTitle, string? idSuffix, CancellationToken ct)
     {
         using var resp = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
         if (!resp.IsSuccessStatusCode) return null;
@@ -1403,11 +1410,13 @@ public static class WallpaperEngineImporter
             };
         }
 
+        var cleanTitle = string.IsNullOrWhiteSpace(rawTitle) ? "Wallpaper" : rawTitle.Trim();
+        var safeStem = SceneWallpaper.SanitizeDirName(cleanTitle.StartsWith("WE - ", StringComparison.OrdinalIgnoreCase) ? cleanTitle : $"WE - {cleanTitle}");
         var target = Path.Combine(Config.WallpaperDir, $"{safeStem}{ext}");
         if (File.Exists(target) && !string.IsNullOrEmpty(idSuffix))
-            target = Path.Combine(Config.WallpaperDir, $"{safeStem} [{idSuffix}]{ext}");
+            target = Path.Combine(Config.WallpaperDir, SceneWallpaper.SanitizeDirName($"{safeStem} [{idSuffix}]") + ext);
 
-        var tmp = target + ".part";
+        var tmp = Path.Combine(Path.GetTempPath(), $"FancyEngine-Dl-{Guid.NewGuid():N}{ext}");
         try
         {
             await using (var src = await resp.Content.ReadAsStreamAsync(ct))
@@ -1418,7 +1427,7 @@ public static class WallpaperEngineImporter
 
             if (ext is ".webm" or ".gif")
             {
-                var mf = await SceneWallpaper.ImportWebVideoAsync(tmp, safeStem, null, ext == ".gif", ct, idSuffix);
+                var mf = await SceneWallpaper.ImportWebVideoAsync(tmp, cleanTitle, null, ext == ".gif", ct, idSuffix);
                 return mf;
             }
             if (ext == ".zip")
@@ -1427,16 +1436,17 @@ public static class WallpaperEngineImporter
                 try
                 {
                     ZipFile.ExtractToDirectory(tmp, tempDir, overwriteFiles: true);
-                    var sub = Scan(tempDir);
+                    var sub = Scan(tempDir, includeSteamLibraries: false);
                     if (sub.Items.Count > 0)
                     {
-                        var res = await ImportItemsAsync([sub.Items[0]], null,
+                        await ImportItemsAsync([sub.Items[0]], null,
                             new WallpaperEngineImportOptions { SkipExisting = false, IncludeScenePreviews = true, ApplySettingsAndActive = false },
                             null, ct);
                         return sub.Items[0].ExistingTargetPath;
                     }
                 }
                 finally { try { Directory.Delete(tempDir, true); } catch { } }
+                return null;
             }
 
             File.Move(tmp, target, overwrite: true);
@@ -1450,6 +1460,14 @@ public static class WallpaperEngineImporter
 
     static string? GetString(JsonElement obj, string name) =>
         obj.TryGetProperty(name, out var el) && el.ValueKind == JsonValueKind.String ? el.GetString() : null;
+
+    static string? GetStringOrNumber(JsonElement obj, string name)
+    {
+        if (!obj.TryGetProperty(name, out var el)) return null;
+        if (el.ValueKind == JsonValueKind.String) return el.GetString();
+        if (el.ValueKind == JsonValueKind.Number) return el.GetRawText();
+        return null;
+    }
 
     static bool TryGetBool(JsonElement obj, string name, out bool value)
     {

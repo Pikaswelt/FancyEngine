@@ -1449,7 +1449,9 @@ public partial class SettingsWindow : Window
             try
             {
                 string manifest;
-                if (System.IO.Directory.EnumerateFiles(dir, "*.pkg").Any())
+                if (System.IO.File.Exists(System.IO.Path.Combine(dir, "scene.json")) ||
+                    System.IO.Directory.EnumerateFiles(dir, "*.pkg").Any() ||
+                    System.IO.Directory.EnumerateFiles(dir, "*.mpkg").Any())
                     manifest = await SceneWallpaper.ImportSceneAsync(dir, title, null, null, System.Threading.CancellationToken.None);
                 else
                     manifest = await SceneWallpaper.ImportWebAsync(dir, title, null, null, System.Threading.CancellationToken.None);
