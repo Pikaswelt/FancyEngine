@@ -16,7 +16,7 @@ public sealed record AppBackdropPreset(string Id, string Title, string Category,
 /// <summary>Verwaltet die mitgelieferten 2K Epic-App-Hintergründe der FancyEngine-App.</summary>
 public static class AppBackdrops
 {
-    public const string CurrentUpdateTag = "0.5.1";
+    public const string CurrentUpdateTag = "0.5.2";
     public const string DefaultFileName = "06_Cosmic_Obsidian_Eclipse.png";
 
     public static readonly AppBackdropPreset[] All =

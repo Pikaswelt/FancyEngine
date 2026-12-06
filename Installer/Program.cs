@@ -28,7 +28,7 @@ public static class Program
 
 sealed class SetupWindow : Window
 {
-    const string VersionText = "0.5.1";
+    const string VersionText = "0.5.2";
     readonly string _installDir = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "FancyEngine");
 
@@ -185,7 +185,7 @@ sealed class SetupWindow : Window
             }
         };
         _status.Text = alreadyInstalled
-            ? "Bestehende Installation erkannt – wird sauber auf v0.5.1 aktualisiert (Einstellungen bleiben erhalten)."
+            ? $"Bestehende Installation erkannt – wird sauber auf v{VersionText} aktualisiert (Einstellungen bleiben erhalten)."
             : "Bereit zur Installation – keine Adminrechte erforderlich.";
 
         Grid.SetRow(card, 1);
@@ -196,7 +196,7 @@ sealed class SetupWindow : Window
         _closeBtn.Margin = new Thickness(0, 0, 10, 0);
         _closeBtn.Click += (_, _) => { if (!_installing) Close(); };
 
-        _installBtn = MakeButton(alreadyInstalled ? "Auf v0.5.1 aktualisieren" : "Jetzt installieren", true);
+        _installBtn = MakeButton(alreadyInstalled ? $"Auf v{VersionText} aktualisieren" : "Jetzt installieren", true);
         _installBtn.Click += async (_, _) =>
         {
             if (_done) { Close(); return; }
@@ -283,7 +283,7 @@ sealed class SetupWindow : Window
                     try { Directory.Delete(oldStarters, true); } catch { }
                 }
 
-                SetProgress(30, "Entpacke FancyEngine v0.5.1 …");
+                SetProgress(30, $"Entpacke FancyEngine v{VersionText} …");
                 using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("FancyEngineSetup.payload.zip")
                     ?? throw new InvalidOperationException("Eingebettetes Installationspaket fehlt.");
                 using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
@@ -333,7 +333,7 @@ sealed class SetupWindow : Window
                     rk.SetValue("FancyEngine", $"\"{exePath}\"");
                 }
 
-                SetProgress(100, "✓ FancyEngine v0.5.1 wurde erfolgreich installiert!");
+                SetProgress(100, $"✓ FancyEngine v{VersionText} wurde erfolgreich installiert!");
 
                 if (launchAfter && File.Exists(exePath))
                 {

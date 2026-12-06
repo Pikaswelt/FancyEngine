@@ -3021,6 +3021,26 @@ public partial class SettingsWindow : Window
             Row("Windows-Taste öffnet FancyEngine-Start", "Kombinationen wie Win+E oder Win+D funktionieren weiterhin",
                 Toggle(s.WinKeyOpensLauncher, v => s.WinKeyOpensLauncher = v), "")));
 
+        // ---- Automatische Updates (GitHub) ----
+        p.Children.Add(Section("Updates (GitHub)"));
+        var updStatus = new TextBlock { FontSize = 12, Foreground = Subtle, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) };
+        Button? updBtn = null;
+        void SyncUpd()
+        {
+            updStatus.Text = $"Installiert: v{AutoUpdater.CurrentVersionText} · {AutoUpdater.Status}";
+            if (updBtn != null) updBtn.IsEnabled = !AutoUpdater.IsBusy;
+        }
+        updBtn = Btn("Jetzt prüfen & updaten", () => { _ = AutoUpdater.CheckAndUpdateAsync(autoInstall: true); SyncUpd(); }, accent: true);
+        SyncUpd();
+        AutoUpdater.StatusChanged += SyncUpd;
+        p.Unloaded += (_, _) => AutoUpdater.StatusChanged -= SyncUpd;
+
+        p.Children.Add(Card(
+            Row("Automatische Updates (GitHub)",
+                "Prüft 30 Sekunden nach dem Start automatisch auf neue Releases von Pikaswelt/FancyEngine und aktualisiert sich selbstständig",
+                Toggle(s.AutoUpdateEnabled, v => s.AutoUpdateEnabled = v), "\uE896", updStatus),
+            Row("Manuell prüfen", "Sucht sofort nach einer neuen Version auf GitHub und installiert sie bei Bedarf", updBtn, "\uE72C")));
+
         p.Children.Add(Section("Tastenkürzel"));
         p.Children.Add(Card(
             Row("Sperren", null, Kbd("Strg", "Alt", "L"), ""),
