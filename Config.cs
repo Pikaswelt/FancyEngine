@@ -58,6 +58,45 @@ public sealed class TaskbarAppearance
     };
 }
 
+/// <summary>Zeitplan-Eintrag für ein Hintergrundbild/Video in einem Datumszeitraum.</summary>
+public sealed class WallpaperScheduleEntry
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N")[..10];
+    public string Name { get; set; } = "";
+    public DateTime StartDate { get; set; } = DateTime.Today;
+    public DateTime EndDate { get; set; } = DateTime.Today;
+    /// <summary>Jedes Jahr am gleichen Datum wiederholen (z. B. 1.–3. Dezember).</summary>
+    public bool RepeatYearly { get; set; } = true;
+    public string File { get; set; } = "";
+    public bool Enabled { get; set; } = true;
+
+    public bool Matches(DateTime date)
+    {
+        if (!Enabled || string.IsNullOrWhiteSpace(File)) return false;
+        var d = date.Date;
+        if (!RepeatYearly)
+        {
+            var s = StartDate.Date;
+            var e = EndDate.Date;
+            if (e < s) (s, e) = (e, s);
+            return d >= s && d <= e;
+        }
+
+        int cur = d.Month * 100 + d.Day;
+        int start = StartDate.Month * 100 + StartDate.Day;
+        int end = EndDate.Month * 100 + EndDate.Day;
+        return start <= end ? (cur >= start && cur <= end) : (cur >= start || cur <= end);
+    }
+
+    public string DateRangeLabel()
+    {
+        var ci = System.Globalization.CultureInfo.GetCultureInfo("de-DE");
+        if (RepeatYearly)
+            return $"{StartDate.ToString("dd.MM.", ci)} – {EndDate.ToString("dd.MM.", ci)} (jährlich)";
+        return $"{StartDate.ToString("dd.MM.yyyy", ci)} – {EndDate.ToString("dd.MM.yyyy", ci)}";
+    }
+}
+
 /// <summary>Gemeinsame Einstellungen jedes Desktop-Widgets.</summary>
 public sealed class WidgetConfig
 {
@@ -76,6 +115,7 @@ public sealed class ShellSettings
     public string Title { get; set; } = "FancyEngine";
     public string Accent { get; set; } = "#38C6F4";
     public string Font { get; set; } = "Segoe UI";
+    public string? ActivePreset { get; set; }
 
     // Desktop-Widgets
     public Dictionary<string, WidgetConfig> Widgets { get; set; } = new();
@@ -102,8 +142,33 @@ public sealed class ShellSettings
     // Animierter Hintergrund
     public string? WallpaperFile { get; set; }
     public bool WallpaperMuted { get; set; } = true;
+    public double WallpaperVolume { get; set; } = 0.65;
+    public bool WallpaperAutoMuteOnAudio { get; set; } = true;
+    public string WallpaperYoutubeQuality { get; set; } = "1080";
     public bool WallpaperPauseWhenCovered { get; set; } = true;
     public bool WallpaperPauseOnBatterySaver { get; set; } = true;
+    public bool WallpaperRandomEnabled { get; set; }
+    /// <summary>Optionaler Ordner für zufällige Hintergründe (leer = FancyEngine-Bibliothek).</summary>
+    public string? WallpaperRandomFolder { get; set; }
+    /// <summary>Wechsel-Intervall in Minuten (0 = nur beim Start / manuell).</summary>
+    public int WallpaperRandomIntervalMinutes { get; set; }
+    public bool WallpaperScheduleEnabled { get; set; } = true;
+    public List<WallpaperScheduleEntry> WallpaperSchedules { get; set; } = new();
+
+    // PC-Beleuchtung (MSI Mystic Light HID)
+    public bool RgbEnabled { get; set; }
+    /// <summary>static, accent, gradient, breathing, rainbow, gaming, off</summary>
+    public string RgbMode { get; set; } = "gradient";
+    public string RgbColor1 { get; set; } = "#BF5AF2";
+    public string RgbColor2 { get; set; } = "#38C6F4";
+    /// <summary>custom, cyberpunk, sakura, ocean, sunset, aurora, fire, rainbow</summary>
+    public string RgbGradientPreset { get; set; } = "cyberpunk";
+    public double RgbBrightness { get; set; } = 0.85;
+    public double RgbSpeed { get; set; } = 1.0;
+    /// <summary>Schaltet beim Starten eines Vollbild-Spiels automatisch auf Live-Gaming-RGB um.</summary>
+    public bool RgbGamingAutoSwitch { get; set; } = true;
+    public double RgbGamingSmoothness { get; set; } = 0.25;
+    public double RgbGamingSaturation { get; set; } = 1.45;
 
     // Musik-Widget
     public bool MediaSpotifyOnly { get; set; } = true;
@@ -122,6 +187,10 @@ public sealed class ShellSettings
 
     // Start-Animation
     public bool BootAnimation { get; set; } = true;
+    /// <summary>"classic" = 1:1 Intro (Video oder Welle) mit Balken-Wipe rein &amp; raus · "stripe" = Streifen-Logo</summary>
+    public string BootStyle { get; set; } = "classic";
+    /// <summary>Dauer des Balken-Übergangs (Links->Rechts / Rechts->Links) in Sekunden (0,2 bis 2,0 s).</summary>
+    public double BootWipeSeconds { get; set; } = 0.72;
     /// <summary>Maximale Gesamtdauer des Intros in Sekunden (gilt auch für eigene Videos).</summary>
     public double BootMaxSeconds { get; set; } = 5;
     public string? BootVideoPath { get; set; }
@@ -132,10 +201,15 @@ public sealed class ShellSettings
     public string BootOverlayPosition { get; set; } = "center";
     public double BootOverlaySize { get; set; } = 48;
 
-    // Lautstärke
+    // Lautstärke & System-Sound-Booster (wie Sound Ultimate, für den ganzen PC)
     public bool VolumeKeepMax { get; set; }
     public bool VolumeKeepMicMax { get; set; }
     public bool VolumeKeepMicBoost { get; set; }
+    public bool SoundBoostEnabled { get; set; }
+    /// <summary>0 % (stumm) bis 600 % (+15,6 dB) zusätzlich zur Windows-Lautstärke.</summary>
+    public double SoundBoostPercent { get; set; } = 100;
+    /// <summary>Bass-Boost in dB (0 bis +12 dB bei 90 Hz).</summary>
+    public double SoundBassBoostDb { get; set; }
     public float BoostOutputDb { get; set; }
     public float BoostMicDb { get; set; }
     public bool BoostLoudness { get; set; }
@@ -145,6 +219,8 @@ public sealed class ShellSettings
     public bool LockOnResume { get; set; } = true;
     public int AutoLockMinutes { get; set; } = 10;
     public string? WallpaperPath { get; set; }
+    public bool LockVideoMuted { get; set; } = true;
+    public bool SyncWindowsLockScreen { get; set; } = true;
     public string? PinHash { get; set; }
     public string? PinSalt { get; set; }
     public int PinLength { get; set; }
@@ -280,6 +356,7 @@ public static class Config
         Current.DockItems ??= ShellSettings.DefaultDockItems();
         Current.Widgets ??= new();
         Current.DesktopApps ??= new();
+        Current.WallpaperSchedules ??= new();
         Current.TaskbarStates ??= TaskbarAppearance.Defaults();
         foreach (var (k, v) in TaskbarAppearance.Defaults())
             Current.TaskbarStates.TryAdd(k, v);
@@ -439,7 +516,7 @@ public static class Autostart
                     <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
                     <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
                     <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
-                    <Priority>4</Priority>
+                    <Priority>2</Priority>
                   </Settings>
                   <Actions Context="A"><Exec><Command>{esc(exe)}</Command><WorkingDirectory>{esc(System.IO.Path.GetDirectoryName(exe) ?? "")}</WorkingDirectory></Exec></Actions>
                 </Task>

@@ -20,6 +20,9 @@ public partial class LockWindow : Window
     readonly DispatcherTimer _backToClock = new() { Interval = TimeSpan.FromSeconds(30) };
     readonly DispatcherTimer _cooldownTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     bool _pinVisible, _allowClose, _busy;
+    readonly bool _previewMode;
+    readonly bool _hasVideo;
+    readonly System.Windows.Media.Effects.BlurEffect? _videoBlur;
     int _fails;
     DateTime _cooldownUntil;
 
@@ -27,25 +30,52 @@ public partial class LockWindow : Window
 
     static readonly Brush _dotStroke = Theme.Frozen(new SolidColorBrush(Color.FromArgb(0xB0, 0xFF, 0xFF, 0xFF)));
 
-    public LockWindow()
+    public LockWindow(bool previewMode = false)
     {
         InitializeComponent();
+        _previewMode = previewMode;
         var screen = WF.Screen.PrimaryScreen!.Bounds;
 
         var c = Theme.Accent;
         Fallback.Fill = Theme.Frozen(new LinearGradientBrush(Color.FromRgb((byte)(c.R / 3), (byte)(c.G / 3), (byte)(c.B / 3)), Colors.Black, 60));
-        WallpaperSharp.Source = WallpaperProvider.GetSharp(screen.Width);
-        if (WallpaperSharp.Source != null)
+
+        var mediaPath = WallpaperProvider.FindLockMediaPath();
+        if (mediaPath != null && WallpaperEngine.IsVideo(mediaPath))
         {
-            // Echter Weichzeichner auf dem scharfen Bild – kein Pixelraster wie beim hochskalierten Mini-Bild
-            WallpaperBlur.Source = WallpaperSharp.Source;
-            WallpaperBlur.Effect = new System.Windows.Media.Effects.BlurEffect { Radius = 60, KernelType = System.Windows.Media.Effects.KernelType.Gaussian, RenderingBias = System.Windows.Media.Effects.RenderingBias.Performance };
+            _hasVideo = true;
+            WallpaperSharp.Source = WallpaperProvider.GetSharp(screen.Width); // Standbild bis das erste Videobild da ist
+            _videoBlur = new System.Windows.Media.Effects.BlurEffect
+            {
+                Radius = 0,
+                KernelType = System.Windows.Media.Effects.KernelType.Gaussian,
+                RenderingBias = System.Windows.Media.Effects.RenderingBias.Performance
+            };
+            WallpaperVideo.Effect = _videoBlur;
+            WallpaperVideo.IsMuted = Config.Current.LockVideoMuted;
+            WallpaperVideo.Source = new Uri(mediaPath);
+            WallpaperVideo.Visibility = Visibility.Visible;
+            WallpaperVideo.MediaEnded += (_, _) => { WallpaperVideo.Position = TimeSpan.Zero; WallpaperVideo.Play(); };
+            WallpaperVideo.MediaFailed += (_, e) => Config.Log(e.ErrorException);
+            WallpaperVideo.Play();
         }
         else
         {
-            WallpaperBlur.Source = WallpaperProvider.GetBlurred((double)screen.Width / screen.Height);
-            WallpaperBlur.Opacity = 1;
+            WallpaperSharp.Source = WallpaperProvider.GetSharp(screen.Width);
+            if (WallpaperSharp.Source != null)
+            {
+                // Echter Weichzeichner auf dem scharfen Bild – kein Pixelraster wie beim hochskalierten Mini-Bild
+                WallpaperBlur.Source = WallpaperSharp.Source;
+                WallpaperBlur.Effect = new System.Windows.Media.Effects.BlurEffect { Radius = 60, KernelType = System.Windows.Media.Effects.KernelType.Gaussian, RenderingBias = System.Windows.Media.Effects.RenderingBias.Performance };
+            }
+            else
+            {
+                WallpaperBlur.Source = WallpaperProvider.GetBlurred((double)screen.Width / screen.Height);
+                WallpaperBlur.Opacity = 1;
+            }
         }
+
+        if (_previewMode)
+            HintText.Text = "Vorschau – Klicken oder Esc zum Schließen";
 
         var hi = Color.FromRgb((byte)Math.Min(255, c.R + 40), (byte)Math.Min(255, c.G + 40), (byte)Math.Min(255, c.B + 40));
         var lo = Color.FromRgb((byte)(c.R * 0.55), (byte)(c.G * 0.55), (byte)(c.B * 0.55));
@@ -75,13 +105,26 @@ public partial class LockWindow : Window
         };
         Deactivated += (_, _) =>
         {
-            if (!_allowClose)
+            if (!_allowClose && !_previewMode)
                 Dispatcher.BeginInvoke(() => { Topmost = true; Native.ForceForeground(this); }, DispatcherPriority.Background);
         };
-        Closing += (_, e) => { if (!_allowClose && !App.Exiting) e.Cancel = true; };
-        Closed += (_, _) => { _clock.Stop(); _backToClock.Stop(); _cooldownTimer.Stop(); };
+        Closing += (_, e) => { if (!_allowClose && !_previewMode && !App.Exiting) e.Cancel = true; };
+        Closed += (_, _) =>
+        {
+            _clock.Stop();
+            _backToClock.Stop();
+            _cooldownTimer.Stop();
+            if (_hasVideo)
+            {
+                try { WallpaperVideo.Stop(); WallpaperVideo.Close(); WallpaperVideo.Source = null; } catch { }
+            }
+        };
         PreviewKeyDown += OnKey;
-        MouseDown += (_, _) => ShowPin();
+        MouseDown += (_, _) =>
+        {
+            if (_previewMode) PreviewClose();
+            else ShowPin();
+        };
     }
 
     // ---------- Uhr ----------
@@ -120,9 +163,11 @@ public partial class LockWindow : Window
     void SetBackdrop(bool soft)
     {
         var d = TimeSpan.FromMilliseconds(soft ? 350 : 450);
-        if (WallpaperSharp.Source != null)
+        if (_hasVideo && _videoBlur != null)
+            _videoBlur.BeginAnimation(System.Windows.Media.Effects.BlurEffect.RadiusProperty, new DoubleAnimation(soft ? 42 : 0, d));
+        else if (WallpaperSharp.Source != null)
             WallpaperBlur.BeginAnimation(OpacityProperty, new DoubleAnimation(soft ? 1 : 0, d));
-        Dim.BeginAnimation(OpacityProperty, new DoubleAnimation(soft ? 0.32 : 0, d));
+        Dim.BeginAnimation(OpacityProperty, new DoubleAnimation(soft ? 0.36 : 0, d));
         Zoom(soft ? 1.04 : 1.0, soft ? 500 : 600);
     }
 
@@ -153,6 +198,11 @@ public partial class LockWindow : Window
     void OnKey(object sender, KeyEventArgs e)
     {
         e.Handled = true;
+        if (_previewMode)
+        {
+            PreviewClose();
+            return;
+        }
         int digit = e.Key switch
         {
             >= Key.D0 and <= Key.D9 => e.Key - Key.D0,

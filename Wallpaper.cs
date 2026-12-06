@@ -7,6 +7,8 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Interop;
 using System.Windows.Threading;
+using NAudio.CoreAudioApi;
+using NAudio.CoreAudioApi.Interfaces;
 using WF = System.Windows.Forms;
 
 namespace FancyEngine;
@@ -23,13 +25,196 @@ public static class WallpaperEngine
 
     static IVideoSurface? _window;
     static string? _applied;
+    static string? _randomPick;
+    static DispatcherTimer? _randomTimer;
+    static DispatcherTimer? _scheduleTimer;
+    static int _randomTimerMinutes = -1;
+    static bool _eventsHooked;
+
+    public static string? ActiveFile => _applied;
+    public static string ActiveSourceLabel { get; private set; } = "";
 
     public static bool IsVideo(string path) => VideoExt.Contains(Path.GetExtension(path).ToLowerInvariant());
     public static bool IsImage(string path) => ImageExt.Contains(Path.GetExtension(path).ToLowerInvariant());
 
+    public static WallpaperScheduleEntry? ActiveScheduleEntry(DateTime? forDate = null)
+    {
+        var s = Config.Current;
+        if (!s.WallpaperScheduleEnabled || s.WallpaperSchedules == null || s.WallpaperSchedules.Count == 0)
+            return null;
+        var today = (forDate ?? DateTime.Today).Date;
+        return s.WallpaperSchedules.FirstOrDefault(e => e.Matches(today) && File.Exists(e.File));
+    }
+
+    public static string RandomFolderPath()
+    {
+        var custom = Config.Current.WallpaperRandomFolder;
+        return !string.IsNullOrWhiteSpace(custom) && Directory.Exists(custom) ? custom : Config.WallpaperDir;
+    }
+
+    public static string[] RandomPool()
+    {
+        var dir = RandomFolderPath();
+        if (!Directory.Exists(dir)) return [];
+        try
+        {
+            return Directory.EnumerateFiles(dir)
+                .Where(f => IsVideo(f) || IsImage(f))
+                .ToArray();
+        }
+        catch (Exception ex) { Config.Log(ex); return []; }
+    }
+
+    static string? PickRandomFromPool(string[] pool, string? avoid = null)
+    {
+        if (pool.Length == 0) return null;
+        if (pool.Length == 1) return pool[0];
+        var candidates = avoid != null
+            ? pool.Where(f => !string.Equals(f, avoid, StringComparison.OrdinalIgnoreCase)).ToArray()
+            : pool;
+        if (candidates.Length == 0) candidates = pool;
+        return candidates[Random.Shared.Next(candidates.Length)];
+    }
+
+    /// <summary>Wählt sofort ein neues zufälliges Hintergrundbild/Video aus dem Ordner.</summary>
+    public static void NextRandom()
+    {
+        var pool = RandomPool();
+        var next = PickRandomFromPool(pool, _randomPick ?? _applied);
+        if (next == null) return;
+        _randomPick = next;
+        Apply();
+        RestartRandomTimer();
+    }
+
+    static string? ResolveFile()
+    {
+        var s = Config.Current;
+
+        var sched = ActiveScheduleEntry();
+        if (sched != null)
+        {
+            ActiveSourceLabel = string.IsNullOrWhiteSpace(sched.Name)
+                ? $"Zeitplan ({sched.DateRangeLabel()})"
+                : $"Zeitplan: {sched.Name}";
+            return sched.File;
+        }
+
+        if (s.WallpaperRandomEnabled)
+        {
+            var pool = RandomPool();
+            if (pool.Length > 0)
+            {
+                if (string.IsNullOrEmpty(_randomPick) ||
+                    !pool.Any(f => string.Equals(f, _randomPick, StringComparison.OrdinalIgnoreCase)))
+                {
+                    _randomPick = PickRandomFromPool(pool, _applied);
+                }
+                if (_randomPick != null)
+                {
+                    ActiveSourceLabel = "Zufall";
+                    return _randomPick;
+                }
+            }
+        }
+        else
+        {
+            _randomPick = null;
+        }
+
+        if (!string.IsNullOrWhiteSpace(s.WallpaperFile) && File.Exists(s.WallpaperFile))
+        {
+            ActiveSourceLabel = "Manuell";
+            return s.WallpaperFile;
+        }
+
+        ActiveSourceLabel = "";
+        return null;
+    }
+
+    static void SyncTimers()
+    {
+        if (!_eventsHooked)
+        {
+            _eventsHooked = true;
+            Microsoft.Win32.SystemEvents.TimeChanged += OnSystemTimeOrPower;
+            Microsoft.Win32.SystemEvents.PowerModeChanged += OnPowerModeChanged;
+        }
+
+        var s = Config.Current;
+        bool needSchedule = s.WallpaperScheduleEnabled && s.WallpaperSchedules.Any(e => e.Enabled);
+        if (needSchedule)
+        {
+            if (_scheduleTimer == null)
+            {
+                _scheduleTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMinutes(1) };
+                _scheduleTimer.Tick += (_, _) =>
+                {
+                    if (App.Exiting) return;
+                    var resolved = ResolveFile();
+                    if (!string.Equals(resolved, _applied, StringComparison.OrdinalIgnoreCase))
+                        Apply();
+                };
+            }
+            if (!_scheduleTimer.IsEnabled) _scheduleTimer.Start();
+        }
+        else
+        {
+            _scheduleTimer?.Stop();
+        }
+
+        int mins = s.WallpaperRandomEnabled ? Math.Max(0, s.WallpaperRandomIntervalMinutes) : 0;
+        if (mins > 0)
+        {
+            if (_randomTimer == null || _randomTimerMinutes != mins)
+            {
+                _randomTimer?.Stop();
+                _randomTimerMinutes = mins;
+                _randomTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMinutes(mins) };
+                _randomTimer.Tick += (_, _) =>
+                {
+                    if (App.Exiting || App.Current.IsLocked) return;
+                    if (ActiveScheduleEntry() != null) return;
+                    NextRandom();
+                };
+                _randomTimer.Start();
+            }
+            else if (!_randomTimer.IsEnabled)
+            {
+                _randomTimer.Start();
+            }
+        }
+        else
+        {
+            _randomTimer?.Stop();
+            _randomTimerMinutes = 0;
+        }
+    }
+
+    static void RestartRandomTimer()
+    {
+        if (_randomTimer != null && _randomTimer.IsEnabled)
+        {
+            _randomTimer.Stop();
+            _randomTimer.Start();
+        }
+    }
+
+    static void OnSystemTimeOrPower(object? sender, EventArgs e)
+    {
+        Application.Current?.Dispatcher.BeginInvoke(Apply);
+    }
+
+    static void OnPowerModeChanged(object? sender, Microsoft.Win32.PowerModeChangedEventArgs e)
+    {
+        if (e.Mode == Microsoft.Win32.PowerModes.Resume)
+            Application.Current?.Dispatcher.BeginInvoke(Apply);
+    }
+
     public static void Apply()
     {
-        var file = Config.Current.WallpaperFile;
+        SyncTimers();
+        var file = ResolveFile();
         if (string.IsNullOrWhiteSpace(file) || !File.Exists(file))
         {
             StopVideo();
@@ -40,11 +225,13 @@ public static class WallpaperEngine
         if (IsImage(file))
         {
             StopVideo();
-            if (_applied != file)
+            if (!string.Equals(_applied, file, StringComparison.OrdinalIgnoreCase))
             {
                 // SPI_SETDESKWALLPAPER, dauerhaft speichern + Änderung melden
                 Native.SystemParametersInfo(0x0014, 0, file, 0x01 | 0x02);
                 _applied = file;
+                if (Config.Current.SyncWindowsLockScreen && string.IsNullOrWhiteSpace(Config.Current.WallpaperPath))
+                    _ = WindowsLockScreen.ApplyAsync(file);
             }
             return;
         }
@@ -58,13 +245,34 @@ public static class WallpaperEngine
                 _window.Closed += OnWindowClosed;
                 if (_window is Window w) w.Show();
             }
-            _window.Play(file, Config.Current.WallpaperMuted);
+            bool changed = !string.Equals(_applied, file, StringComparison.OrdinalIgnoreCase);
+            _window.Play(file, EffectiveMuted(), Math.Clamp(Config.Current.WallpaperVolume, 0, 1));
             _applied = file;
+            WallpaperAudioDucking.Sync(hasVideo: true);
+            if (changed && Config.Current.SyncWindowsLockScreen && string.IsNullOrWhiteSpace(Config.Current.WallpaperPath))
+                _ = WindowsLockScreen.ApplyAsync(file);
         }
+    }
+
+    public static bool EffectiveMuted()
+    {
+        var s = Config.Current;
+        if (s.WallpaperMuted) return true;
+        if (s.WallpaperAutoMuteOnAudio && WallpaperAudioDucking.OtherAudioActive) return true;
+        return false;
+    }
+
+    /// <summary>Aktualisiert Lautstärke & Stummschaltung sofort, ohne das Video neu zu starten.</summary>
+    public static void UpdateAudio()
+    {
+        if (_window == null) return;
+        _window.SetAudio(EffectiveMuted(), Math.Clamp(Config.Current.WallpaperVolume, 0, 1));
+        WallpaperAudioDucking.Sync(hasVideo: true);
     }
 
     static void StopVideo()
     {
+        WallpaperAudioDucking.Sync(hasVideo: false);
         if (_window == null) return;
         var w = _window;
         _window = null;
@@ -82,7 +290,18 @@ public static class WallpaperEngine
         t.Start();
     }
 
-    public static void Shutdown() => StopVideo();
+    public static void Shutdown()
+    {
+        _randomTimer?.Stop();
+        _scheduleTimer?.Stop();
+        if (_eventsHooked)
+        {
+            _eventsHooked = false;
+            Microsoft.Win32.SystemEvents.TimeChanged -= OnSystemTimeOrPower;
+            Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+        }
+        StopVideo();
+    }
 
     /// <summary>Video-Fenster schließen; das nächste Apply baut es neu (z. B. eingebettet, sobald der Desktop da ist).</summary>
     public static void Reset()
@@ -158,6 +377,7 @@ public sealed class VideoWallpaperWindow : Window, IVideoSurface
             Native.AddExStyle(this, Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE);
             Native.ClearOwner(this);
             Native.PlaceOn(this, WF.Screen.PrimaryScreen!.Bounds, topmost: false);
+            DesktopLayer.LockZOrder(this, noActivate: true);
             DesktopLayer.Attach(this, bottom: true, embed: false);
         };
         Loaded += (_, _) => { Native.PlaceOn(this, WF.Screen.PrimaryScreen!.Bounds, topmost: false); DesktopLayer.Restack(); };
@@ -187,6 +407,7 @@ public sealed class VideoWallpaperWindow : Window, IVideoSurface
             Items =
             {
                 Item("Hintergrund ändern …", () => App.Current.OpenSettings(page: "wallpaper")),
+                Item("Zufälligen Hintergrund wechseln", () => WallpaperEngine.NextRandom()),
                 Item("Widgets anordnen", () => App.Current.SetEditMode(true)),
                 Item("FancyEngine-Einstellungen", () => App.Current.OpenSettings()),
                 new Separator(),
@@ -196,9 +417,10 @@ public sealed class VideoWallpaperWindow : Window, IVideoSurface
         };
     }
 
-    public void Play(string file, bool muted)
+    public void Play(string file, bool muted, double volume)
     {
         _video.IsMuted = muted;
+        _video.Volume = Math.Clamp(volume, 0, 1);
         var uri = new Uri(file);
         if (_video.Source != uri)
         {
@@ -207,6 +429,12 @@ public sealed class VideoWallpaperWindow : Window, IVideoSurface
         }
         if (!ShouldPause()) { _video.Play(); _paused = false; WallpaperPoster.CaptureLater(_video, file); }
         else { _video.Pause(); _paused = true; }
+    }
+
+    public void SetAudio(bool muted, double volume)
+    {
+        _video.IsMuted = muted;
+        _video.Volume = Math.Clamp(volume, 0, 1);
     }
 
     static bool ShouldPause()
@@ -375,9 +603,87 @@ public static class WallpaperPoster
 /// <summary>Video-Hintergrund als Fenster (eigenes Fenster oder eingebettet im Desktop).</summary>
 public interface IVideoSurface
 {
-    void Play(string file, bool muted);
+    void Play(string file, bool muted, double volume);
+    void SetAudio(bool muted, double volume);
     void Close();
     event EventHandler? Closed;
+}
+
+/// <summary>
+/// Erkennt, ob eine andere App (Spotify, Spiel, Browser) gerade Ton abspielt oder Vollbild aktiv ist,
+/// und schaltet den Video-Hintergrund-Ton automatisch stumm. Läuft nur, wenn Video-Ton aktiv ist.
+/// </summary>
+internal static class WallpaperAudioDucking
+{
+    static DispatcherTimer? _timer;
+    static MMDeviceEnumerator? _enum;
+    static long _lastOtherAudioTick;
+
+    public static bool OtherAudioActive { get; private set; }
+
+    public static void Sync(bool hasVideo)
+    {
+        var s = Config.Current;
+        bool need = hasVideo && !s.WallpaperMuted && s.WallpaperAutoMuteOnAudio;
+        if (!need)
+        {
+            _timer?.Stop();
+            if (OtherAudioActive)
+            {
+                OtherAudioActive = false;
+            }
+            return;
+        }
+
+        if (_timer == null)
+        {
+            _timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(500) };
+            _timer.Tick += (_, _) => Check();
+        }
+        if (!_timer.IsEnabled)
+        {
+            Check();
+            _timer.Start();
+        }
+    }
+
+    static void Check()
+    {
+        if (App.Exiting) { _timer?.Stop(); return; }
+        bool busy = DesktopLayer.ForegroundIsFullscreen() || DetectOtherAudioSession();
+        long now = Environment.TickCount64;
+        if (busy) _lastOtherAudioTick = now;
+
+        // 1,6 s Nachlauf, damit zwischen zwei Spotify-Songs nicht kurz der Wallpaper-Ton aufblitzt
+        bool active = busy || (now - _lastOtherAudioTick < 1600 && _lastOtherAudioTick != 0);
+        if (active != OtherAudioActive)
+        {
+            OtherAudioActive = active;
+            WallpaperEngine.UpdateAudio();
+        }
+    }
+
+    static bool DetectOtherAudioSession()
+    {
+        try
+        {
+            _enum ??= new MMDeviceEnumerator();
+            using var dev = _enum.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+            var sessions = dev.AudioSessionManager.Sessions;
+            uint myPid = (uint)Environment.ProcessId;
+            for (int i = 0; i < sessions.Count; i++)
+            {
+                var ses = sessions[i];
+                if (ses.State != AudioSessionState.AudioSessionStateActive) continue;
+                uint pid = ses.GetProcessID;
+                if (pid == myPid || pid == 0) continue;
+                if (ses.SimpleAudioVolume.Mute) continue;
+                if (ses.AudioMeterInformation.MasterPeakValue > 0.002f) return true;
+            }
+        }
+        catch { }
+        return false;
+    }
 }
 
 /// <summary>
@@ -429,9 +735,10 @@ public sealed class EmbeddedVideo : IVideoSurface
         catch (Exception ex) { Config.Log(ex); return null; }
     }
 
-    public void Play(string file, bool muted)
+    public void Play(string file, bool muted, double volume)
     {
         _video.IsMuted = muted;
+        _video.Volume = Math.Clamp(volume, 0, 1);
         var uri = new Uri(file);
         if (_video.Source != uri)
         {
@@ -439,6 +746,12 @@ public sealed class EmbeddedVideo : IVideoSurface
             _video.Source = uri;
         }
         UpdatePause(force: true);
+    }
+
+    public void SetAudio(bool muted, double volume)
+    {
+        _video.IsMuted = muted;
+        _video.Volume = Math.Clamp(volume, 0, 1);
     }
 
     static bool ShouldPause()

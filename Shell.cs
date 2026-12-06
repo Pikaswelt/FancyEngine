@@ -34,6 +34,36 @@ public static class Theme
         r["AccentColor"] = c;
         r["AccentBrush"] = Frozen(new SolidColorBrush(c));
         r["AccentSoftBrush"] = Frozen(new SolidColorBrush(Color.FromArgb(0x55, c.R, c.G, c.B)));
+
+        // Leuchtender Verlauf für Fortschritts- & Systembalken
+        var hi = Color.FromRgb(
+            (byte)Math.Min(255, c.R + (255 - c.R) * 0.42),
+            (byte)Math.Min(255, c.G + (255 - c.G) * 0.42),
+            (byte)Math.Min(255, c.B + (255 - c.B) * 0.42));
+        r["AccentBarBrush"] = Frozen(new LinearGradientBrush(c, hi, new Point(0, 0), new Point(1, 0)));
+
+        // Premium-Glas: dezenter Akzent-Schimmer oben links, tiefes dunkles Rauchglas darunter
+        byte r0 = (byte)(0x16 + c.R * 0.14);
+        byte g0 = (byte)(0x14 + c.G * 0.14);
+        byte b0 = (byte)(0x20 + c.B * 0.14);
+        byte r1 = (byte)(0x0F + c.R * 0.04);
+        byte g1 = (byte)(0x0E + c.G * 0.04);
+        byte b1 = (byte)(0x16 + c.B * 0.04);
+        r["CardGlassBrush"] = Frozen(new LinearGradientBrush(
+            new GradientStopCollection
+            {
+                new(Color.FromArgb(0xD8, r0, g0, b0), 0),
+                new(Color.FromArgb(0xCA, r1, g1, b1), 0.50),
+                new(Color.FromArgb(0xDC, 0x0A, 0x09, 0x11), 1),
+            }, new Point(0, 0), new Point(1, 1)));
+
+        r["CardEdgeBrush"] = Frozen(new LinearGradientBrush(
+            new GradientStopCollection
+            {
+                new(Color.FromArgb(0x88, (byte)Math.Min(255, 190 + c.R / 4), (byte)Math.Min(255, 190 + c.G / 4), (byte)Math.Min(255, 190 + c.B / 4)), 0),
+                new(Color.FromArgb(0x32, 0xFF, 0xFF, 0xFF), 0.35),
+                new(Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF), 1),
+            }, new Point(0, 0), new Point(1, 1)));
     }
 
     public static T Frozen<T>(T f) where T : Freezable { f.Freeze(); return f; }
@@ -66,13 +96,17 @@ public static class Launch
     }
 }
 
-/// <summary>Lädt scharfe Icons (auch für Store-Apps) über die Windows-Shell und cached sie.</summary>
+/// <summary>Lädt gestochen scharfe 256px-Icons (auch für Store-Apps) über die Windows-Shell mit sauberem Alpha-Kanal.</summary>
 public static class IconLoader
 {
     static readonly ConcurrentDictionary<string, ImageSource?> Cache = new();
 
-    public static ImageSource? Load(string target, int size) =>
-        Cache.GetOrAdd(size + "|" + target, _ => LoadCore(target, size, SIIGBF_ICONONLY));
+    public static ImageSource? Load(string target, int size)
+    {
+        // Immer mindestens 256px anfordern und einmal cachen -> gestochen scharfes Downscaling ohne Pixelkanten
+        int req = Math.Max(size, 256);
+        return Cache.GetOrAdd("i" + req + "|" + target, _ => LoadCore(target, req, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK));
+    }
 
     /// <summary>Vorschaubild (z. B. erstes Bild eines Videos) statt Icon.</summary>
     public static ImageSource? Thumbnail(string path, int size) =>
@@ -90,17 +124,20 @@ public static class IconLoader
             var iid = typeof(IShellItemImageFactory).GUID;
             SHCreateItemFromParsingName(path, IntPtr.Zero, ref iid, out var factory);
             int hr = factory.GetImage(new SIZE { cx = size, cy = size }, flags, out hbmp);
+            if (hr != 0 && (flags & SIIGBF_BIGGERSIZEOK) != 0)
+                hr = factory.GetImage(new SIZE { cx = size, cy = size }, flags & ~SIIGBF_BIGGERSIZEOK, out hbmp);
             Marshal.ReleaseComObject(factory);
-            return hr == 0 && hbmp != IntPtr.Zero ? FromHBitmap(hbmp) : null;
+            return hr == 0 && hbmp != IntPtr.Zero ? FromHBitmap(hbmp, isIcon: (flags & SIIGBF_ICONONLY) != 0) : null;
         }
         catch { return null; }
         finally { if (hbmp != IntPtr.Zero) DeleteObject(hbmp); }
     }
 
-    static BitmapSource? FromHBitmap(IntPtr hbmp)
+    static BitmapSource? FromHBitmap(IntPtr hbmp, bool isIcon)
     {
         if (GetObject(hbmp, Marshal.SizeOf<BITMAP>(), out var bm) == 0) return null;
         int w = bm.bmWidth, h = Math.Abs(bm.bmHeight);
+        if (w <= 0 || h <= 0) return null;
         var bi = new BITMAPINFOHEADER
         {
             biSize = (uint)Marshal.SizeOf<BITMAPINFOHEADER>(), biWidth = w, biHeight = -h, biPlanes = 1, biBitCount = 32
@@ -110,16 +147,103 @@ public static class IconLoader
         try { if (GetDIBits(dc, hbmp, 0, (uint)h, px, ref bi, 0) == 0) return null; }
         finally { ReleaseDC(IntPtr.Zero, dc); }
 
-        // Manche alten Icons haben keinen Alphakanal -> sonst unsichtbar
+        // Prüfen, ob ein Alphakanal existiert und ob die Pixel gerade (straight) statt premultiplied sind.
+        // Straight-BGRA in Pbgra32 erzeugt genau die pixeligen/ausgefransten Ecken bei App-Icons!
         bool hasAlpha = false;
-        for (int i = 3; i < px.Length; i += 4) if (px[i] != 0) { hasAlpha = true; break; }
-        if (!hasAlpha) for (int i = 3; i < px.Length; i += 4) px[i] = 255;
+        bool isStraightAlpha = false;
+        for (int i = 0; i < px.Length; i += 4)
+        {
+            byte a = px[i + 3];
+            if (a != 0) hasAlpha = true;
+            if (a > 0 && a < 255 && (px[i] > a || px[i + 1] > a || px[i + 2] > a))
+            {
+                isStraightAlpha = true;
+                break;
+            }
+        }
+
+        if (!hasAlpha)
+        {
+            for (int i = 3; i < px.Length; i += 4) px[i] = 255;
+        }
+        else if (isStraightAlpha)
+        {
+            // Sauberes Premultiply für butterweiche, artefaktfreie Anti-Aliasing-Kanten in WPF
+            for (int i = 0; i < px.Length; i += 4)
+            {
+                byte a = px[i + 3];
+                if (a == 255) continue;
+                if (a == 0) { px[i] = px[i + 1] = px[i + 2] = 0; continue; }
+                px[i] = (byte)((px[i] * a + 127) / 255);
+                px[i + 1] = (byte)((px[i + 1] * a + 127) / 255);
+                px[i + 2] = (byte)((px[i + 2] * a + 127) / 255);
+            }
+        }
+        else
+        {
+            // Auch bei bereits premultiplied Bitmaps: RGB darf nie größer als Alpha sein + tote 0-Alpha-Reste säubern
+            for (int i = 0; i < px.Length; i += 4)
+            {
+                byte a = px[i + 3];
+                if (a == 0) { px[i] = px[i + 1] = px[i + 2] = 0; }
+                else if (a < 255)
+                {
+                    if (px[i] > a) px[i] = a;
+                    if (px[i + 1] > a) px[i + 1] = a;
+                    if (px[i + 2] > a) px[i + 2] = a;
+                }
+            }
+        }
+
+        // Bei Icons mit übermäßigen transparenten Rändern (z. B. alte 48px-Icons im 256px-Feld) zentriert zuschneiden
+        if (isIcon && w >= 64 && h >= 64)
+        {
+            int minX = w, minY = h, maxX = -1, maxY = -1;
+            for (int y = 0; y < h; y++)
+            {
+                int row = y * w * 4;
+                for (int x = 0; x < w; x++)
+                {
+                    if (px[row + x * 4 + 3] > 6)
+                    {
+                        if (x < minX) minX = x;
+                        if (x > maxX) maxX = x;
+                        if (y < minY) minY = y;
+                        if (y > maxY) maxY = y;
+                    }
+                }
+            }
+            if (maxX >= minX && maxY >= minY)
+            {
+                int cw = maxX - minX + 1, ch = maxY - minY + 1;
+                int contentMax = Math.Max(cw, ch);
+                // Nur zuschneiden, wenn das Icon weniger als 78 % der Fläche nutzt (z. B. zentriertes Klein-Icon)
+                if (contentMax >= 16 && contentMax < w * 0.78)
+                {
+                    int pad = Math.Max(2, (int)(contentMax * 0.06));
+                    int side = Math.Min(Math.Max(w, h), contentMax + pad * 2);
+                    var cropped = new byte[side * side * 4];
+                    int dstX0 = (side - cw) / 2;
+                    int dstY0 = (side - ch) / 2;
+                    for (int y = 0; y < ch; y++)
+                    {
+                        int srcOff = ((minY + y) * w + minX) * 4;
+                        int dstOff = ((dstY0 + y) * side + dstX0) * 4;
+                        Buffer.BlockCopy(px, srcOff, cropped, dstOff, cw * 4);
+                    }
+                    var trimmed = BitmapSource.Create(side, side, 96, 96, PixelFormats.Pbgra32, null, cropped, side * 4);
+                    trimmed.Freeze();
+                    return trimmed;
+                }
+            }
+        }
 
         var src = BitmapSource.Create(w, h, 96, 96, PixelFormats.Pbgra32, null, px, w * 4);
         src.Freeze();
         return src;
     }
 
+    const int SIIGBF_BIGGERSIZEOK = 0x1;
     const int SIIGBF_ICONONLY = 0x4;
 
     [ComImport, Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -310,10 +434,30 @@ public static class WallpaperProvider
         catch (Exception ex) { Config.Log(ex); return null; }
     }
 
-    static string? FindPath()
+    /// <summary>Ermittelt Bild oder Video für den Sperrbildschirm (eigene Auswahl → aktueller Desktop-Hintergrund → Windows-Hintergrund).</summary>
+    public static string? FindLockMediaPath()
     {
         var custom = Config.Current.WallpaperPath;
         if (!string.IsNullOrWhiteSpace(custom) && File.Exists(custom)) return custom;
+        var active = WallpaperEngine.ActiveFile;
+        if (!string.IsNullOrWhiteSpace(active) && File.Exists(active)) return active;
+        return FindWindowsWallpaperPath();
+    }
+
+    static string? FindPath()
+    {
+        var path = FindLockMediaPath();
+        if (path == null) return null;
+        if (WallpaperEngine.IsVideo(path))
+        {
+            var poster = WallpaperPoster.PathFor(path);
+            return File.Exists(poster) ? poster : null;
+        }
+        return path;
+    }
+
+    static string? FindWindowsWallpaperPath()
+    {
         try
         {
             using var k = Registry.CurrentUser.OpenSubKey(@"Control Panel\Desktop");
@@ -323,5 +467,107 @@ public static class WallpaperProvider
         var transcoded = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
             @"Microsoft\Windows\Themes\TranscodedWallpaper");
         return File.Exists(transcoded) ? transcoded : null;
+    }
+}
+
+/// <summary>
+/// Setzt den echten Windows-Sperrbildschirm (Win+L) über die offizielle WinRT-API (ohne Adminrechte).
+/// Windows unterstützt auf dem System-Sperrbildschirm nur Standbilder – bei Videos wird automatisch ein Standbild erzeugt.
+/// </summary>
+public static class WindowsLockScreen
+{
+    static readonly string[] NativeLockExt = [".jpg", ".jpeg", ".png", ".bmp"];
+    static string? _lastAppliedSource;
+
+    public static string LastStatus { get; private set; } = "";
+    public static event Action? StatusChanged;
+
+    static void SetStatus(string text)
+    {
+        LastStatus = text;
+        Application.Current?.Dispatcher.BeginInvoke(() => StatusChanged?.Invoke());
+    }
+
+    public static async Task<bool> ApplyAsync(string? mediaPath, bool force = false)
+    {
+        if (!Config.Current.SyncWindowsLockScreen && !force) return false;
+        var source = !string.IsNullOrWhiteSpace(mediaPath) && File.Exists(mediaPath)
+            ? mediaPath
+            : WallpaperProvider.FindLockMediaPath();
+
+        if (string.IsNullOrWhiteSpace(source) || !File.Exists(source))
+        {
+            SetStatus("Kein Bild oder Video ausgewählt.");
+            return false;
+        }
+        if (!force && string.Equals(_lastAppliedSource, source, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        try
+        {
+            bool isVideo = WallpaperEngine.IsVideo(source);
+            string? imageFile = PrepareImageFile(source, isVideo);
+            if (string.IsNullOrWhiteSpace(imageFile) || !File.Exists(imageFile))
+            {
+                SetStatus("Konnte kein Standbild für den Windows-Sperrbildschirm erzeugen.");
+                return false;
+            }
+
+            var sf = await Windows.Storage.StorageFile.GetFileFromPathAsync(Path.GetFullPath(imageFile));
+            await Windows.System.UserProfile.LockScreen.SetImageFileAsync(sf);
+            _lastAppliedSource = source;
+            SetStatus(isVideo
+                ? $"✓ Windows-Sperrbildschirm gesetzt (Standbild aus Video: {Path.GetFileName(source)})"
+                : $"✓ Windows-Sperrbildschirm gesetzt ({Path.GetFileName(source)})");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Config.Log(ex);
+            SetStatus($"Fehler beim Setzen des Windows-Sperrbildschirms: {ex.Message}");
+            return false;
+        }
+    }
+
+    static string? PrepareImageFile(string source, bool isVideo)
+    {
+        var ext = Path.GetExtension(source).ToLowerInvariant();
+        if (!isVideo && NativeLockExt.Contains(ext))
+            return source;
+
+        var posterDir = Path.Combine(Config.WallpaperDir, ".poster");
+        Directory.CreateDirectory(posterDir);
+
+        if (isVideo)
+        {
+            var existingPoster = WallpaperPoster.PathFor(source);
+            if (File.Exists(existingPoster)) return existingPoster;
+
+            // Hochauflösendes Vorschaubild über die Windows-Shell extrahieren
+            var thumb = IconLoader.Thumbnail(source, 1920) as BitmapSource;
+            if (thumb == null) return null;
+            return SaveAsJpeg(thumb, existingPoster);
+        }
+
+        // Andere Bildformate (z. B. .webp, .jfif) nach JPG konvertieren
+        var fi = new FileInfo(source);
+        var converted = Path.Combine(posterDir, $"lock-{Path.GetFileNameWithoutExtension(source)}-{fi.Length:x}-{fi.LastWriteTimeUtc.Ticks:x}.jpg");
+        if (File.Exists(converted)) return converted;
+
+        var bmp = new BitmapImage();
+        bmp.BeginInit();
+        bmp.UriSource = new Uri(source);
+        bmp.CacheOption = BitmapCacheOption.OnLoad;
+        bmp.EndInit();
+        bmp.Freeze();
+        return SaveAsJpeg(bmp, converted);
+    }
+
+    static string SaveAsJpeg(BitmapSource src, string targetPath)
+    {
+        var enc = new JpegBitmapEncoder { QualityLevel = 92 };
+        enc.Frames.Add(BitmapFrame.Create(src));
+        using (var fs = File.Create(targetPath)) enc.Save(fs);
+        return targetPath;
     }
 }

@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
+using System.Windows.Media;
 using System.Windows.Threading;
 using WF = System.Windows.Forms;
 
@@ -14,14 +16,16 @@ namespace FancyEngine;
 public static class TaskbarHider
 {
     const int SW_HIDE = 0, SW_SHOWNA = 8;
-    static readonly TimeSpan HideDelay = TimeSpan.FromMilliseconds(250);
+    const uint SlideFlags = Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE | Native.SWP_NOOWNERZORDER | Native.SWP_NOSENDCHANGING;
+    const uint RestoreFlags = Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE | Native.SWP_NOOWNERZORDER;
+    static readonly TimeSpan HideDelay = TimeSpan.FromMilliseconds(180);
 
-    // Mausposition nur abfragen, solange eine Taskleiste versteckt ist (ein Aufruf pro Tick, kaum messbar)
-    static readonly DispatcherTimer Timer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(70) };
+    // Schnelle Rand-Erkennung (16 ms mit Input-Priorität -> kein spürbares Delay beim Berühren des Rands)
+    static readonly DispatcherTimer Timer = new(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(16) };
     static readonly Dictionary<IntPtr, bool> EmptyDesktop = new();
     static readonly Dictionary<IntPtr, DateTime> PeekUntil = new();
     static readonly HashSet<IntPtr> HiddenByUs = new();
-    static bool _running;
+    static bool _running, _renderingHooked;
 
     public static void Apply()
     {
@@ -30,7 +34,8 @@ public static class TaskbarHider
             if (!_running)
             {
                 _running = true;
-                Timer.Tick += (_, _) => Tick();
+                Timer.Tick -= OnTimerTick;
+                Timer.Tick += OnTimerTick;
                 DesktopLayer.WindowsChanged += Refresh;
                 AppDomain.CurrentDomain.ProcessExit += (_, _) => ShowAll();
             }
@@ -39,6 +44,8 @@ public static class TaskbarHider
         }
         else Stop();
     }
+
+    static void OnTimerTick(object? sender, EventArgs e) => Tick();
 
     public static void Stop()
     {
@@ -53,15 +60,20 @@ public static class TaskbarHider
     /// <summary>Taskleiste in jedem Fall wieder herstellen (Beenden, Sperren, Ausschalten).</summary>
     public static void ShowAll()
     {
+        StopRendering();
         foreach (var (tb, sl) in Slides.ToArray())
         {
-            sl.Timer.Stop();
             if (Native.IsWindow(tb) && Native.GetWindowRect(tb, out var r))
-                Native.SetWindowPos(tb, IntPtr.Zero, r.left, sl.Home, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE);
+                Native.SetWindowPos(tb, IntPtr.Zero, r.left, sl.Home, 0, 0, RestoreFlags);
         }
         Slides.Clear();
         foreach (var tb in HiddenByUs.ToArray())
-            if (Native.IsWindow(tb)) Native.ShowWindow(tb, SW_SHOWNA);
+        {
+            if (!Native.IsWindow(tb)) continue;
+            if (HomeTop.TryGetValue(tb, out var home) && Native.GetWindowRect(tb, out var r))
+                Native.SetWindowPos(tb, IntPtr.Zero, r.left, home, 0, 0, RestoreFlags);
+            Native.ShowWindow(tb, SW_SHOWNA);
+        }
         HiddenByUs.Clear();
     }
 
@@ -92,11 +104,11 @@ public static class TaskbarHider
                 anyEmpty = true;
                 var screen = WF.Screen.FromHandle(tb).Bounds;
                 bool onScreen = cur.x >= screen.Left && cur.x < screen.Right && cur.y >= screen.Top && cur.y < screen.Bottom;
-                bool atEdge = onScreen && cur.y >= screen.Bottom - 3;
-                bool overBar = onScreen && Native.GetWindowRect(tb, out var r) &&
-                               cur.x >= r.left - 6 && cur.x <= r.right + 6 && cur.y >= r.top - 10 && cur.y <= r.bottom + 6;
+                bool atEdge = onScreen && cur.y >= screen.Bottom - 4;
+                int barTop = HomeTop.TryGetValue(tb, out var ht) ? ht : (Native.GetWindowRect(tb, out var rr) ? rr.top : screen.Bottom - 48);
+                bool overBar = onScreen && cur.y >= barTop - 8;
                 bool peeking = PeekUntil.TryGetValue(tb, out var until) && now < until;
-                // Rand berührt -> ausklappen; über der Leiste bleiben -> offen lassen
+                // Rand berührt -> sofort ausklappen; über der Leiste bleiben -> offen lassen
                 if (atEdge || (peeking && overBar)) PeekUntil[tb] = until = now + HideDelay;
                 show |= now < until;
             }
@@ -107,103 +119,153 @@ public static class TaskbarHider
         else Timer.Stop();
     }
 
-    // ---------- Weiches Ein-/Ausfahren statt abruptem Verschwinden ----------
+    // ---------- VSync-synchronisiertes, butterweiches Ein-/Ausfahren (60–240 Hz) ----------
     sealed class Slide
     {
-        public DispatcherTimer Timer = null!;
-        public DateTime Start;
-        public TimeSpan Duration;
-        public int From, To, Home;
+        public long StartTicks;
+        public double DurationMs;
+        public int Left, From, To, Home, Height, LastY;
         public bool Show;
     }
 
     static readonly Dictionary<IntPtr, Slide> Slides = new();
+    static readonly Dictionary<IntPtr, int> HomeTop = new();
 
     static void SetVisible(IntPtr tb, bool show)
     {
         if (Slides.TryGetValue(tb, out var running))
         {
-            if (running.Show == show) return;           // fährt schon in die richtige Richtung
-            Begin(tb, show, running.Home, CurrentTop(tb));  // Richtung umkehren, ohne Sprung
+            if (running.Show == show) return; // fährt schon in die richtige Richtung
+            Begin(tb, show, running.Left, running.Home, running.Height, running.LastY); // nahtlos umkehren
             return;
         }
 
-        bool visible = Native.IsWindowVisible(tb);
-        if (show == visible) return;
+        bool hidden = HiddenByUs.Contains(tb) || !Native.IsWindowVisible(tb);
+        if (show != hidden) return;
 
         // Solange Sperrbildschirm oder Intro darüberliegen, sieht niemand die Bewegung -> sofort
+        bool hasRect = Native.GetWindowRect(tb, out var r);
         bool instant = Preview.Active || App.Current.IsCovered
-            || !Native.GetWindowRect(tb, out var r) || !IsBottomBar(tb, r);
+            || !hasRect || (!hidden && !IsBottomBar(tb, r));
         if (instant)
         {
-            if (show) { Native.ShowWindow(tb, SW_SHOWNA); HiddenByUs.Remove(tb); }
-            else { Native.ShowWindow(tb, SW_HIDE); HiddenByUs.Add(tb); }
+            if (show)
+            {
+                if (HomeTop.TryGetValue(tb, out var home) && Native.GetWindowRect(tb, out var rr))
+                    Native.SetWindowPos(tb, IntPtr.Zero, rr.left, home, 0, 0, RestoreFlags);
+                Native.ShowWindow(tb, SW_SHOWNA);
+                HiddenByUs.Remove(tb);
+            }
+            else
+            {
+                if (Native.GetWindowRect(tb, out var rr)) HomeTop[tb] = rr.top;
+                Native.ShowWindow(tb, SW_HIDE);
+                HiddenByUs.Add(tb);
+            }
             return;
         }
 
-        Native.GetWindowRect(tb, out r);
-        int h = r.bottom - r.top;
+        int h = Math.Max(32, r.bottom - r.top);
         if (show)
         {
-            // Liegt versteckt: unterhalb des Bildschirms einblenden und hochfahren
-            int home = HomeTop.TryGetValue(tb, out var hy) ? hy : r.top;
-            Native.SetWindowPos(tb, IntPtr.Zero, r.left, home + h, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE);
+            int home = HomeTop.TryGetValue(tb, out var hy) ? hy : (WF.Screen.FromHandle(tb).Bounds.Bottom - h);
+            int offscreen = home + h + 2;
+            // Erst unterhalb des Bildschirms positionieren (mit SWP_NOSENDCHANGING gegen Explorer-Snap), dann einblenden
+            Native.SetWindowPos(tb, IntPtr.Zero, r.left, offscreen, 0, 0, SlideFlags);
             Native.ShowWindow(tb, SW_SHOWNA);
             HiddenByUs.Remove(tb);
-            Begin(tb, true, home, home + h);
+            Begin(tb, true, r.left, home, h, offscreen);
         }
         else
         {
             HomeTop[tb] = r.top;
             HiddenByUs.Add(tb);
-            Begin(tb, false, r.top, r.top);
+            Begin(tb, false, r.left, r.top, h, r.top);
         }
     }
-
-    static readonly Dictionary<IntPtr, int> HomeTop = new();
 
     static bool IsBottomBar(IntPtr tb, Native.RECT r)
     {
         var screen = WF.Screen.FromHandle(tb).Bounds;
-        return r.bottom >= screen.Bottom - 2 && (r.right - r.left) > (r.bottom - r.top);
+        return r.bottom >= screen.Bottom - 4 && (r.right - r.left) > (r.bottom - r.top);
     }
 
-    static int CurrentTop(IntPtr tb) => Native.GetWindowRect(tb, out var r) ? r.top : 0;
-
-    static void Begin(IntPtr tb, bool show, int home, int fromTop)
+    static void Begin(IntPtr tb, bool show, int left, int home, int height, int fromTop)
     {
-        if (Slides.TryGetValue(tb, out var old)) old.Timer.Stop();
-        Native.GetWindowRect(tb, out var r);
-        int h = r.bottom - r.top;
-        var s = new Slide
+        int to = show ? home : home + height + 2;
+        double fullDist = Math.Max(1, height + 2);
+        double distRatio = Math.Clamp(Math.Abs(to - fromTop) / fullDist, 0.25, 1.0);
+        double baseMs = show ? 220.0 : 190.0;
+
+        Slides[tb] = new Slide
         {
-            Start = DateTime.UtcNow,
-            Duration = TimeSpan.FromMilliseconds(show ? 240 : 170),
-            From = fromTop, To = show ? home : home + h, Home = home, Show = show
+            StartTicks = Stopwatch.GetTimestamp(),
+            DurationMs = baseMs * distRatio,
+            Left = left,
+            From = fromTop,
+            To = to,
+            Home = home,
+            Height = height,
+            LastY = fromTop,
+            Show = show
         };
-        s.Timer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(8) };
-        s.Timer.Tick += (_, _) => Step(tb, s);
-        Slides[tb] = s;
-        s.Timer.Start();
+        EnsureRendering();
     }
 
-    static void Step(IntPtr tb, Slide s)
+    static void EnsureRendering()
     {
-        if (!Native.IsWindow(tb)) { s.Timer.Stop(); Slides.Remove(tb); return; }
-        double t = Math.Clamp((DateTime.UtcNow - s.Start) / s.Duration, 0, 1);
-        double k = 1 - Math.Pow(1 - t, 3);   // sofort losfahren, am Ende sanft abbremsen
-        int y = (int)Math.Round(s.From + (s.To - s.From) * k);
-        Native.GetWindowRect(tb, out var r);
-        Native.SetWindowPos(tb, IntPtr.Zero, r.left, y, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE);
-        if (t < 1) return;
+        if (_renderingHooked) return;
+        _renderingHooked = true;
+        CompositionTarget.Rendering += OnRenderFrame;
+    }
 
-        s.Timer.Stop();
-        Slides.Remove(tb);
-        if (!s.Show)
+    static void StopRendering()
+    {
+        if (!_renderingHooked) return;
+        _renderingHooked = false;
+        CompositionTarget.Rendering -= OnRenderFrame;
+    }
+
+    static void OnRenderFrame(object? sender, EventArgs e)
+    {
+        if (Slides.Count == 0) { StopRendering(); return; }
+
+        long now = Stopwatch.GetTimestamp();
+        double tickToMs = 1000.0 / Stopwatch.Frequency;
+
+        foreach (var (tb, s) in Slides.ToArray())
         {
-            Native.ShowWindow(tb, SW_HIDE);
-            Native.SetWindowPos(tb, IntPtr.Zero, r.left, s.Home, 0, 0, Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE);
+            if (!Native.IsWindow(tb)) { Slides.Remove(tb); continue; }
+
+            double elapsedMs = (now - s.StartTicks) * tickToMs;
+            double t = Math.Clamp(elapsedMs / s.DurationMs, 0, 1);
+            // Quartic Ease-Out: startet ohne Verzögerung und bremst extrem weich ab
+            double ease = 1 - Math.Pow(1 - t, 4);
+            int y = (int)Math.Round(s.From + (s.To - s.From) * ease);
+
+            if (y != s.LastY)
+            {
+                s.LastY = y;
+                Native.SetWindowPos(tb, IntPtr.Zero, s.Left, y, 0, 0, SlideFlags);
+            }
+
+            if (t >= 1)
+            {
+                Slides.Remove(tb);
+                if (s.Show)
+                {
+                    // Final sauber auf Home-Position einrasten
+                    Native.SetWindowPos(tb, IntPtr.Zero, s.Left, s.Home, 0, 0, RestoreFlags);
+                }
+                else
+                {
+                    Native.ShowWindow(tb, SW_HIDE);
+                    Native.SetWindowPos(tb, IntPtr.Zero, s.Left, s.Home, 0, 0, SlideFlags);
+                }
+            }
         }
+
+        if (Slides.Count == 0) StopRendering();
     }
 
     /// <summary>Startmenü, Suche, Infobereich, Kalender usw. offen -> Taskleiste gehört dazu.</summary>

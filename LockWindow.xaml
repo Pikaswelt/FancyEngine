@@ -6,10 +6,12 @@
   <Grid x:Name="Root" Opacity="0" ClipToBounds="True">
     <Rectangle x:Name="Fallback"/>
 
-    <!-- Hintergrund: scharf in der Uhr-Ansicht, weich in der PIN-Ansicht -->
+    <!-- Hintergrund: scharf in der Uhr-Ansicht, weich in der PIN-Ansicht (Bild oder Video) -->
     <Grid RenderTransformOrigin="0.5,0.5">
       <Grid.RenderTransform><ScaleTransform x:Name="WallScale" ScaleX="1.06" ScaleY="1.06"/></Grid.RenderTransform>
       <Image x:Name="WallpaperSharp" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality"/>
+      <MediaElement x:Name="WallpaperVideo" LoadedBehavior="Manual" UnloadedBehavior="Close"
+                    Stretch="UniformToFill" ScrubbingEnabled="False" IsMuted="True" Visibility="Collapsed"/>
       <Image x:Name="WallpaperBlur" Stretch="UniformToFill" Opacity="0" Margin="-90" RenderOptions.BitmapScalingMode="HighQuality"/>
     </Grid>
 
@@ -78,7 +80,7 @@
           </Border.Triggers>
           <StackPanel Orientation="Horizontal">
             <TextBlock Text="&#xE70E;" FontFamily="{StaticResource IconFont}" FontSize="12" Foreground="White" VerticalAlignment="Center" Margin="0,0,10,0"/>
-            <TextBlock Text="Klicken oder Taste drücken zum Entsperren" FontSize="13.5" Foreground="White" VerticalAlignment="Center"/>
+            <TextBlock x:Name="HintText" Text="Klicken oder Taste drücken zum Entsperren" FontSize="13.5" Foreground="White" VerticalAlignment="Center"/>
           </StackPanel>
         </Border>
       </Grid>

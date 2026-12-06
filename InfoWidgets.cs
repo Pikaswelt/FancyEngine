@@ -34,28 +34,35 @@ internal static class InfoCard
             new(Color.FromArgb(0x10, 0xFF, 0xFF, 0xFF), 1),
         }, new Point(0, 0), new Point(1, 1)));
 
-    public static readonly System.Windows.Media.Effects.DropShadowEffect CardShadow = MakeShadow(20, 5, 0.38);
+    public static readonly System.Windows.Media.Effects.DropShadowEffect CardShadow = MakeShadow(20, 4, 0.36);
 
     public static System.Windows.Media.Effects.DropShadowEffect MakeShadow(double blur, double depth, double opacity)
     {
         var s = new System.Windows.Media.Effects.DropShadowEffect
         {
             BlurRadius = blur, ShadowDepth = depth, Direction = 270, Opacity = opacity,
-            RenderingBias = System.Windows.Media.Effects.RenderingBias.Performance
+            RenderingBias = System.Windows.Media.Effects.RenderingBias.Quality
         };
         s.Freeze();
         return s;
     }
 
-    public static Border Make(UIElement child) => Glass(child, new Thickness(18, 14, 18, 14));
+    public static Border Make(UIElement child) => Glass(child, new Thickness(18, 15, 18, 15));
 
-    public static Border Glass(UIElement child, Thickness padding, double radius = 18) => new()
+    public static Border Glass(UIElement child, Thickness padding, double radius = 20)
     {
-        Margin = new Thickness(12), Padding = padding, CornerRadius = new CornerRadius(radius),
-        Background = GlassFill, BorderBrush = GlassEdge, BorderThickness = new Thickness(1),
-        Effect = CardShadow,
-        Child = child
-    };
+        var b = new Border
+        {
+            // Genug Außenabstand für weichen Gaussian-Blur (BlurRadius 20 + Depth 4), damit nie eine Kante sichtbar wird
+            Margin = new Thickness(32, 26, 32, 36), Padding = padding, CornerRadius = new CornerRadius(radius),
+            BorderThickness = new Thickness(1),
+            Effect = CardShadow,
+            Child = child
+        };
+        b.SetResourceReference(Border.BackgroundProperty, "CardGlassBrush");
+        b.SetResourceReference(Border.BorderBrushProperty, "CardEdgeBrush");
+        return b;
+    }
 
     public static TextBlock Caption() => new() { FontSize = 9.5, FontWeight = FontWeights.Bold, Foreground = Dim };
 }
@@ -228,12 +235,13 @@ public sealed class SystemWidget : WidgetWindow
     {
         var label = InfoCard.Caption();
         label.Text = Txt.Spaced(name);
-        var value = new TextBlock { FontSize = 12, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Right };
+        var value = new TextBlock { FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Right };
+        System.Windows.Documents.Typography.SetNumeralAlignment(value, FontNumeralAlignment.Tabular);
         var fill = new Border { Height = 5, CornerRadius = new CornerRadius(2.5), HorizontalAlignment = HorizontalAlignment.Left, Width = 0 };
-        fill.SetResourceReference(Border.BackgroundProperty, "AccentBrush");
+        fill.SetResourceReference(Border.BackgroundProperty, "AccentBarBrush");
         var top = new Grid { Children = { label, value } };
-        var bar = new Grid { Margin = new Thickness(0, 6, 0, 0), Children = { new Border { Height = 5, CornerRadius = new CornerRadius(2.5), Background = InfoCard.Faint }, fill } };
-        var row = new StackPanel { Width = BarWidth, Margin = new Thickness(0, 3, 0, 5), Children = { top, bar } };
+        var bar = new Grid { Margin = new Thickness(0, 7, 0, 0), Children = { new Border { Height = 5, CornerRadius = new CornerRadius(2.5), Background = InfoCard.Faint }, fill } };
+        var row = new StackPanel { Width = BarWidth, Margin = new Thickness(0, 4, 0, 6), Children = { top, bar } };
         return (value, fill, row);
     }
 

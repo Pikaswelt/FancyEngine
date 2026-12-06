@@ -26,10 +26,27 @@ public sealed class LabelWidget : WidgetWindow
         FontFamily = new FontFamily("Cascadia Mono, Consolas"),
         FontSize = 10.5,
         FontWeight = FontWeights.SemiBold,
-        Foreground = new SolidColorBrush(Color.FromArgb(0x99, 0xD0, 0xD0, 0xD8)),
+        Foreground = new SolidColorBrush(Color.FromArgb(0xD8, 0xF0, 0xF0, 0xF8)),
+        VerticalAlignment = VerticalAlignment.Center
     };
 
-    public LabelWidget() : base("label") => SetBody(new Border { Padding = new Thickness(6), Child = _text });
+    public LabelWidget() : base("label")
+    {
+        var dot = new Ellipse { Width = 6, Height = 6, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+        dot.SetResourceReference(Shape.FillProperty, "AccentBrush");
+        var pill = new Border
+        {
+            Margin = new Thickness(20, 16, 20, 22),
+            Padding = new Thickness(12, 6, 13, 6),
+            CornerRadius = new CornerRadius(12),
+            BorderThickness = new Thickness(1),
+            Effect = InfoCard.MakeShadow(14, 3, 0.34),
+            Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { dot, _text } }
+        };
+        pill.SetResourceReference(Border.BackgroundProperty, "CardGlassBrush");
+        pill.SetResourceReference(Border.BorderBrushProperty, "CardEdgeBrush");
+        SetBody(pill);
+    }
 
     public override void ApplyConfig()
     {
@@ -45,22 +62,26 @@ public sealed class LabelWidget : WidgetWindow
 // ======================================================================
 public sealed class ClockWidget : WidgetWindow
 {
-    readonly TextBlock _day = new() { FontSize = 15, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Right,
-        Foreground = new SolidColorBrush(Color.FromRgb(0xDA, 0xDA, 0xE0)) };
-    readonly TextBlock _time = new() { FontSize = 72, FontWeight = FontWeights.Light, HorizontalAlignment = HorizontalAlignment.Right,
-        Foreground = Brushes.White, Margin = new Thickness(0, -8, -4, -10) };
+    readonly TextBlock _day = new() { FontSize = 14, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Right,
+        Foreground = new SolidColorBrush(Color.FromArgb(0xE8, 0xEA, 0xEA, 0xF4)) };
+    readonly TextBlock _time = new() { FontSize = 76, FontWeight = FontWeights.Light, HorizontalAlignment = HorizontalAlignment.Right,
+        Foreground = Brushes.White, Margin = new Thickness(0, -10, -4, -10) };
     readonly TextBlock _date = new() { FontSize = 11, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Right,
-        Foreground = new SolidColorBrush(Color.FromRgb(0xA8, 0xA8, 0xB2)) };
+        Foreground = new SolidColorBrush(Color.FromArgb(0xB8, 0xD8, 0xDA, 0xE6)), Margin = new Thickness(0, 2, 0, 0) };
+    readonly Border _accentRule = new() { Width = 38, Height = 2.5, CornerRadius = new CornerRadius(1.25), HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 6, 1, 5) };
     readonly DispatcherTimer _timer = new();
 
     public ClockWidget() : base("clock")
     {
-        var panel = new StackPanel { Children = { _day, _time, _date } };
+        System.Windows.Documents.Typography.SetNumeralAlignment(_time, FontNumeralAlignment.Tabular);
+        _accentRule.SetResourceReference(Border.BackgroundProperty, "AccentBarBrush");
+        var panel = new StackPanel { Children = { _day, _time, _accentRule, _date } };
         SetBody(new Border
         {
-            Padding = new Thickness(8),
+            Margin = new Thickness(20, 14, 20, 20),
+            Padding = new Thickness(6, 4, 6, 6),
             Child = panel,
-            Effect = InfoCard.MakeShadow(10, 0, 0.45)
+            Effect = InfoCard.MakeShadow(16, 3, 0.45)
         });
         _timer.Tick += (_, _) => Tick();
         Closed += (_, _) => _timer.Stop();
@@ -103,8 +124,8 @@ public sealed class CalendarWidget : WidgetWindow
 
     public CalendarWidget() : base("calendar")
     {
-        for (int i = 0; i < 7; i++) _grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
-        SetBody(InfoCard.Glass(new StackPanel { Children = { _header, _grid } }, new Thickness(13, 12, 13, 11), radius: 14));
+        for (int i = 0; i < 7; i++) _grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
+        SetBody(InfoCard.Glass(new StackPanel { Children = { _header, _grid } }, new Thickness(15, 13, 15, 13), radius: 18));
         _midnight.Tick += (_, _) => Build();
         Closed += (_, _) => _midnight.Stop();
     }
@@ -120,7 +141,7 @@ public sealed class CalendarWidget : WidgetWindow
         var today = DateTime.Today;
         var font = Txt.Font;
         _header.FontFamily = font;
-        _header.Text = today.ToString("MMMM yyyy");
+        _header.Text = Txt.Spaced(today.ToString("MMMM yyyy").ToUpper());
         _grid.Children.Clear();
         _grid.RowDefinitions.Clear();
 
@@ -128,11 +149,12 @@ public sealed class CalendarWidget : WidgetWindow
         int offset = ((int)first.DayOfWeek + 6) % 7; // Montag = 0
         int days = DateTime.DaysInMonth(today.Year, today.Month);
         int rows = 1 + (offset + days + 6) / 7;
-        for (int r = 0; r < rows; r++) _grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(r == 0 ? 18 : 17) });
+        for (int r = 0; r < rows; r++) _grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(r == 0 ? 19 : 20) });
 
         string[] heads = ["M", "D", "M", "D", "F", "S", "S"];
-        var dim = new SolidColorBrush(Color.FromArgb(0x80, 0xFF, 0xFF, 0xFF));
-        for (int c = 0; c < 7; c++) Add(Cell(heads[c], 7.5, dim, font, FontWeights.SemiBold), 0, c);
+        var dim = Theme.Frozen(new SolidColorBrush(Color.FromArgb(0x88, 0xFF, 0xFF, 0xFF)));
+        var weekend = Theme.Frozen(new SolidColorBrush(Color.FromArgb(0xB8, 0xFF, 0xFF, 0xFF)));
+        for (int c = 0; c < 7; c++) Add(Cell(heads[c], 7.8, dim, font, FontWeights.Bold), 0, c);
 
         for (int d = 1; d <= days; d++)
         {
@@ -140,11 +162,13 @@ public sealed class CalendarWidget : WidgetWindow
             if (d == today.Day)
             {
                 var g = new Grid();
-                g.Children.Add(new Ellipse { Width = 16, Height = 16, Fill = (Brush)Application.Current.Resources["AccentBrush"] });
-                g.Children.Add(Cell(d.ToString(), 8.5, Brushes.White, font, FontWeights.Bold));
+                var pill = new Ellipse { Width = 19, Height = 19 };
+                pill.SetResourceReference(Shape.FillProperty, "AccentBrush");
+                g.Children.Add(pill);
+                g.Children.Add(Cell(d.ToString(), 8.8, Brushes.White, font, FontWeights.Bold));
                 Add(g, row, col);
             }
-            else Add(Cell(d.ToString(), 8.5, Brushes.White, font, FontWeights.SemiBold), row, col);
+            else Add(Cell(d.ToString(), 8.8, col >= 5 ? weekend : Brushes.White, font, FontWeights.Medium), row, col);
         }
 
         _midnight.Interval = today.AddDays(1) - DateTime.Now + TimeSpan.FromSeconds(1);
@@ -626,17 +650,19 @@ public sealed class DockWidget : WidgetWindow
         _start.Children.Add(startBtn);
         _start.Children.Add(new Rectangle { Width = 1, Margin = new Thickness(5, 8, 5, 8), Fill = new SolidColorBrush(Color.FromArgb(0x33, 255, 255, 255)) });
 
-        SetBody(new Border
+        var dockFrame = new Border
         {
-            Margin = new Thickness(12, 16, 12, 6), // Platz für die Vergrößerung beim Überfahren
-            Padding = new Thickness(7, 4, 7, 4),
-            CornerRadius = new CornerRadius(16),
-            Background = InfoCard.GlassFill,
-            BorderBrush = InfoCard.GlassEdge,
+            Margin = new Thickness(32, 28, 32, 36), // Platz für Vergrößerung beim Überfahren + weichen Schatten ohne Kante
+            Padding = new Thickness(9, 5, 9, 5),
+            CornerRadius = new CornerRadius(20),
             BorderThickness = new Thickness(1),
             Effect = InfoCard.CardShadow,
+            UseLayoutRounding = true,
             Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { _start, _items } }
-        });
+        };
+        dockFrame.SetResourceReference(Border.BackgroundProperty, "CardGlassBrush");
+        dockFrame.SetResourceReference(Border.BorderBrushProperty, "CardEdgeBrush");
+        SetBody(dockFrame);
     }
 
     public override void ApplyConfig()
@@ -646,7 +672,7 @@ public sealed class DockWidget : WidgetWindow
         var style = (Style)Application.Current.FindResource("DockButton");
         foreach (var item in Config.Current.DockItems.ToList())
         {
-            var b = new Button { Style = style, ToolTip = item.Name, Content = DockIcon(item, 34) };
+            var b = new Button { Style = style, ToolTip = item.Name, Content = DockIcon(item, 36, withShadow: true) };
             b.Click += (_, _) => Launch.Start(item.Path, item.Args);
             var unpin = new MenuItem { Header = "Vom Dock lösen" };
             unpin.Click += (_, _) => App.Current.UnpinFromDock(item);
@@ -658,12 +684,27 @@ public sealed class DockWidget : WidgetWindow
         base.ApplyConfig();
     }
 
-    public static FrameworkElement DockIcon(DockItem item, double size)
+    static readonly DropShadowEffect IconShadow = InfoCard.MakeShadow(9, 2, 0.42);
+
+    public static FrameworkElement DockIcon(DockItem item, double size, bool withShadow = false)
     {
-        var g = new Grid { Width = size, Height = size };
-        var icon = IconLoader.Load(item.Path, 64);
+        var g = new Grid { Width = size, Height = size, UseLayoutRounding = true, SnapsToDevicePixels = true };
+        var icon = IconLoader.Load(item.Path, 256);
         if (icon != null)
-            g.Children.Add(new Image { Source = icon, Width = size, Height = size, Stretch = Stretch.Uniform }.With(RenderOptions.SetBitmapScalingMode, BitmapScalingMode.HighQuality));
+        {
+            var img = new Image
+            {
+                Source = icon,
+                Width = size,
+                Height = size,
+                Stretch = Stretch.Uniform,
+                SnapsToDevicePixels = true,
+                UseLayoutRounding = true,
+                Effect = withShadow ? IconShadow : null
+            };
+            RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+            g.Children.Add(img);
+        }
         else
         {
             var b = new Border { CornerRadius = new CornerRadius(size * 0.26), Background = new SolidColorBrush(Color.FromArgb(0x40, 255, 255, 255)) };
@@ -687,16 +728,39 @@ public sealed class DockWidget : WidgetWindow
 public sealed class DesktopAppWidget : WidgetWindow
 {
     readonly DesktopApp _app;
-    readonly Border _box = new() { CornerRadius = new CornerRadius(10), Padding = new Thickness(6, 6, 6, 5), Background = Brushes.Transparent, BorderBrush = Brushes.Transparent, BorderThickness = new Thickness(1), Cursor = System.Windows.Input.Cursors.Hand };
-    static readonly Brush Hover = Theme.Frozen(new SolidColorBrush(Color.FromArgb(0x28, 255, 255, 255)));
-    static readonly Brush HoverEdge = Theme.Frozen(new SolidColorBrush(Color.FromArgb(0x36, 255, 255, 255)));
-    static readonly DropShadowEffect LabelShadow = InfoCard.MakeShadow(6, 0, 0.9);
+    readonly ScaleTransform _hoverScale = new(1, 1);
+    readonly Border _box = new()
+    {
+        CornerRadius = new CornerRadius(14),
+        Padding = new Thickness(7, 7, 7, 6),
+        Background = Brushes.Transparent,
+        BorderBrush = Brushes.Transparent,
+        BorderThickness = new Thickness(1),
+        Cursor = System.Windows.Input.Cursors.Hand,
+        RenderTransformOrigin = new Point(0.5, 0.5),
+        UseLayoutRounding = true
+    };
+    static readonly Brush Hover = Theme.Frozen(new SolidColorBrush(Color.FromArgb(0x32, 0x1A, 0x18, 0x26)));
+    static readonly Brush HoverEdge = Theme.Frozen(new SolidColorBrush(Color.FromArgb(0x48, 255, 255, 255)));
+    static readonly DropShadowEffect LabelShadow = InfoCard.MakeShadow(7, 1, 0.92);
 
     public DesktopAppWidget(DesktopApp app) : base("icon:" + app.Id)
     {
         _app = app;
-        _box.MouseEnter += (_, _) => { if (!App.Current.EditMode) { _box.Background = Hover; _box.BorderBrush = HoverEdge; } };
-        _box.MouseLeave += (_, _) => { _box.Background = Brushes.Transparent; _box.BorderBrush = Brushes.Transparent; };
+        _box.RenderTransform = _hoverScale;
+        _box.MouseEnter += (_, _) =>
+        {
+            if (App.Current.EditMode) return;
+            _box.Background = Hover;
+            _box.BorderBrush = HoverEdge;
+            AnimateScale(1.07);
+        };
+        _box.MouseLeave += (_, _) =>
+        {
+            _box.Background = Brushes.Transparent;
+            _box.BorderBrush = Brushes.Transparent;
+            AnimateScale(1.0);
+        };
         _box.MouseLeftButtonUp += (_, _) => { if (!App.Current.EditMode) Launch.Start(_app.Path); };
 
         var remove = new MenuItem { Header = "Vom Desktop entfernen" };
@@ -709,18 +773,26 @@ public sealed class DesktopAppWidget : WidgetWindow
         SetBody(_box);
     }
 
+    void AnimateScale(double to)
+    {
+        var ease = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut };
+        var a = new System.Windows.Media.Animation.DoubleAnimation(to, TimeSpan.FromMilliseconds(130)) { EasingFunction = ease };
+        _hoverScale.BeginAnimation(ScaleTransform.ScaleXProperty, a);
+        _hoverScale.BeginAnimation(ScaleTransform.ScaleYProperty, a);
+    }
+
     public override void ApplyConfig()
     {
         double size = Math.Clamp(Config.Current.DesktopIconSize, 24, 128);
         var item = new DockItem { Name = _app.Name, Path = _app.Path };
         var label = new TextBlock
         {
-            Text = _app.Name, Foreground = Brushes.White, FontSize = 11.5, FontFamily = Txt.Font,
+            Text = _app.Name, Foreground = Brushes.White, FontSize = 11.5, FontWeight = FontWeights.Medium, FontFamily = Txt.Font,
             TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis,
-            MaxHeight = 32, Width = Math.Max(72, size + 26), Margin = new Thickness(0, 5, 0, 0),
+            MaxHeight = 32, Width = Math.Max(74, size + 28), Margin = new Thickness(0, 6, 0, 0),
             Effect = LabelShadow
         };
-        var icon = DockWidget.DockIcon(item, size);
+        var icon = DockWidget.DockIcon(item, size, withShadow: true);
         icon.HorizontalAlignment = HorizontalAlignment.Center;
         _box.Child = new StackPanel { Children = { icon, label } };
         _box.ToolTip = _app.Path;

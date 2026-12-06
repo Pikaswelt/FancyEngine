@@ -79,12 +79,10 @@ public partial class App : Application
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
         DispatcherUnhandledException += (_, ex) => { Config.Log(ex.Exception); ex.Handled = true; };
 
-        Config.Load();
+        // Config wurde bereits in Program.Main früh geladen (für RAM-Cache-Prefetch)
+        if (Config.Current.Version == 0) Config.Load();
         Theme.Apply(Config.Current.Accent);
         TraceBegin();
-        // Beim Windows-Start starten zig Autostart-Apps gleichzeitig. Bis Intro und Desktop stehen,
-        // bekommt FancyEngine Vorrang – danach wieder normal (StartWork).
-        try { System.Diagnostics.Process.GetCurrentProcess().PriorityClass = System.Diagnostics.ProcessPriorityClass.AboveNormal; } catch { }
 
         _kb = new KeyboardHook();
         _kb.WinKeyTapped += () => Dispatcher.BeginInvoke(ToggleLauncher);
@@ -205,6 +203,7 @@ public partial class App : Application
         System.Threading.Tasks.Task.Run(Autostart.Upgrade); // Autostart ohne Windows-Startverzögerung
         try { System.Diagnostics.Process.GetCurrentProcess().PriorityClass = System.Diagnostics.ProcessPriorityClass.Normal; } catch { }
         WallpaperEngine.Apply();
+        RgbEngine.Init();
         _workStarted = true;
         NotificationCenter.Apply();                         // eigene Benachrichtigungen
         if (!_booting) Native.TrimMemory();
@@ -274,6 +273,7 @@ public partial class App : Application
         if (_workStarted) NotificationCenter.Apply();
 
         VolumeEngine.Apply();
+        RgbEngine.Apply();
 
         if (s.AutoLockMinutes > 0 && Config.HasPin) _idleTimer.Start();
         else _idleTimer.Stop();
@@ -380,6 +380,15 @@ public partial class App : Application
         _kb.Update();
     }
 
+    /// <summary>Zeigt eine unverbindliche Vorschau des Sperrbildschirms (auch ohne PIN).</summary>
+    public void PreviewLockScreen()
+    {
+        if (_lock != null || _booting) return;
+        var w = new LockWindow(previewMode: true);
+        w.Show();
+        Native.ForceForeground(w);
+    }
+
     void OnUnlocked()
     {
         _kb!.BlockSystemKeys = false;
@@ -433,18 +442,36 @@ public partial class App : Application
     public void WarmBoot()
     {
         if (_boot != null || !Config.Current.BootAnimation) return;
+        if (string.Equals(Config.Current.BootStyle, "stripe", StringComparison.OrdinalIgnoreCase)) return; // Streifen-Intro ist immer sofort bereit
         Boot().Prepare();
     }
 
     /// <summary>Wärmt das Intro schon nach dem Start vor, damit es später ohne Verzögerung kommt.</summary>
     public void WarmBootLater() => Dispatcher.BeginInvoke(WarmBoot, DispatcherPriority.ApplicationIdle);
 
-    /// <summary>Spielt die Start-Animation sofort ab (vorgewärmt: ohne jede Wartezeit).</summary>
+    /// <summary>Spielt die Start-Animation sofort ab (Streifen-Logo, Wellen-Intro oder eigenes Video).</summary>
     public void PlayBoot(Action? then)
     {
         if (IsLocked || _booting) return;
         _booting = true;
         _bootThen = then;
+
+        if (string.Equals(Config.Current.BootStyle, "stripe", StringComparison.OrdinalIgnoreCase))
+        {
+            var stripe = new StripeIntroWindow();
+            stripe.Done += () =>
+            {
+                _booting = false;
+                WallpaperEngine.Apply();
+                if (_deferred) { _deferred = false; StartWork(); }
+                var t = _bootThen;
+                _bootThen = null;
+                t?.Invoke();
+            };
+            stripe.Play();
+            return;
+        }
+
         Boot().Play();
     }
 
@@ -567,6 +594,8 @@ public partial class App : Application
     {
         var menu = new WF.ContextMenuStrip();
         menu.Items.Add("Einstellungen", null, (_, _) => OpenSettings());
+        menu.Items.Add("PC-Beleuchtung (RGB)", null, (_, _) => OpenSettings(page: "rgb"));
+        menu.Items.Add("Lautstärke & Sound-Booster", null, (_, _) => OpenSettings(page: "volume"));
         _editItem = new WF.ToolStripMenuItem("Widgets anordnen", null, (_, _) => SetEditMode(!EditMode));
         menu.Items.Add(_editItem);
         menu.Items.Add("Startmenü öffnen   (Strg+Alt+Leertaste)", null, (_, _) => ToggleLauncher());
@@ -593,7 +622,7 @@ public partial class App : Application
             g.FillEllipse(brush, 1, 1, 30, 30);
             using var font = new SD.Font("Segoe UI", 17, SD.FontStyle.Bold, SD.GraphicsUnit.Pixel);
             using var fmt = new SD.StringFormat { Alignment = SD.StringAlignment.Center, LineAlignment = SD.StringAlignment.Center };
-            g.DrawString("N", font, SD.Brushes.White, new SD.RectangleF(0, 1, 32, 32), fmt);
+            g.DrawString("F", font, SD.Brushes.White, new SD.RectangleF(0, 1, 32, 32), fmt);
         }
         IntPtr h = bmp.GetHicon();
         var old = _tray.Icon;
@@ -620,6 +649,7 @@ public partial class App : Application
         Exiting = true;
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         AudioMonitor.Instance.Stop();
+        RgbEngine.Shutdown();
         NotificationCenter.Stop();
         TaskbarHider.Stop();          // Taskleiste wieder einblenden
         TitlebarEngine.Stop();        // Titelleisten wieder normal

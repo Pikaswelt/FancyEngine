@@ -29,7 +29,7 @@ public sealed class CountdownWidget : WidgetWindow
 
     readonly Border _card = new()
     {
-        Width = CardWidth, Height = CardHeight, Margin = new Thickness(12), CornerRadius = new CornerRadius(20),
+        Width = CardWidth, Height = CardHeight, Margin = new Thickness(32, 26, 32, 36), CornerRadius = new CornerRadius(20),
         BorderBrush = InfoCard.GlassEdge, BorderThickness = new Thickness(1), ClipToBounds = true,
         Effect = InfoCard.CardShadow,
     };
@@ -50,6 +50,7 @@ public sealed class CountdownWidget : WidgetWindow
         for (int i = 0; i < 4; i++)
         {
             var v = new TextBlock { FontSize = 26, FontWeight = FontWeights.Light, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center };
+            System.Windows.Documents.Typography.SetNumeralAlignment(v, FontNumeralAlignment.Tabular);
             var l = new TextBlock { FontSize = 8.5, FontWeight = FontWeights.Bold, Foreground = InfoCard.Dim, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, -2, 0, 0) };
             l.Text = Txt.Spaced(labels[i]);
             _cells[i] = (v, l);
@@ -61,6 +62,7 @@ public sealed class CountdownWidget : WidgetWindow
                 Child = new StackPanel { Children = { v, l } }
             });
         }
+        _card.SetResourceReference(Border.BorderBrushProperty, "CardEdgeBrush");
         _chip.Child = _chipText;
         _chip.SetResourceReference(Border.BackgroundProperty, "AccentSoftBrush");
 

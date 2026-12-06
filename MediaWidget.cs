@@ -17,15 +17,36 @@ namespace FancyEngine;
 /// </summary>
 public sealed class MediaWidget : WidgetWindow
 {
-    static readonly Brush Dim = Theme.Frozen(new SolidColorBrush(Color.FromArgb(0xA0, 0xFF, 0xFF, 0xFF)));
+    static readonly Brush Dim = Theme.Frozen(new SolidColorBrush(Color.FromArgb(0xB4, 0xFF, 0xFF, 0xFF)));
+    static readonly Brush Dimmer = Theme.Frozen(new SolidColorBrush(Color.FromArgb(0x78, 0xFF, 0xFF, 0xFF)));
     static readonly Brush SpotifyGreen = Theme.Frozen(new SolidColorBrush(Color.FromRgb(0x1E, 0xD7, 0x60)));
 
-    readonly Border _cover = new() { Width = 76, Height = 76, CornerRadius = new CornerRadius(10), Background = Theme.Frozen(new SolidColorBrush(Color.FromArgb(0x30, 255, 255, 255))), BorderBrush = Theme.Frozen(new SolidColorBrush(Color.FromArgb(0x28, 255, 255, 255))), BorderThickness = new Thickness(1) };
-    readonly TextBlock _coverGlyph = new() { Text = "", FontSize = 26, Foreground = Dim, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-    readonly TextBlock _source = new() { FontSize = 9.5, FontWeight = FontWeights.Bold, Foreground = SpotifyGreen };
-    readonly TextBlock _title = new() { FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 3, 0, 0) };
+    readonly Border _cover = new()
+    {
+        Width = 82, Height = 82, CornerRadius = new CornerRadius(12),
+        Background = Theme.Frozen(new SolidColorBrush(Color.FromArgb(0x28, 255, 255, 255))),
+        BorderBrush = Theme.Frozen(new SolidColorBrush(Color.FromArgb(0x36, 255, 255, 255))),
+        BorderThickness = new Thickness(1),
+        Effect = InfoCard.MakeShadow(14, 3, 0.45),
+        SnapsToDevicePixels = true
+    };
+    readonly TextBlock _coverGlyph = new()
+    {
+        Text = "", FontFamily = (FontFamily)Application.Current.Resources["IconFont"],
+        FontSize = 26, Foreground = Dim,
+        HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+    };
+    readonly System.Windows.Shapes.Ellipse _liveDot = new()
+    {
+        Width = 6, Height = 6, Fill = SpotifyGreen, Margin = new Thickness(0, 0, 6, 0),
+        VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed
+    };
+    readonly TextBlock _source = new() { FontSize = 9.5, FontWeight = FontWeights.Bold, Foreground = SpotifyGreen, VerticalAlignment = VerticalAlignment.Center };
+    readonly TextBlock _title = new() { FontSize = 14.5, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 3, 0, 0) };
     readonly TextBlock _artist = new() { FontSize = 12, Foreground = Dim, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 1, 0, 0) };
-    readonly Border _barFill = new() { Height = 4, CornerRadius = new CornerRadius(2), HorizontalAlignment = HorizontalAlignment.Left, Width = 0 };
+    readonly Border _barFill = new() { Height = 3.5, CornerRadius = new CornerRadius(1.75), HorizontalAlignment = HorizontalAlignment.Left, Width = 0 };
+    readonly TextBlock _timeCur = new() { FontSize = 9.5, Foreground = Dimmer, HorizontalAlignment = HorizontalAlignment.Left };
+    readonly TextBlock _timeDur = new() { FontSize = 9.5, Foreground = Dimmer, HorizontalAlignment = HorizontalAlignment.Right };
     readonly Button _play;
     readonly Border _root = new();
     readonly DispatcherTimer _progress = new() { Interval = TimeSpan.FromSeconds(1) };
@@ -36,35 +57,51 @@ public sealed class MediaWidget : WidgetWindow
     TimeSpan _pos, _dur;
     DateTimeOffset _posStamp;
     bool _playing;
-    const double BarWidth = 196;
+    const double BarWidth = 210;
 
     public MediaWidget() : base("media")
     {
-        _barFill.SetResourceReference(Border.BackgroundProperty, "AccentBrush");
+        _barFill.SetResourceReference(Border.BackgroundProperty, "AccentBarBrush");
         _cover.Child = _coverGlyph;
         _cover.Cursor = System.Windows.Input.Cursors.Hand;
         _cover.MouseLeftButtonUp += (_, _) => { if (!App.Current.EditMode) Launch.Start("spotify:"); };
 
-        var prev = Ctrl("", () => _session?.TrySkipPreviousAsync());
-        _play = Ctrl("", () => _session?.TryTogglePlayPauseAsync());
-        _play.FontSize = 18;
-        var next = Ctrl("", () => _session?.TrySkipNextAsync());
+        var prev = SkipCtrl("", () => _session?.TrySkipPreviousAsync());
+        _play = new Button
+        {
+            Content = "",
+            Style = (Style)Application.Current.FindResource("MediaPlayButton"),
+            Margin = new Thickness(8, 0, 8, 0),
+            Effect = InfoCard.MakeShadow(10, 2, 0.35)
+        };
+        _play.Click += (_, _) => { try { _session?.TryTogglePlayPauseAsync(); } catch (Exception ex) { Config.Log(ex); } };
+        var next = SkipCtrl("", () => _session?.TrySkipNextAsync());
 
+        var header = new StackPanel { Orientation = Orientation.Horizontal, Children = { _liveDot, _source } };
         var bar = new Grid
         {
-            Width = BarWidth, Margin = new Thickness(0, 9, 0, 4),
-            Children = { new Border { Height = 4, CornerRadius = new CornerRadius(2), Background = InfoCard.Faint }, _barFill }
+            Width = BarWidth, Margin = new Thickness(0, 10, 0, 3),
+            Children = { new Border { Height = 3.5, CornerRadius = new CornerRadius(1.75), Background = InfoCard.Faint }, _barFill }
         };
+        var times = new Grid { Width = BarWidth, Margin = new Thickness(0, 0, 0, 4), Children = { _timeCur, _timeDur } };
+        var controls = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Margin = new Thickness(0, 1, 0, -2),
+            Children = { prev, _play, next }
+        };
+
         var info = new StackPanel
         {
-            Width = BarWidth, Margin = new Thickness(14, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
-            Children = { _source, _title, _artist, bar, new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(-8, 0, 0, 0), Children = { prev, _play, next } } }
+            Width = BarWidth, Margin = new Thickness(15, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
+            Children = { header, _title, _artist, bar, times, controls }
         };
-        _root.Margin = new Thickness(12);
-        _root.Padding = new Thickness(14);
-        _root.CornerRadius = new CornerRadius(18);
-        _root.Background = InfoCard.GlassFill;
-        _root.BorderBrush = InfoCard.GlassEdge;
+        _root.Margin = new Thickness(32, 26, 32, 36);
+        _root.Padding = new Thickness(15, 14, 16, 13);
+        _root.CornerRadius = new CornerRadius(20);
+        _root.SetResourceReference(Border.BackgroundProperty, "CardGlassBrush");
+        _root.SetResourceReference(Border.BorderBrushProperty, "CardEdgeBrush");
         _root.BorderThickness = new Thickness(1);
         _root.Effect = InfoCard.CardShadow;
         _root.Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { _cover, info } };
@@ -78,9 +115,9 @@ public sealed class MediaWidget : WidgetWindow
         ShowIdle();
     }
 
-    Button Ctrl(string glyph, Func<object?> action)
+    Button SkipCtrl(string glyph, Func<object?> action)
     {
-        var b = new Button { Content = glyph, Style = (Style)Application.Current.FindResource("IconButton"), Width = 34, Height = 30, FontSize = 14, Foreground = Brushes.White };
+        var b = new Button { Content = glyph, Style = (Style)Application.Current.FindResource("MediaSkipButton") };
         b.Click += (_, _) => { try { action(); } catch (Exception ex) { Config.Log(ex); } };
         return b;
     }
@@ -88,7 +125,7 @@ public sealed class MediaWidget : WidgetWindow
     public override void ApplyConfig()
     {
         var f = Txt.Font;
-        _title.FontFamily = _artist.FontFamily = _source.FontFamily = f;
+        _title.FontFamily = _artist.FontFamily = _source.FontFamily = _timeCur.FontFamily = _timeDur.FontFamily = f;
         if (_mgr != null) PickSession();
         base.ApplyConfig();
     }
@@ -164,12 +201,14 @@ public sealed class MediaWidget : WidgetWindow
             if (s != _session) return;
             if (img != null)
             {
-                _cover.Background = new ImageBrush(img) { Stretch = Stretch.UniformToFill };
+                var brush = new ImageBrush(img) { Stretch = Stretch.UniformToFill };
+                RenderOptions.SetBitmapScalingMode(brush, BitmapScalingMode.HighQuality);
+                _cover.Background = brush;
                 _coverGlyph.Visibility = Visibility.Collapsed;
             }
             else
             {
-                _cover.Background = new SolidColorBrush(Color.FromArgb(0x30, 255, 255, 255));
+                _cover.Background = new SolidColorBrush(Color.FromArgb(0x28, 255, 255, 255));
                 _coverGlyph.Visibility = Visibility.Visible;
             }
         }
@@ -188,7 +227,7 @@ public sealed class MediaWidget : WidgetWindow
             var bmp = new BitmapImage();
             bmp.BeginInit();
             bmp.StreamSource = ms;
-            bmp.DecodePixelWidth = 160;
+            bmp.DecodePixelWidth = 220;
             bmp.CacheOption = BitmapCacheOption.OnLoad;
             bmp.EndInit();
             bmp.Freeze();
@@ -202,6 +241,7 @@ public sealed class MediaWidget : WidgetWindow
         var info = _session?.GetPlaybackInfo();
         _playing = info?.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
         _play.Content = _playing ? "" : "";
+        _liveDot.Visibility = _playing ? Visibility.Visible : Visibility.Collapsed;
         RefreshTimeline();
         UpdateTimer();
     }
@@ -216,12 +256,27 @@ public sealed class MediaWidget : WidgetWindow
         UpdateBar();
     }
 
+    static string FmtTime(TimeSpan ts)
+    {
+        if (ts < TimeSpan.Zero) ts = TimeSpan.Zero;
+        return ts.TotalHours >= 1 ? $"{(int)ts.TotalHours}:{ts.Minutes:00}:{ts.Seconds:00}" : $"{(int)ts.TotalMinutes}:{ts.Seconds:00}";
+    }
+
     void UpdateBar()
     {
-        if (_dur <= TimeSpan.Zero) { _barFill.Width = 0; return; }
+        if (_dur <= TimeSpan.Zero)
+        {
+            _barFill.Width = 0;
+            _timeCur.Text = "";
+            _timeDur.Text = "";
+            return;
+        }
         var pos = _pos;
         if (_playing && _posStamp.Year > 2000) pos += DateTimeOffset.Now - _posStamp;
+        if (pos > _dur) pos = _dur;
         _barFill.Width = Math.Clamp(pos / _dur, 0, 1) * BarWidth;
+        _timeCur.Text = FmtTime(pos);
+        _timeDur.Text = FmtTime(_dur);
     }
 
     // Fortschritt nur aktualisieren, wenn Musik läuft und der Desktop sichtbar ist
@@ -237,12 +292,15 @@ public sealed class MediaWidget : WidgetWindow
     {
         _source.Text = Txt.Spaced("SPOTIFY");
         _source.Foreground = SpotifyGreen;
+        _liveDot.Visibility = Visibility.Collapsed;
         _title.Text = "Gerade läuft nichts";
         _artist.Text = "Starte Spotify, um hier den Song zu sehen";
         _trackKey = "";
-        _cover.Background = new SolidColorBrush(Color.FromArgb(0x30, 255, 255, 255));
+        _cover.Background = new SolidColorBrush(Color.FromArgb(0x28, 255, 255, 255));
         _coverGlyph.Visibility = Visibility.Visible;
         _barFill.Width = 0;
+        _timeCur.Text = "";
+        _timeDur.Text = "";
         _play.Content = "";
         _playing = false;
         _progress.Stop();

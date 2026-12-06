@@ -187,9 +187,11 @@ public static class VolumeEngine
         }
     }
 
-    // ---------------- Booster über 100 % (Equalizer APO) ----------------
+    // ---------------- System-Sound-Booster (0 % – 600 %, wie Sound Ultimate für den ganzen PC) ----------------
     public const float BoostMaxDb = 24f;
+    public const double SoundBoostMaxPercent = 600.0;
     const string BoostFile = "fancyengine-boost.txt";
+    const string EqApoClsid = "{EACD2258-FCAC-4FF4-B36D-419E924A6D79}";
 
     /// <summary>Konfigurationsordner von Equalizer APO oder null, wenn es nicht installiert ist.</summary>
     public static string? ApoConfigDir()
@@ -205,39 +207,88 @@ public static class VolumeEngine
         return System.IO.Directory.Exists(def) ? def : null;
     }
 
-    /// <summary>Prüft, ob Equalizer APO auf dem aktuellen Standard-Gerät überhaupt eingehängt ist.</summary>
-    public static bool IsApoEnabledOnDefault(DataFlow flow = DataFlow.Render)
+    /// <summary>
+    /// Erkennt die exakte Equalizer-APO-Stage ("pre-mix" für SFX/LFX oder "post-mix" für MFX/EFX/GFX)
+    /// auf dem aktuellen Standardgerät, damit Filter niemals ins Leere laufen.
+    /// </summary>
+    public static string? DetectApoStage(DataFlow flow = DataFlow.Render)
     {
         try
         {
             var id = WithDefault(flow, d => d.ID);
-            if (string.IsNullOrWhiteSpace(id)) return false;
+            if (string.IsNullOrWhiteSpace(id)) return null;
             var guid = id[(id.LastIndexOf('.') + 1)..];
-            using var k = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64)
+            string sub = flow == DataFlow.Render ? "Render" : "Capture";
+            using var fx = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64)
+                .OpenSubKey($@"SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\{sub}\{guid}\FxProperties");
+            if (fx != null)
+            {
+                bool hasPre = IsEqApo(fx.GetValue("{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},5")) ||
+                              IsEqApo(fx.GetValue("{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},1"));
+                bool hasPost = IsEqApo(fx.GetValue("{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},6")) ||
+                               IsEqApo(fx.GetValue("{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},7")) ||
+                               IsEqApo(fx.GetValue("{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},2"));
+                if (flow == DataFlow.Capture) return (hasPre || hasPost) ? "capture" : null;
+                if (hasPre) return "pre-mix";
+                if (hasPost) return "post-mix";
+            }
+
+            // Fallback: Child-APOs-Schlüssel prüfen
+            using var child = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64)
                 .OpenSubKey($@"SOFTWARE\EqualizerAPO\Child APOs\{guid}");
-            return k != null;
+            if (child != null)
+            {
+                if (flow == DataFlow.Capture) return "capture";
+                var pre = child.GetValue("PreMixChild") as string;
+                var post = child.GetValue("PostMixChild") as string;
+                if (!string.IsNullOrEmpty(pre)) return "pre-mix";
+                if (!string.IsNullOrEmpty(post)) return "post-mix";
+                return "pre-mix";
+            }
+            return null;
         }
-        catch { return false; }
+        catch { return null; }
     }
 
-    /// <summary>Öffnet den Equalizer-APO-Configurator, um ein neues Headset/Gerät anzuhaken.</summary>
+    static bool IsEqApo(object? val)
+    {
+        if (val is string s) return s.Contains(EqApoClsid, StringComparison.OrdinalIgnoreCase);
+        if (val is string[] arr)
+        {
+            foreach (var item in arr)
+                if (item.Contains(EqApoClsid, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>Prüft, ob Equalizer APO auf dem aktuellen Standard-Gerät wirklich eingehängt ist.</summary>
+    public static bool IsApoEnabledOnDefault(DataFlow flow = DataFlow.Render) => DetectApoStage(flow) != null;
+
+    /// <summary>Öffnet den Equalizer-APO-DeviceSelector (v1.4+) bzw. Configurator, um ein neues Headset/Gerät anzuhaken.</summary>
     public static void OpenApoConfigurator()
     {
         try
         {
             var dir = ApoConfigDir();
             var root = dir != null ? System.IO.Path.GetDirectoryName(dir) : System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "EqualizerAPO");
-            var exe = System.IO.Path.Combine(root ?? "", "Configurator.exe");
+            var exe = System.IO.Path.Combine(root ?? "", "DeviceSelector.exe");
+            if (!System.IO.File.Exists(exe)) exe = System.IO.Path.Combine(root ?? "", "Configurator.exe");
             if (System.IO.File.Exists(exe))
                 Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, Verb = "runas" });
         }
         catch (Exception ex) { Config.Log(ex); }
     }
 
+    /// <summary>Rechnet Prozent (0 % – 600 %) wie Web Audio GainNode in Dezibel um.</summary>
+    public static double PercentToDb(double percent)
+    {
+        if (percent <= 0.5) return -120.0;
+        return 20.0 * Math.Log10(percent / 100.0);
+    }
+
     /// <summary>
-    /// Schreibt die Verstärkung für alle Ausgabegeräte (Stage: post-mix) und Mikrofone (Stage: capture).
-    /// Equalizer APO lädt die Datei sofort neu – auch nach Gerätewechsel ohne GUID-Probleme.
-    /// Rückgabe: null = ok, sonst Fehlermeldung.
+    /// Schreibt den System-Sound-Booster für das aktuelle Ausgabegerät (exakte Stage: pre-mix oder post-mix)
+    /// und Mikrofon (Stage: capture). Wirkt live innerhalb von Millisekunden für den gesamten PC.
     /// </summary>
     public static string? ApplyBoost()
     {
@@ -246,17 +297,35 @@ public static class VolumeEngine
         var s = Config.Current;
         try
         {
-            float outDb = Math.Clamp(s.BoostOutputDb, 0, BoostMaxDb);
+            string renderStage = DetectApoStage(DataFlow.Render) ?? "pre-mix";
+            double pct = Math.Clamp(s.SoundBoostPercent, 0, SoundBoostMaxPercent);
+            double bassDb = Math.Clamp(s.SoundBassBoostDb, 0, 12);
             float micDb = Math.Clamp(s.BoostMicDb, 0, BoostMaxDb);
-            var sb = new System.Text.StringBuilder();
-            sb.AppendLine("# Von FancyEngine verwaltet (Einstellungen -> Lautstärke -> Booster). Nicht von Hand ändern.");
 
-            if (outDb > 0.05f || s.BoostLoudness)
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine("# Von FancyEngine verwaltet (Einstellungen -> Lautstärke -> Sound-Booster). Nicht von Hand ändern.");
+
+            if (s.SoundBoostEnabled)
             {
-                sb.AppendLine("Stage: post-mix");
+                sb.AppendLine($"Stage: {renderStage}");
                 sb.AppendLine("Device: all");
-                if (outDb > 0.05f)
-                    sb.AppendLine(FormattableString.Invariant($"Preamp: {outDb:0.0} dB"));
+
+                if (pct <= 0.5)
+                {
+                    sb.AppendLine("Preamp: -120.0 dB");
+                }
+                else
+                {
+                    double db = PercentToDb(pct);
+                    if (Math.Abs(db) > 0.05)
+                        sb.AppendLine(FormattableString.Invariant($"Preamp: {db:0.0} dB"));
+                }
+
+                if (bassDb > 0.1)
+                {
+                    sb.AppendLine(FormattableString.Invariant($"Filter: ON LS Fc 90 Hz Gain {bassDb:0.0} dB"));
+                }
+
                 if (s.BoostLoudness)
                 {
                     // Hebt Stimmen, Präsenz und leise YouTube-Videos an, damit sie ähnlich laut wirken wie Musik
@@ -266,13 +335,15 @@ public static class VolumeEngine
                     sb.AppendLine("Filter: ON HS Fc 8000 Hz Gain 1.5 dB");
                 }
             }
+
             if (micDb > 0.05f)
             {
                 sb.AppendLine("Stage: capture");
                 sb.AppendLine("Device: all");
                 sb.AppendLine(FormattableString.Invariant($"Preamp: {micDb:0.0} dB"));
             }
-            sb.AppendLine("Stage: post-mix");
+
+            sb.AppendLine($"Stage: {renderStage}");
             sb.AppendLine("Device: all");
             System.IO.File.WriteAllText(System.IO.Path.Combine(dir, BoostFile), sb.ToString());
 

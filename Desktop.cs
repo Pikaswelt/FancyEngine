@@ -21,6 +21,32 @@ internal static class DesktopLayer
     static readonly List<IntPtr> Hooks = new();
     static Native.WinEventProc? _proc;
     static DispatcherTimer? _debounce;
+    static DispatcherTimer? _fastRestack;
+    internal static bool Restacking { get; private set; }
+
+    /// <summary>Verhindert, dass Windows beim Anklicken das Video-Wallpaper oder Widgets aus der Z-Reihenfolge reißt.</summary>
+    public static void LockZOrder(Window w, bool noActivate)
+    {
+        if (System.Windows.Interop.HwndSource.FromVisual(w) is not System.Windows.Interop.HwndSource src) return;
+        src.AddHook((IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled) =>
+        {
+            if (msg == Native.WM_MOUSEACTIVATE && noActivate)
+            {
+                handled = true;
+                return new IntPtr(Native.MA_NOACTIVATE);
+            }
+            if (msg == Native.WM_WINDOWPOSCHANGING && !Restacking && !Embedded.ContainsKey(w))
+            {
+                var wp = System.Runtime.InteropServices.Marshal.PtrToStructure<Native.WINDOWPOS>(lParam);
+                if ((wp.flags & Native.SWP_NOZORDER) == 0)
+                {
+                    wp.flags |= Native.SWP_NOZORDER;
+                    System.Runtime.InteropServices.Marshal.StructureToPtr(wp, lParam, false);
+                }
+            }
+            return IntPtr.Zero;
+        });
+    }
 
     /// <summary>true, wenn ein Fenster den Desktop komplett verdeckt (z. B. maximiert/Vollbild).</summary>
     public static bool Covered { get; private set; }
@@ -197,11 +223,26 @@ internal static class DesktopLayer
             (Native.GetWindow(hwnd, 4 /* GW_OWNER */) == IntPtr.Zero && GetParent(hwnd) != IntPtr.Zero))) return; // unsichtbare / Kind-Fenster ignorieren
         if (evt == Native.EVENT_SYSTEM_FOREGROUND)
         {
-            Restack(); // sofort, z. B. bei Win+D
+            Restack(); // sofort, z. B. bei Win+D oder Klick auf den Desktop
             WindowsChanged?.Invoke(); // Taskleiste ohne Verzögerung (Startmenü auf/zu)
+            if (ClassName(hwnd) is "Progman" or "WorkerW")
+            {
+                // Explorer zieht Progman/WorkerW manchmal einen Frame später nach -> kurz danach nochmals prüfen
+                _fastRestack ??= new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(25) };
+                _fastRestack.Tick -= OnFastRestack;
+                _fastRestack.Tick += OnFastRestack;
+                _fastRestack.Stop();
+                _fastRestack.Start();
+            }
         }
         _debounce!.Stop();
         _debounce.Start();
+    }
+
+    static void OnFastRestack(object? sender, EventArgs e)
+    {
+        _fastRestack?.Stop();
+        Restack();
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr hWnd);
@@ -212,7 +253,8 @@ internal static class DesktopLayer
         var mine = new HashSet<IntPtr>(Attached.Select(Native.Handle));
         var host = DesktopHost();
         IntPtr after = host == IntPtr.Zero ? Native.HWND_BOTTOM : Native.GetWindow(host, Native.GW_HWNDPREV);
-        while (after != IntPtr.Zero && mine.Contains(after)) after = Native.GetWindow(after, Native.GW_HWNDPREV);
+        while (after != IntPtr.Zero && (mine.Contains(after) || !Native.IsWindowVisible(after) || ClassName(after) is "Progman" or "WorkerW"))
+            after = Native.GetWindow(after, Native.GW_HWNDPREV);
         if (after != IntPtr.Zero && after != Native.HWND_BOTTOM &&
             (Native.GetWindowLong(after, Native.GWL_EXSTYLE) & 0x8 /* WS_EX_TOPMOST */) != 0)
             after = IntPtr.Zero; // nie hinter ein "immer oben"-Fenster hängen
@@ -222,11 +264,19 @@ internal static class DesktopLayer
         // der Video-Hintergrund (Attached[0]) landet ganz unten direkt über dem Desktop
         const uint flags = Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE | Native.SWP_NOOWNERZORDER;
         IntPtr prev = after == IntPtr.Zero ? IntPtr.Zero /* HWND_TOP */ : after;
-        for (int i = Attached.Count - 1; i >= 0; i--)
+        Restacking = true;
+        try
         {
-            var h = Native.Handle(Attached[i]);
-            Native.SetWindowPos(h, prev, 0, 0, 0, 0, flags);
-            prev = h;
+            for (int i = Attached.Count - 1; i >= 0; i--)
+            {
+                var h = Native.Handle(Attached[i]);
+                Native.SetWindowPos(h, prev, 0, 0, 0, 0, flags);
+                prev = h;
+            }
+        }
+        finally
+        {
+            Restacking = false;
         }
     }
 
@@ -392,6 +442,7 @@ public abstract class WidgetWindow : Window
         {
             Native.AddExStyle(this, Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE);
             Native.ClearOwner(this);
+            DesktopLayer.LockZOrder(this, noActivate: false);
             DesktopLayer.Attach(this);
         };
         Loaded += (_, _) => { ApplyConfig(); DesktopLayer.Restack(); };
@@ -405,6 +456,13 @@ public abstract class WidgetWindow : Window
         PreviewMouseLeftButtonDown += OnEditDrag;
     }
 
+    readonly Border _editFrame = new()
+    {
+        CornerRadius = new CornerRadius(12),
+        BorderThickness = new Thickness(1.5),
+        IsHitTestVisible = false,
+        Visibility = Visibility.Collapsed
+    };
     readonly Border _grip = new()
     {
         Width = 16, Height = 16, CornerRadius = new CornerRadius(8, 0, 6, 0),
@@ -420,7 +478,7 @@ public abstract class WidgetWindow : Window
         _grip.MouseLeftButtonDown += GripDown;
         _grip.MouseMove += GripMove;
         _grip.MouseLeftButtonUp += GripUp;
-        Content = new Grid { Children = { body, _grip } };
+        Content = new Grid { Children = { _editFrame, body, _grip } };
         PreviewMouseWheel += OnEditWheel;
     }
 
@@ -428,6 +486,7 @@ public abstract class WidgetWindow : Window
     void GripDown(object sender, MouseButtonEventArgs e)
     {
         e.Handled = true;
+        PinCurrentPosition();
         _gripStart = PointToScreen(e.GetPosition(this));
         _gripScale = Cfg.Scale;
         _gripWidth = Math.Max(20, ActualWidth);
@@ -454,7 +513,16 @@ public abstract class WidgetWindow : Window
     {
         if (!App.Current.EditMode) return;
         e.Handled = true;
+        PinCurrentPosition();
         SetScale(Cfg.Scale * Math.Pow(1.06, e.Delta / 120.0), save: true);
+    }
+
+    /// <summary>Hält die aktuelle Position fest, bevor skaliert wird – sonst springt SizeChanged zurück auf DefaultPosition.</summary>
+    void PinCurrentPosition()
+    {
+        if (Cfg.X != null && Cfg.Y != null) return;
+        var (x, y) = ReadCurrentPosition();
+        if (IsPositionOnScreen(x, y)) { Cfg.X = x; Cfg.Y = y; }
     }
 
     void SetScale(double s, bool save)
@@ -464,20 +532,44 @@ public abstract class WidgetWindow : Window
         if (save) Config.Save();
     }
 
+    bool IsPositionOnScreen(double x, double y)
+    {
+        var vs = new Rect(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop,
+            SystemParameters.VirtualScreenWidth, SystemParameters.VirtualScreenHeight);
+        // Sichtbarer Bereich inkl. Schatten-Rand (darf bis zu ~50 px über die Bildschirmkante ragen, damit Widgets bündig anliegen können)
+        double w = ActualWidth > 20 ? ActualWidth : 120;
+        double h = ActualHeight > 20 ? ActualHeight : 120;
+        var box = new Rect(x + 8, y + 8, Math.Max(24, w - 16), Math.Max(24, h - 16));
+        return box.IntersectsWith(vs);
+    }
+
+    (double X, double Y) ReadCurrentPosition()
+    {
+        // Im normalen Fenstermodus liefert WPF exakt die logischen DIP-Koordinaten, die ApplyConfig() 1:1 wieder setzt
+        if (!DesktopLayer.IsEmbedded)
+            return (Math.Round(Left), Math.Round(Top));
+
+        // Bei eingebetteten Fenstern meldet WPF teilweise Unsinn -> echte Bildschirmposition aus Win32 lesen
+        if (Native.GetWindowRect(Native.Handle(this), out var r))
+        {
+            var dpi = VisualTreeHelper.GetDpi(this);
+            return (Math.Round(r.left / dpi.DpiScaleX), Math.Round(r.top / dpi.DpiScaleY));
+        }
+        return (Math.Round(Left), Math.Round(Top));
+    }
+
     /// <summary>Einstellungen neu anwenden (Größe, Deckkraft, Position, Inhalte).</summary>
     public virtual void ApplyConfig()
     {
         var c = Cfg;
         _scale.ScaleX = _scale.ScaleY = Math.Clamp(c.Scale, 0.3, 3);
         Opacity = Math.Clamp(c.Opacity, 0.1, 1);
-        var vs = new Rect(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop,
-            SystemParameters.VirtualScreenWidth, SystemParameters.VirtualScreenHeight);
-        if (c.X is double x && c.Y is double y && vs.Contains(new Point(x + 10, y + 10)))
+        if (c.X is double x && c.Y is double y && IsPositionOnScreen(x, y))
         {
             Left = x;
             Top = y;
         }
-        else
+        else if (c.X == null || c.Y == null || !IsPositionOnScreen(c.X.Value, c.Y.Value))
         {
             c.X = c.Y = null;
             MoveToDefault();
@@ -499,9 +591,10 @@ public abstract class WidgetWindow : Window
     {
         bool edit = App.Current.EditMode;
         var a = Theme.Accent;
-        BorderBrush = edit ? new SolidColorBrush(a) : null;
-        BorderThickness = new Thickness(edit ? 1.5 : 0);
-        Background = edit ? new SolidColorBrush(Color.FromArgb(0x26, a.R, a.G, a.B)) : Brushes.Transparent;
+        // Overlay statt Window.BorderThickness: ändert die Fenstergröße um exakt 0 px -> kein Verschieben beim Beenden!
+        _editFrame.BorderBrush = edit ? new SolidColorBrush(a) : null;
+        _editFrame.Background = edit ? new SolidColorBrush(Color.FromArgb(0x26, a.R, a.G, a.B)) : Brushes.Transparent;
+        _editFrame.Visibility = edit ? Visibility.Visible : Visibility.Collapsed;
         Cursor = edit ? Cursors.SizeAll : null;
         _grip.Background = new SolidColorBrush(a);
         _grip.Visibility = edit ? Visibility.Visible : Visibility.Collapsed;
@@ -512,15 +605,12 @@ public abstract class WidgetWindow : Window
         if (!App.Current.EditMode || _grip.IsMouseOver) return;
         e.Handled = true;
         try { DragMove(); } catch { }
-        // Echte Bildschirmposition statt Left/Top: bei eingebetteten Fenstern meldet WPF dort Unsinn (z. B. -32000)
-        if (!Native.GetWindowRect(Native.Handle(this), out var r)) return;
-        var dpi = VisualTreeHelper.GetDpi(this);
-        double x = Math.Round(r.left / dpi.DpiScaleX), y = Math.Round(r.top / dpi.DpiScaleY);
-        var vs = new Rect(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop,
-            SystemParameters.VirtualScreenWidth, SystemParameters.VirtualScreenHeight);
-        if (!vs.Contains(new Point(x + 10, y + 10))) return; // nie eine unsichtbare Position speichern
+        var (x, y) = ReadCurrentPosition();
+        if (!IsPositionOnScreen(x, y)) return; // nie eine komplett unsichtbare Position speichern
         Cfg.X = x;
         Cfg.Y = y;
+        Left = x;
+        Top = y;
         Config.Save();
     }
 }

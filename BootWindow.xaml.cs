@@ -20,11 +20,14 @@ namespace FancyEngine;
 public partial class BootWindow : Window
 {
     const double Duration = 3.6;
-    const double FadeSeconds = 0.55;
+    const int TargetFps = 120;
+    static double WipeSeconds => Math.Clamp(Config.Current.BootWipeSeconds, 0.2, 2.5);
 
-    bool _prepared, _playing, _finishing, _running, _wasWarm, _videoReady;
+    bool _prepared, _playing, _finishing, _running, _wasWarm, _videoReady, _waitingReveal;
     DispatcherTimer? _openTimer;
     readonly System.Diagnostics.Stopwatch _since = new();
+    readonly System.Diagnostics.Stopwatch _wipeWatch = new();
+    EventHandler? _wipeHandler;
     TimeSpan? _start;
     DispatcherTimer? _maxTimer;
     string? _videoPath;
@@ -43,38 +46,63 @@ public partial class BootWindow : Window
         {
             TraceOut($"Video bereit: {Video.NaturalVideoWidth}x{Video.NaturalVideoHeight}");
             _videoReady = true;
-            // Beim Vorwärmen: erstes Bild stehen lassen, kein Ton
-            if (!_playing) Video.Pause();
-            // Läuft das Intro schon und hat auf das Video gewartet: ab jetzt zählt die Laufzeit
-            else if (!_finishing && _openTimer != null) { _openTimer.Stop(); _openTimer = null; StartMaxTimer(); }
+            if (!_playing)
+            {
+                // Beim Vorwärmen: Frame 0 dekodiert im Speicher halten, stumm pausiert -> sofort abspielbereit!
+                Video.Position = TimeSpan.Zero;
+                Video.Pause();
+                Hide();
+                return;
+            }
+
+            if (_waitingReveal && !_finishing)
+            {
+                _openTimer?.Stop();
+                _openTimer = null;
+                _waitingReveal = false;
+                RevealVideoNow();
+            }
         };
         Video.MediaEnded += (_, _) => Finish();
-        Video.MediaFailed += (_, e) => { Config.Log(e.ErrorException); DropVideo(); if (_playing) PlayIntro(); };
+        Video.MediaFailed += (_, e) =>
+        {
+            Config.Log(e.ErrorException);
+            DropVideo();
+            if (_playing && !_finishing)
+            {
+                _waitingReveal = false;
+                RevealOnScreen();
+                PlayIntro();
+                StartMaxTimer();
+            }
+        };
         PreviewKeyDown += (_, _) => Finish();
         PreviewMouseDown += (_, _) => Finish();
-        Closed += (_, _) => { StopLoop(); _maxTimer?.Stop(); DropVideo(); };
+        Closed += (_, _) => { StopLoop(); StopWipe(); _maxTimer?.Stop(); DropVideo(); };
 
         PreloadVideo(); // Video schon jetzt öffnen: das ist der teure Teil
     }
 
     // ---------- Vorwärmen ----------
 
-    /// <summary>Baut das Intro außerhalb des Bildschirms auf und öffnet das Video – ohne es zu zeigen.</summary>
+    /// <summary>Baut das Intro außerhalb des Bildschirms auf und dekodiert Frame 0 des Videos – komplett unsichtbar.</summary>
     public void Prepare()
     {
         if (_prepared) return;
         var b = WF.Screen.PrimaryScreen!.Bounds;
-        // Erst außerhalb des sichtbaren Bereichs: echtes Fenster, echtes Layout, Video geöffnet
+        // Außerhalb des sichtbaren Bereichs: echtes Fenster, echtes Layout, MediaElement öffnet & dekodiert Frame 0
         Native.PlaceOn(this, new System.Drawing.Rectangle(-32000, -32000, b.Width, b.Height), topmost: false);
         Show();
         UpdateLayout();
-        PreloadVideo();
-        Hide();
+        PreloadVideo(forceDecode: true);
         _prepared = true;
         _wasWarm = true;
     }
 
-    /// <summary>Zeigt das Intro sofort auf dem Bildschirm und spielt es ab.</summary>
+    /// <summary>
+    /// Spielt das Intro ab – bei eigenem Video wird das Fenster erst sichtbar, wenn das Video fertig geladen
+    /// und Frame 0 gerendert ist (0 ms Blackscreen!).
+    /// </summary>
     public void Play()
     {
         if (_playing) return;
@@ -83,20 +111,146 @@ public partial class BootWindow : Window
         _prepared = true;
         _playing = true;
         _finishing = false;
+        _waitingReveal = false;
         _start = null;
         Reset();
 
-        _since.Restart(); // ab hier zählt die Wartezeit bis zum ersten Bild
-        var b = WF.Screen.PrimaryScreen!.Bounds;
-        Native.PlaceOn(this, b); // Fenster (falls neu) entsteht gleich in der richtigen Größe
-        if (!IsVisible) Show();
-        UpdateLayout();
-        Native.PlaceOn(this, b);
-        Native.ForceForeground(this);
-
+        _since.Restart();
         if (Trace) CompositionTarget.Rendering += FirstFrame;
         Start();
     }
+
+    void RevealOnScreen()
+    {
+        var b = WF.Screen.PrimaryScreen!.Bounds;
+        Native.PlaceOn(this, b, topmost: true);
+        if (!IsVisible) Show();
+        UpdateLayout();
+        Native.PlaceOn(this, b, topmost: true);
+        Native.ForceForeground(this);
+    }
+
+    void RevealVideoNow()
+    {
+        if (!string.IsNullOrWhiteSpace(_videoPath))
+            ContentHost.Background = WallpaperPoster.Brush(_videoPath);
+        Video.Position = TimeSpan.Zero;
+        Video.IsMuted = false;
+        Video.Play();
+
+        // Einen Render-Frame abwarten, damit Frame 0 auf der GPU liegt, dann per Balken (Links -> Rechts) einblenden
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (!_playing || _finishing) return;
+            RevealOnScreen();
+            RunWipeIn(() =>
+            {
+                if (!_playing || _finishing) return;
+                ShowOverlay();
+                StartMaxTimer();
+                if (!string.IsNullOrWhiteSpace(_videoPath))
+                    WallpaperPoster.CaptureLater(Video, _videoPath);
+            });
+        }, DispatcherPriority.Render);
+    }
+
+    void StyleWipeBar()
+    {
+        var c = Theme.Accent;
+        var hi = Color.FromRgb(
+            (byte)Math.Min(255, c.R + (255 - c.R) * 0.50),
+            (byte)Math.Min(255, c.G + (255 - c.G) * 0.50),
+            (byte)Math.Min(255, c.B + (255 - c.B) * 0.50));
+
+        // Weicher, breiter Lichtschein (rein per Gradient -> 120 FPS ohne DropShadow-Last)
+        WipeOuterGlow.Background = Theme.Frozen(new LinearGradientBrush(
+            new GradientStopCollection
+            {
+                new(Color.FromArgb(0x00, c.R, c.G, c.B), 0.00),
+                new(Color.FromArgb(0x40, c.R, c.G, c.B), 0.28),
+                new(Color.FromArgb(0xAA, c.R, c.G, c.B), 0.44),
+                new(Color.FromArgb(0xCC, hi.R, hi.G, hi.B), 0.50),
+                new(Color.FromArgb(0xAA, c.R, c.G, c.B), 0.56),
+                new(Color.FromArgb(0x40, c.R, c.G, c.B), 0.72),
+                new(Color.FromArgb(0x00, c.R, c.G, c.B), 1.00),
+            }, new Point(0, 0), new Point(1, 0)));
+
+        // Klar sichtbarer, edler Haupt-Balken in Akzentfarbe
+        WipeAccentBand.Background = Theme.Frozen(new LinearGradientBrush(
+            new GradientStopCollection
+            {
+                new(Color.FromArgb(0x00, c.R, c.G, c.B), 0.0),
+                new(Color.FromArgb(0xF0, c.R, c.G, c.B), 0.25),
+                new(Color.FromArgb(0xFF, hi.R, hi.G, hi.B), 0.50),
+                new(Color.FromArgb(0xF0, c.R, c.G, c.B), 0.75),
+                new(Color.FromArgb(0x00, c.R, c.G, c.B), 1.0),
+            }, new Point(0, 0), new Point(1, 0)));
+    }
+
+    void StopWipe()
+    {
+        if (_wipeHandler != null)
+        {
+            CompositionTarget.Rendering -= _wipeHandler;
+            _wipeHandler = null;
+        }
+        _wipeWatch.Reset();
+    }
+
+    static double EaseCubicInOut(double t) =>
+        t < 0.5 ? 4 * t * t * t : 1 - Math.Pow(-2 * t + 2, 3) / 2;
+
+    /// <summary>
+    /// Frame-exakter Wipe (native Monitor-Hz, z. B. 120/180 FPS):
+    /// Balken-Mitte und Video-Kante (RevealClip) teilen sich in jedem einzelnen Frame exakt dieselbe X-Koordinate -> 0 px Lücke!
+    /// </summary>
+    void RunWipe(bool wipeIn, Action? onDone)
+    {
+        StopWipe();
+        StyleWipeBar();
+        double w = ActualWidth > 100 ? ActualWidth : SystemParameters.PrimaryScreenWidth;
+        double h = ActualHeight > 100 ? ActualHeight : SystemParameters.PrimaryScreenHeight;
+        double halfBar = WipeBar.Width / 2.0;
+        double dur = WipeSeconds;
+
+        RevealClip.BeginAnimation(RectangleGeometry.RectProperty, null);
+        WipeBarX.BeginAnimation(TranslateTransform.XProperty, null);
+        WipeBar.BeginAnimation(OpacityProperty, null);
+
+        double startX = wipeIn ? 0 : w;
+        RevealClip.Rect = new Rect(0, 0, startX, h);
+        WipeBarX.X = startX - halfBar;
+        WipeBar.Opacity = 0;
+        WipeBar.Visibility = Visibility.Visible;
+
+        _wipeWatch.Restart();
+        _wipeHandler = (_, _) =>
+        {
+            double raw = Math.Clamp(_wipeWatch.Elapsed.TotalSeconds / dur, 0, 1);
+            double eased = EaseCubicInOut(raw);
+            double x = wipeIn ? eased * w : (1.0 - eased) * w;
+
+            // Exakt dieselbe X-Position für Video-Kante und Balken-Mitte -> absolut nahtlos ohne Lücke!
+            RevealClip.Rect = new Rect(0, 0, x, h);
+            WipeBarX.X = x - halfBar;
+
+            // Sanftes Ein-/Ausblenden des Balkens an den äußersten Bildschirmkanten
+            double edgeFade = Math.Min(Math.Min(raw / 0.08, (1.0 - raw) / 0.10), 1.0);
+            WipeBar.Opacity = Math.Clamp(edgeFade, 0, 1);
+
+            if (raw >= 1.0)
+            {
+                StopWipe();
+                RevealClip.Rect = new Rect(0, 0, wipeIn ? w : 0, h);
+                WipeBar.Visibility = Visibility.Collapsed;
+                onDone?.Invoke();
+            }
+        };
+        CompositionTarget.Rendering += _wipeHandler;
+    }
+
+    void RunWipeIn(Action? onDone) => RunWipe(wipeIn: true, onDone);
+    void RunWipeOut(Action onDone) => RunWipe(wipeIn: false, onDone);
 
     void FirstFrame(object? sender, EventArgs e)
     {
@@ -115,25 +269,17 @@ public partial class BootWindow : Window
         if (!string.IsNullOrWhiteSpace(video) && File.Exists(video))
         {
             PlayVideo(video);
-            if (_videoReady) { StartMaxTimer(); return; }
-            // Video noch nicht offen (Kaltstart, Platte voll ausgelastet): Laufzeit erst ab dem ersten Bild zählen.
-            // Kommt es nicht binnen 3 s, lieber die eingebaute Animation zeigen als einen schwarzen Bildschirm.
-            _openTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
-            _openTimer.Tick += (_, _) =>
-            {
-                _openTimer?.Stop();
-                _openTimer = null;
-                if (!_playing || _finishing || _videoReady) return;
-                TraceOut("Video zu langsam – eingebaute Animation");
-                PlayIntro();
-                StartMaxTimer();
-            };
-            _openTimer.Start();
         }
         else
         {
-            PlayIntro();
-            StartMaxTimer();
+            ContentHost.Background = Brushes.Black;
+            RevealOnScreen();
+            RunWipeIn(() =>
+            {
+                if (!_playing || _finishing) return;
+                PlayIntro();
+                StartMaxTimer();
+            });
         }
     }
 
@@ -142,26 +288,59 @@ public partial class BootWindow : Window
     {
         double max = Math.Clamp(Config.Current.BootMaxSeconds, 1, 60);
         _maxTimer?.Stop();
-        _maxTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(Math.Max(0.3, max - FadeSeconds)) };
+        _maxTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(Math.Max(0.3, max - WipeSeconds)) };
         _maxTimer.Tick += (_, _) => { _maxTimer!.Stop(); Finish(); };
         _maxTimer.Start();
     }
 
-    /// <summary>Eigenes Video: läuft weiter, war schon geöffnet – also sofort.</summary>
+    /// <summary>
+    /// Eigenes Video: Fenster bleibt außerhalb des Bildschirms, bis MediaOpened meldet, dass Frame 0 bereit ist.
+    /// Kein Video.Stop() vor Play(), damit der Decoder-Puffer nicht geleert wird!
+    /// </summary>
     void PlayVideo(string path)
     {
         Anim.Visibility = Visibility.Collapsed;
         Video.Visibility = Visibility.Visible;
-        if (_videoPath != path || Video.Source == null)
+
+        bool sameReady = _videoReady && string.Equals(_videoPath, path, StringComparison.OrdinalIgnoreCase) && Video.Source != null;
+        if (sameReady)
         {
-            Video.Stop();
-            _videoReady = false;
-            Video.Source = new Uri(path);
-            _videoPath = path;
+            RevealVideoNow();
+            return;
         }
-        Video.Stop();   // zurück auf Anfang, Session bleibt offen
+
+        // Noch nicht dekodiert -> außerhalb des Bildschirms öffnen & stumm anspielen, damit MediaOpened sofort triggert
+        var b = WF.Screen.PrimaryScreen!.Bounds;
+        Native.PlaceOn(this, new System.Drawing.Rectangle(-32000, -32000, b.Width, b.Height), topmost: false);
+        if (!IsVisible) Show();
+        UpdateLayout();
+
+        _waitingReveal = true;
+        _videoReady = false;
+        _videoPath = path;
+        Video.IsMuted = true;
+        Video.Source = new Uri(path);
         Video.Play();
-        ShowOverlay();
+
+        // Sicherheits-Fallback: falls das Video beschädigt ist und nach 5 s nicht öffnet -> eingebaute Animation
+        _openTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+        _openTimer.Tick += (_, _) =>
+        {
+            _openTimer?.Stop();
+            _openTimer = null;
+            if (!_playing || _finishing || _videoReady) return;
+            _waitingReveal = false;
+            TraceOut("Video zu langsam – eingebaute Animation");
+            ContentHost.Background = Brushes.Black;
+            RevealOnScreen();
+            RunWipeIn(() =>
+            {
+                if (!_playing || _finishing) return;
+                PlayIntro();
+                StartMaxTimer();
+            });
+        };
+        _openTimer.Start();
     }
 
     /// <summary>Text über dem Video: erste Zeile groß, weitere Zeilen kleiner. Platzhalter werden ersetzt.</summary>
@@ -263,7 +442,7 @@ public partial class BootWindow : Window
             BeginTime = TimeSpan.FromSeconds(begin),
             EasingFunction = ease ?? new CubicEase { EasingMode = EasingMode.EaseOut }
         };
-        Timeline.SetDesiredFrameRate(a, 60);
+        Timeline.SetDesiredFrameRate(a, TargetFps);
         return a;
     }
 
@@ -281,17 +460,22 @@ public partial class BootWindow : Window
         _maxTimer?.Stop();
         _openTimer?.Stop();
         _openTimer = null;
-        var fade = new DoubleAnimation(0, TimeSpan.FromSeconds(FadeSeconds)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn } };
-        fade.Completed += (_, _) =>
+
+        RunWipeOut(() =>
         {
             StopLoop();
-            Video.Stop(); // angehalten, aber geöffnet -> nächstes Mal sofort
+            // Nicht Video.Stop() aufrufen (leert den Decoder) – stattdessen pausiert auf Frame 0 halten!
+            Video.Pause();
+            Video.IsMuted = true;
+            Video.Position = TimeSpan.Zero;
+            var b = WF.Screen.PrimaryScreen!.Bounds;
+            Native.PlaceOn(this, new System.Drawing.Rectangle(-32000, -32000, b.Width, b.Height), topmost: false);
             Hide();
             _playing = false;
             _finishing = false;
+            _waitingReveal = false;
             Done?.Invoke();
-        };
-        Root.BeginAnimation(OpacityProperty, fade);
+        });
     }
 
     // ---------- Aufbau / Zurücksetzen ----------
@@ -357,14 +541,17 @@ public partial class BootWindow : Window
 
     // ---------- Video ----------
 
-    void PreloadVideo()
+    void PreloadVideo(bool forceDecode = false)
     {
         var path = Config.Current.BootVideoPath;
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
-        if (_videoPath == path && Video.Source != null) return;
+        if (string.Equals(_videoPath, path, StringComparison.OrdinalIgnoreCase) && Video.Source != null && _videoReady) return;
         _videoReady = false;
-        Video.Source = new Uri(path); // öffnet die Datei im Hintergrund
         _videoPath = path;
+        Video.Visibility = Visibility.Visible;
+        Video.IsMuted = true;
+        Video.Source = new Uri(path);
+        if (forceDecode) Video.Play(); // zwingt Media Foundation, Frame 0 sofort vorab zu dekodieren -> bei MediaOpened pausiert
     }
 
     void DropVideo()
