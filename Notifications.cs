@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -12,6 +13,7 @@ using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using Microsoft.Win32;
 using Windows.UI.Notifications;
 using Windows.UI.Notifications.Management;
 
@@ -43,7 +45,21 @@ public static class NotificationCenter
     static readonly DispatcherTimer Timer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(1500) };
     static readonly HashSet<uint> Seen = new();
     static readonly Dictionary<string, ImageSource?> Logos = new();
-    static bool _primed, _busy, _starting, _hooked;
+    static bool _primed, _busy, _starting, _hooked, _winSuppressed, _exitHooked;
+    static WinNotifBackup? _backup;
+    static readonly object BannerSync = new();
+
+    const string NotifSettingsPath = @"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings";
+    const string GlobalToastsValue = "NOC_GLOBAL_SETTING_TOASTS_ENABLED";
+    const string ShowBannerValue = "ShowBanner";
+    static string BackupFilePath => Path.Combine(Config.Dir, "windows-notifications-backup.json");
+
+    sealed class WinNotifBackup
+    {
+        public bool HadGlobal { get; set; }
+        public int GlobalValue { get; set; }
+        public Dictionary<string, int?> AppBanners { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    }
 
     /// <summary>Neueste zuerst.</summary>
     public static ObservableCollection<NoteItem> Items { get; } = new();
@@ -73,9 +89,16 @@ public static class NotificationCenter
             var access = await _listener.RequestAccessAsync();
             if (access != UserNotificationListenerAccessStatus.Allowed)
             {
+                RestoreWindowsBanners();
                 SetStatus("Kein Zugriff – unter Windows → Datenschutz → Benachrichtigungen erlauben");
                 return;
             }
+            if (!_exitHooked)
+            {
+                _exitHooked = true;
+                AppDomain.CurrentDomain.ProcessExit += (_, _) => RestoreWindowsBanners();
+            }
+            SuppressWindowsBanners();
             if (!_hooked)
             {
                 // Das Ereignis "NotificationChanged" gibt es nur für Store-Apps -> sparsam abfragen
@@ -100,7 +123,157 @@ public static class NotificationCenter
         ToastHost.CloseAll();
         _primed = false;
         Seen.Clear();
+        RestoreWindowsBanners();
         if (!Config.Current.NotificationsEnabled) SetStatus("Aus");
+    }
+
+    static void SuppressWindowsBanners()
+    {
+        lock (BannerSync)
+        try
+        {
+            if (_backup == null && File.Exists(BackupFilePath))
+            {
+                try
+                {
+                    _backup = JsonSerializer.Deserialize<WinNotifBackup>(File.ReadAllText(BackupFilePath));
+                }
+                catch { _backup = null; }
+            }
+
+            bool isNewBackup = _backup == null;
+            _backup ??= new WinNotifBackup();
+
+            using var settingsKey = Registry.CurrentUser.CreateSubKey(NotifSettingsPath);
+            if (settingsKey == null) return;
+
+            if (isNewBackup)
+            {
+                var curGlobal = settingsKey.GetValue(GlobalToastsValue);
+                if (curGlobal is int gi)
+                {
+                    _backup.HadGlobal = true;
+                    _backup.GlobalValue = gi;
+                }
+                else
+                {
+                    _backup.HadGlobal = false;
+                }
+            }
+            settingsKey.SetValue(GlobalToastsValue, 0, RegistryValueKind.DWord);
+
+            foreach (var subName in settingsKey.GetSubKeyNames())
+            {
+                if (string.IsNullOrWhiteSpace(subName) ||
+                    subName.Equals("Windows.ActionCenter.SmartOptOut", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                try
+                {
+                    using var sub = settingsKey.OpenSubKey(subName, writable: true);
+                    if (sub == null) continue;
+                    if (!_backup.AppBanners.ContainsKey(subName))
+                        _backup.AppBanners[subName] = sub.GetValue(ShowBannerValue) is int sv ? sv : null;
+                    sub.SetValue(ShowBannerValue, 0, RegistryValueKind.DWord);
+                }
+                catch { }
+            }
+
+            SaveBackup();
+            BroadcastNotifChange();
+            _winSuppressed = true;
+        }
+        catch (Exception ex) { Config.Log(ex); }
+    }
+
+    static void SuppressAppBanner(string aumid)
+    {
+        if (string.IsNullOrWhiteSpace(aumid) || aumid.Contains('\\')) return;
+        lock (BannerSync)
+        try
+        {
+            if (!_winSuppressed || _backup == null || _backup.AppBanners.ContainsKey(aumid)) return;
+            using var settingsKey = Registry.CurrentUser.CreateSubKey(NotifSettingsPath);
+            using var sub = settingsKey?.CreateSubKey(aumid);
+            if (sub == null) return;
+            _backup.AppBanners[aumid] = sub.GetValue(ShowBannerValue) is int sv ? sv : null;
+            sub.SetValue(ShowBannerValue, 0, RegistryValueKind.DWord);
+            SaveBackup();
+            BroadcastNotifChange();
+        }
+        catch { }
+    }
+
+    static void RestoreWindowsBanners()
+    {
+        lock (BannerSync)
+        try
+        {
+            if (_backup == null && File.Exists(BackupFilePath))
+            {
+                try
+                {
+                    _backup = JsonSerializer.Deserialize<WinNotifBackup>(File.ReadAllText(BackupFilePath));
+                }
+                catch { _backup = null; }
+            }
+            if (_backup == null)
+            {
+                _winSuppressed = false;
+                return;
+            }
+
+            using var settingsKey = Registry.CurrentUser.OpenSubKey(NotifSettingsPath, writable: true);
+            if (settingsKey != null)
+            {
+                if (_backup.HadGlobal)
+                    settingsKey.SetValue(GlobalToastsValue, _backup.GlobalValue, RegistryValueKind.DWord);
+                else
+                    settingsKey.DeleteValue(GlobalToastsValue, throwOnMissingValue: false);
+
+                foreach (var (subName, origVal) in _backup.AppBanners)
+                {
+                    try
+                    {
+                        using var sub = settingsKey.OpenSubKey(subName, writable: true);
+                        if (sub == null) continue;
+                        if (origVal.HasValue)
+                            sub.SetValue(ShowBannerValue, origVal.Value, RegistryValueKind.DWord);
+                        else
+                            sub.DeleteValue(ShowBannerValue, throwOnMissingValue: false);
+                    }
+                    catch { }
+                }
+            }
+
+            BroadcastNotifChange();
+            try { if (File.Exists(BackupFilePath)) File.Delete(BackupFilePath); } catch { }
+            _backup = null;
+            _winSuppressed = false;
+        }
+        catch (Exception ex) { Config.Log(ex); }
+    }
+
+    static void SaveBackup()
+    {
+        if (_backup == null) return;
+        try
+        {
+            Directory.CreateDirectory(Config.Dir);
+            var tmp = BackupFilePath + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(_backup));
+            File.Move(tmp, BackupFilePath, true);
+        }
+        catch { }
+    }
+
+    static void BroadcastNotifChange()
+    {
+        try
+        {
+            Native.SendNotifyMessage(Native.HWND_BROADCAST, Native.WM_SETTINGCHANGE, UIntPtr.Zero, "Policy");
+            Native.SendNotifyMessage(Native.HWND_BROADCAST, Native.WM_SETTINGCHANGE, UIntPtr.Zero, NotifSettingsPath);
+        }
+        catch { }
     }
 
     /// <summary>Sollen gerade keine Banner erscheinen (Nicht stören, Spiel im Vollbild, gesperrt)?</summary>
@@ -125,6 +298,7 @@ public static class NotificationCenter
                 if (!Seen.Add(n.Id)) continue;
                 var item = await Read(n);
                 if (item == null) continue;
+                if (item.Aumid.Length > 0) SuppressAppBanner(item.Aumid);
                 Items.Insert(0, item);
                 if (_primed && !Quiet()) ToastHost.Show(item);
             }

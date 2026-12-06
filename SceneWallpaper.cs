@@ -27,9 +27,9 @@ namespace FancyEngine;
 public static partial class SceneWallpaper
 {
     public const string ManifestFileName = "fancy.wallpaper.json";
-    public const int CurrentConverterVersion = 12;
+    public const int CurrentConverterVersion = 13;
 
-    enum Rg88Mode { Sprite, Mask, FlowMap }
+    enum Rg88Mode { Sprite, Mask, FlowMap, Opaque }
 
     static readonly HashSet<string> KnownAssetExts = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -264,11 +264,23 @@ public static partial class SceneWallpaper
         CancellationToken ct,
         string? sourceId = null,
         string? userPropertiesOverrideJson = null,
-        IReadOnlyList<string>? steamLibraries = null)
+        IReadOnlyList<string>? steamLibraries = null,
+        string? explicitTargetDir = null)
     {
         Directory.CreateDirectory(Config.WallpaperDir);
-        var targetDir = AllocateTargetDir("WE - " + title, sourceId);
+        var targetDir = !string.IsNullOrWhiteSpace(explicitTargetDir)
+            ? explicitTargetDir
+            : AllocateTargetDir("WE - " + title, sourceId);
         Directory.CreateDirectory(targetDir);
+        string? existingPreview = null;
+        if (string.IsNullOrWhiteSpace(previewFile))
+        {
+            var prevManifest = WebWallpaperWindow.TryReadManifest(Path.Combine(targetDir, ManifestFileName));
+            if (!string.IsNullOrWhiteSpace(prevManifest?.Preview) &&
+                !prevManifest.Preview.StartsWith("assets/", StringComparison.OrdinalIgnoreCase) &&
+                File.Exists(Path.Combine(targetDir, prevManifest.Preview)))
+                existingPreview = prevManifest.Preview;
+        }
         var assetsDir = Path.Combine(targetDir, "assets");
         // Alte Assets beim Neu-Konvertieren sauber entfernen
         try { if (Directory.Exists(assetsDir)) Directory.Delete(assetsDir, true); } catch { }
@@ -291,7 +303,7 @@ public static partial class SceneWallpaper
                 {
                     if (string.IsNullOrWhiteSpace(rawRef)) return null;
                     var candidates = BuildAssetPathCandidates(rawRef, "materials", [".tex", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".webm", ".bmp", ".tga", ".dds"]);
-                    string cachePrefix = rg88Mode switch { Rg88Mode.FlowMap => "flow|", Rg88Mode.Mask => "mask|", _ => "tex|" };
+                    string cachePrefix = rg88Mode switch { Rg88Mode.FlowMap => "flow|", Rg88Mode.Mask => "mask|", Rg88Mode.Opaque => "opaque|", _ => "tex|" };
                     foreach (var cand in candidates)
                     {
                         var cacheKey = cachePrefix + cand;
@@ -478,6 +490,7 @@ public static partial class SceneWallpaper
             }
         }
 
+        if (relPreview == null) relPreview = existingPreview;
         if (relPreview == null && sceneData.Layers.Count > 0)
         {
             var firstImg = sceneData.Layers.FirstOrDefault(l => !l.IsVideo && !string.IsNullOrEmpty(l.Src));
@@ -499,6 +512,7 @@ public static partial class SceneWallpaper
             Entry = "index.html",
             Preview = relPreview,
             SourceId = sourceId,
+            SourceFolder = sourceFolder,
             UserPropertiesJson = userPropertiesOverrideJson,
             ConverterVersion = CurrentConverterVersion
         };
@@ -837,8 +851,8 @@ public static partial class SceneWallpaper
         public double AttractStrength { get; set; }
         public double AttractThreshold { get; set; } = 400;
         public bool AttractMouse { get; set; }
-        public double AlphaMin { get; set; } = 0.4;
-        public double AlphaMax { get; set; } = 0.9;
+        public double AlphaMin { get; set; } = 1.0;
+        public double AlphaMax { get; set; } = 1.0;
         public double RotMin { get; set; }
         public double RotMax { get; set; }
         public double RotXMin { get; set; }
@@ -1142,7 +1156,7 @@ public static partial class SceneWallpaper
                     SceneParticleSpec? pSpec = null;
                     if (partProp.ValueKind == JsonValueKind.Object)
                     {
-                        pSpec = ParseParticleJson(partProp, obj, vfs, userProps, extractTex, objId, parentId, myZ, ox, oy, sx, sy, rz, data.OrthoW, data.OrthoH, alpha, tintHex, px, py);
+                        pSpec = ParseParticleJson(partProp, obj, vfs, userProps, extractTex, assetsDir, objId, parentId, myZ, ox, oy, sx, sy, rz, data.OrthoW, data.OrthoH, alpha, tintHex, px, py);
                     }
                     else
                     {
@@ -1155,7 +1169,7 @@ public static partial class SceneWallpaper
                                 try
                                 {
                                     using var pDoc = JsonDocument.Parse(pBytes, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
-                                    pSpec = ParseParticleJson(pDoc.RootElement, obj, vfs, userProps, extractTex, objId, parentId, myZ, ox, oy, sx, sy, rz, data.OrthoW, data.OrthoH, alpha, tintHex, px, py);
+                                    pSpec = ParseParticleJson(pDoc.RootElement, obj, vfs, userProps, extractTex, assetsDir, objId, parentId, myZ, ox, oy, sx, sy, rz, data.OrthoW, data.OrthoH, alpha, tintHex, px, py);
                                 }
                                 catch { }
                             }
@@ -1216,7 +1230,7 @@ public static partial class SceneWallpaper
                         BackgroundColor = bgHex,
                         X = ox,
                         Y = oy,
-                        FontSize = Math.Clamp(ReadNumberProp(obj, "pointsize", userProps, 40) * Math.Max(0.4, Math.Abs(sy)), 12, 240),
+                        FontSize = Math.Clamp(ReadNumberProp(obj, "pointsize", userProps, 40), 8, 240),
                         Color = tintHex ?? "#ffffff",
                         Alpha = Math.Clamp(alpha, 0, 1),
                         ParallaxX = px,
@@ -1797,7 +1811,7 @@ public static partial class SceneWallpaper
         if (combined.Contains("foliagesway") || combined.Contains("sway")) return "foliagesway";
         if (combined.Contains("shake")) return "shake";
         if (combined.Contains("iris") || combined.Contains("eyeblink") || combined.Contains("eye_blink")) return "iris";
-        if (combined.Contains("scroll") || combined.Contains("pan") || combined.Contains("cloudmotion")) return "scroll";
+        if (combined.Contains("scroll") || combined.Contains("/pan") || combined.Contains("pan_") || combined.Contains("_pan") || combined == "pan") return "scroll";
         if (combined.Contains("pulse") || combined.Contains("blink") || combined.Contains("flicker")) return "pulse";
         if (combined.Contains("godray") || combined.Contains("lightshaft") || combined.Contains("sunbeam")) return "godrays";
         if (combined.Contains("caustic")) return "caustics";
@@ -1838,7 +1852,19 @@ public static partial class SceneWallpaper
         return "";
     }
 
-    sealed record ResolvedModel(DecodedTex? Tex, string Blend, string? PuppetPath = null, bool CopyBg = false);
+    sealed record ResolvedModel(DecodedTex? Tex, string Blend, string? PuppetPath = null, bool CopyBg = false, bool MatFound = false);
+
+    static string MapMaterialBlend(string? raw) => (raw ?? "normal").ToLowerInvariant() switch
+    {
+        "additive" or "add" or "lighter" or "colordodge" => "lighter",
+        "screen" => "screen",
+        "multiply" => "multiply",
+        "darken" => "darken",
+        "lighten" => "lighten",
+        "subtract" => "subtract",
+        "opaque" => "opaque",
+        _ => "normal"
+    };
 
     static ResolvedModel? ResolveModelToTexture(string modelOrMatRef, SceneVfs vfs, Func<string?, Rg88Mode, DecodedTex?> extractTex)
     {
@@ -1871,6 +1897,9 @@ public static partial class SceneWallpaper
             try
             {
                 using var doc = JsonDocument.Parse(matBytes, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+                var rootBlend = ReadRawStringProp(doc.RootElement, "blending");
+                if (!string.IsNullOrWhiteSpace(rootBlend))
+                    blend = MapMaterialBlend(rootBlend);
                 if (doc.RootElement.TryGetProperty("passes", out var passes) && passes.ValueKind == JsonValueKind.Array && passes.GetArrayLength() > 0)
                 {
                     foreach (var pass in passes.EnumerateArray())
@@ -1878,18 +1907,21 @@ public static partial class SceneWallpaper
                         if (pass.ValueKind != JsonValueKind.Object) continue;
                         if (blend == "normal")
                         {
-                            var b = (ReadRawStringProp(pass, "blending") ?? "normal").ToLowerInvariant();
-                            blend = b switch
+                            var b = ReadRawStringProp(pass, "blending");
+                            if (!string.IsNullOrWhiteSpace(b))
+                                blend = MapMaterialBlend(b);
+                            else if (pass.TryGetProperty("combos", out var combos) && combos.ValueKind == JsonValueKind.Object)
                             {
-                                "additive" or "add" => "lighter",
-                                "screen" => "screen",
-                                "multiply" => "multiply",
-                                "darken" => "darken",
-                                "lighten" => "lighten",
-                                "subtract" => "subtract",
-                                "opaque" => "opaque",
-                                _ => "normal"
-                            };
+                                foreach (var c in combos.EnumerateObject())
+                                {
+                                    if (c.Name.Equals("ADDITIVE", StringComparison.OrdinalIgnoreCase) &&
+                                        c.Value.ValueKind == JsonValueKind.Number && c.Value.TryGetInt32(out var av) && av != 0)
+                                    {
+                                        blend = "lighter";
+                                        break;
+                                    }
+                                }
+                            }
                         }
                         if (texRef == null && pass.TryGetProperty("textures", out var texArr) && texArr.ValueKind == JsonValueKind.Array)
                         {
@@ -1913,8 +1945,9 @@ public static partial class SceneWallpaper
             catch { }
         }
 
-        var dec = extractTex(texRef, Rg88Mode.Sprite) ?? extractTex(materialRef, Rg88Mode.Sprite) ?? extractTex(modelOrMatRef, Rg88Mode.Sprite);
-        return (dec != null || matFound || copyBg) ? new ResolvedModel(dec, blend, puppetPath, copyBg) : null;
+        var texMode = blend == "opaque" ? Rg88Mode.Opaque : Rg88Mode.Sprite;
+        var dec = extractTex(texRef, texMode) ?? extractTex(materialRef, texMode) ?? extractTex(modelOrMatRef, texMode);
+        return (dec != null || matFound || copyBg) ? new ResolvedModel(dec, blend, puppetPath, copyBg, matFound) : null;
     }
 
     // ---------- 1:1 Wallpaper Engine Puppet .mdl Parser (MDLV / MDLS / MDAT / MDLA) ----------
@@ -2237,6 +2270,7 @@ public static partial class SceneWallpaper
         SceneVfs vfs,
         Dictionary<string, JsonElement> userProps,
         Func<string?, Rg88Mode, DecodedTex?> extractTex,
+        string assetsDir,
         int objId,
         int? parentId,
         int zOrder,
@@ -2251,6 +2285,7 @@ public static partial class SceneWallpaper
 
             string animMode = (ReadRawStringProp(root, "animationmode") ?? "sequence").ToLowerInvariant();
             int pFlags = (int)Math.Round(ReadNumberProp(root, "flags", userProps, 0));
+            string resolvedBlend = (rm != null && rm.MatFound) ? rm.Blend : "lighter";
             var spec = new SceneParticleSpec
             {
                 Id = objId,
@@ -2272,13 +2307,34 @@ public static partial class SceneWallpaper
                 EmitH = orthoH * 0.4,
                 Count = (int)Math.Clamp(ReadNumberProp(root, "maxcount", userProps, 48), 1, 4096),
                 LayerAlpha = Math.Clamp(alpha, 0, 1),
-                Blend = rm?.Blend ?? "normal",
+                Blend = resolvedBlend,
                 ColorMin = tint ?? "#ffffff",
                 ColorMax = tint ?? "#ffffff",
                 ParallaxX = px,
                 ParallaxY = py,
                 WorldSpace = (pFlags & 1) != 0
             };
+
+            if (spec.Blend == "normal" && rm?.Tex != null && !rm.Tex.IsVideo)
+            {
+                if (spec.AtlasFiles != null && spec.AtlasFiles.Count > 0)
+                {
+                    for (int ai = 0; ai < spec.AtlasFiles.Count; ai++)
+                    {
+                        var updated = TryStripOpaqueBlackParticleBg(assetsDir, spec.AtlasFiles[ai]);
+                        if (updated != null)
+                        {
+                            spec.AtlasFiles[ai] = updated;
+                            if (ai == 0) spec.Src = updated;
+                        }
+                    }
+                }
+                else if (!string.IsNullOrEmpty(spec.Src))
+                {
+                    var updated = TryStripOpaqueBlackParticleBg(assetsDir, spec.Src);
+                    if (updated != null) spec.Src = updated;
+                }
+            }
 
             // Renderer-Typ (sprite / spritetrail / rope)
             if (root.TryGetProperty("renderer", out var renderers) && renderers.ValueKind == JsonValueKind.Array)
@@ -2646,7 +2702,7 @@ public static partial class SceneWallpaper
                     try
                     {
                         using var chDoc = JsonDocument.Parse(chBytes, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
-                        var chSpec = ParseParticleJson(chDoc.RootElement, sceneObj, vfs, userProps, extractTex, objId * 31 + childList.Count + 1, parentId, zOrder, ox, oy, sx, sy, rz, orthoW, orthoH, alpha, tint, px, py, depth + 1);
+                        var chSpec = ParseParticleJson(chDoc.RootElement, sceneObj, vfs, userProps, extractTex, assetsDir, objId * 31 + childList.Count + 1, parentId, zOrder, ox, oy, sx, sy, rz, orthoW, orthoH, alpha, tint, px, py, depth + 1);
                         if (chSpec != null)
                         {
                             childList.Add(new SceneParticleChildSpec { Type = chType, Probability = chProb, Particle = chSpec });
@@ -3070,6 +3126,57 @@ public static partial class SceneWallpaper
     get clearcolor() { return scene.clearColor || '#000000'; },
     set clearcolor(v) { if (typeof v === 'string') scene.clearColor = v; }
   };
+  function createScriptProperties() {
+    const props = {};
+    const builder = {
+      addCheckbox: (o, _l, v) => {
+        const cfg = (typeof o === 'object' && o) ? o : { name: o, value: v };
+        if (cfg.name) props[cfg.name] = Boolean(cfg.name in scriptUserProps ? scriptUserProps[cfg.name] : (cfg.value ?? false));
+        return builder;
+      },
+      addSlider: (o, _l, v) => {
+        const cfg = (typeof o === 'object' && o) ? o : { name: o, value: v };
+        if (cfg.name) props[cfg.name] = Number(cfg.name in scriptUserProps ? scriptUserProps[cfg.name] : (cfg.value ?? cfg.min ?? 0));
+        return builder;
+      },
+      addText: (o, _l, v) => {
+        const cfg = (typeof o === 'object' && o) ? o : { name: o, value: v };
+        if (cfg.name) props[cfg.name] = String(cfg.name in scriptUserProps ? scriptUserProps[cfg.name] : (cfg.value ?? ''));
+        return builder;
+      },
+      addCombo: (o, _l, v) => {
+        const cfg = (typeof o === 'object' && o) ? o : { name: o, value: v };
+        if (cfg.name) {
+          let val = cfg.name in scriptUserProps ? scriptUserProps[cfg.name] : cfg.value;
+          if (val === undefined && Array.isArray(cfg.options) && cfg.options.length) val = cfg.options[0].value ?? cfg.options[0];
+          props[cfg.name] = val ?? 0;
+        }
+        return builder;
+      },
+      addColor: (o, _l, v) => {
+        const cfg = (typeof o === 'object' && o) ? o : { name: o, value: v };
+        if (cfg.name) {
+          const raw = cfg.name in scriptUserProps ? scriptUserProps[cfg.name] : (cfg.value ?? new Vec3(1, 1, 1));
+          if (typeof raw === 'string') {
+            const parts = raw.trim().split(/[ ,]+/).map(Number);
+            props[cfg.name] = (parts.length >= 3 && parts.every(Number.isFinite))
+              ? new Vec3(parts[0], parts[1], parts[2])
+              : new Vec3(...parseHexRgb(raw));
+          } else {
+            props[cfg.name] = raw;
+          }
+        }
+        return builder;
+      },
+      addFile: (o, _l, v) => {
+        const cfg = (typeof o === 'object' && o) ? o : { name: o, value: v };
+        if (cfg.name) props[cfg.name] = cfg.name in scriptUserProps ? scriptUserProps[cfg.name] : (cfg.value ?? '');
+        return builder;
+      },
+      finish: () => props
+    };
+    return builder;
+  }
   function compileSceneScript(src, layerObj) {
     if (!src || typeof src !== 'string') return null;
     try {
@@ -3077,10 +3184,10 @@ public static partial class SceneWallpaper
         .replace(/^\s*['"]use strict['"];?/gm, '')
         .replace(/^\s*import\s+[\s\S]*?\s+from\s+['"][^'"]+['"];?/gm, '')
         .replace(/^\s*import\s+['"][^'"]+['"];?/gm, '')
-        .replace(/\bexport\s+function\b/g, 'function')
-        .replace(/\bexport\s+(let|var|const)\b/g, '$1')
+        .replace(/\bexport\s+(async\s+)?function\b/g, '$1function')
+        .replace(/\bexport\s+(let|var|const|class)\b/g, '$1')
         .replace(/\bexport\s+default\b/g, '');
-      const fn = new Function('engine', 'input', 'thisLayer', 'thisScene', 'thisObject', 'shared', 'storage', 'localStorage', 'Vec2', 'Vec3', 'Vec4', 'WEColor', 'WEMath',
+      const fn = new Function('engine', 'input', 'thisLayer', 'thisScene', 'thisObject', 'shared', 'storage', 'localStorage', 'Vec2', 'Vec3', 'Vec4', 'WEColor', 'WEMath', 'createScriptProperties',
         `${cleaned}\nreturn {
           init: typeof init === 'function' ? init : null,
           update: typeof update === 'function' ? update : null,
@@ -3097,7 +3204,7 @@ public static partial class SceneWallpaper
           mediaTimelineChanged: typeof mediaTimelineChanged === 'function' ? mediaTimelineChanged : null,
           mediaThumbnailChanged: typeof mediaThumbnailChanged === 'function' ? mediaThumbnailChanged : null
         };`);
-      const inst = fn(scriptEngine, scriptInput, layerObj, scriptScene, layerObj, scriptShared, scriptStorage, scriptStorage, Vec2, Vec3, Vec4, WEColor, WEMath);
+      const inst = fn(scriptEngine, scriptInput, layerObj, scriptScene, layerObj, scriptShared, scriptStorage, scriptStorage, Vec2, Vec3, Vec4, WEColor, WEMath, createScriptProperties);
       if (!inst) return null;
       const hasAny = Object.values(inst).some(v => typeof v === 'function');
       if (!hasAny) return null;
@@ -3784,9 +3891,9 @@ public static partial class SceneWallpaper
           uv -= look;
         }
 
-        // 1) Scroll (mask-blended ohne Scheren an weichen Maskenkanten!)
+        // 1) Scroll (nie auf maskiertem Hintergrundfoto: sonst fliegt das ganze Bild durch den Himmel/Maske!)
         vec2 scrollUv = uv;
-        if (uScroll.z > 0.5) {
+        if (uScroll.z > 0.5 && (uHasMask == 0 || uScroll.w < 0.5)) {
           vec2 delta = vec2(-uScroll.x, uScroll.y) * uTime;
           scrollUv = uUvMin + fract((uv - uUvMin) / max(uUvSize, vec2(0.0001)) + delta) * uUvSize;
           if (uHasMask == 0) uv = scrollUv;
@@ -3801,33 +3908,34 @@ public static partial class SceneWallpaper
           if (uHasFlow > 0) {
             vec2 fv = texture(uFlow, clamp(vLocal, 0.0, 1.0)).rg * 2.0 - 1.0;
             fv.y = -fv.y;
-            if (length(fv) > 0.01) { dir = fv; usedFlow = true; }
+            dir = fv;
+            usedFlow = true;
           }
-          float freq = clamp(uShake.z, 0.3, 2.5);
-          float w1 = sin(st + vLocal.x * freq * 0.65 + vLocal.y * freq * 0.55);
-          float w2 = sin(st * 1.47 + 1.2 + vLocal.y * freq * 0.7 - vLocal.x * freq * 0.45) * 0.35;
+          float freq = clamp(uShake.z, 0.4, 6.0);
+          float w1 = sin(st + vLocal.x * freq * 1.1 + vLocal.y * freq * 0.9);
+          float w2 = sin(st * 1.47 + 1.2 + vLocal.y * freq * 1.3 - vLocal.x * freq * 0.8) * 0.35;
           float wave = (w1 + w2) / 1.35;
-          float str = min(uShake.x, 1.8) * 0.016 * mCurve;
+          float str = min(uShake.x, 1.8) * 0.0055 * mCurve;
           if (usedFlow) {
             uv -= dir * wave * str;
           } else {
-            float perp = cos(st * 0.85 + vLocal.x * freq * 0.5) * 0.18;
+            float perp = cos(st * 0.85 + vLocal.x * freq * 0.8) * 0.18;
             vec2 perpDir = vec2(-dir.y, dir.x);
             uv -= (dir * wave + perpDir * perp) * str;
           }
         }
 
-        // 3) Foliage Sway (natürliches, zusammenhängendes Biegen von Ästen & Laub)
+        // 3) Foliage Sway (dezentes, natürliches Blatt- & Ast-Wiegen ohne Gummiband-Verzerrung)
         if (uSway.x > 0.0001) {
           float wt = uTime * uSway.y + uSwayDir.z;
           float mCurve = pow(clamp(mask, 0.0, 1.0), max(0.8, uSway.w));
-          float freq = clamp(uSway.z, 0.3, 2.2) * 0.38;
-          float gust = sin(wt + vLocal.x * freq + vLocal.y * freq * 0.5) * 0.72
-                     + sin(wt * 1.53 + 1.3 + vLocal.y * freq * 0.6) * 0.28;
-          float arc = cos(wt * 0.9 + vLocal.x * freq * 0.5) * 0.12;
+          float freq = clamp(uSway.z, 0.5, 12.0) * 1.1;
+          float gust = sin(wt + vLocal.x * freq + vLocal.y * freq * 0.65) * 0.72
+                     + sin(wt * 1.53 + 1.3 + vLocal.y * freq * 0.85) * 0.28;
+          float arc = cos(wt * 0.9 + vLocal.x * freq * 0.7) * 0.14;
           vec2 windDir = normalize(vec2(uSwayDir.x, -uSwayDir.y) + vec2(0.0001));
           vec2 windPerp = vec2(-windDir.y, windDir.x);
-          uv -= (windDir * gust + windPerp * arc) * min(uSway.x, 1.8) * 0.018 * mCurve;
+          uv -= (windDir * gust + windPerp * arc) * min(uSway.x, 1.8) * 0.0065 * mCurve;
         }
 
         // 4) Water Waves (inkl. Richtungsrotation uWaterWaves.w!)
@@ -3900,11 +4008,11 @@ public static partial class SceneWallpaper
             acc += s1 * smoothstep(uBloomPass.y * 0.85, uBloomPass.y + 0.35, l1) * 0.062;
             acc += s2 * smoothstep(uBloomPass.y * 0.85, uBloomPass.y + 0.35, l2) * 0.042;
           }
-          col = vec4(baseC.rgb + acc * uBloomPass.z * 0.45, baseC.a);
+          col = vec4(baseC.rgb + acc * uBloomPass.z * 0.18, baseC.a);
         } else if (uWaterFlow.w > 0.5 && uHasFlow > 0) {
           vec2 fRaw = texture(uFlow, clamp(vLocal, 0.0, 1.0)).rg * 2.0 - 1.0;
           fRaw.y = -fRaw.y;
-          vec2 flow = fRaw * min(uWaterFlow.x, 1.5) * 0.25 * mask;
+          vec2 flow = fRaw * min(uWaterFlow.x, 1.5) * 0.055 * mask;
           float p0 = fract(uTime * uWaterFlow.y);
           float p1 = fract(uTime * uWaterFlow.y + 0.5);
           float blend = abs(2.0 * p0 - 1.0);
@@ -3936,7 +4044,7 @@ public static partial class SceneWallpaper
               + texture(uTex, clamp(uv + vec2(-bx*2.0,  0.0), uvClampLo, uvClampHi)) * 0.03
               + texture(uTex, clamp(uv + vec2( 0.0,  b*2.0), uvClampLo, uvClampHi)) * 0.03
               + texture(uTex, clamp(uv + vec2( 0.0, -b*2.0), uvClampLo, uvClampHi)) * 0.03;
-        } else if (uScroll.z > 0.5 && uHasMask > 0) {
+        } else if (uScroll.z > 0.5 && uHasMask > 0 && uScroll.w < 0.5) {
           col = mix(texture(uTex, uv), texture(uTex, scrollUv), mask);
         } else {
           col = texture(uTex, uv);
@@ -4226,17 +4334,19 @@ public static partial class SceneWallpaper
     gl.bindVertexArray(customQuadVao);
     const vb = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, vb);
-    // interleaved pos3 + uv2 fullscreen clip quad
+    // interleaved pos3 (0) + uv2 (1) + uv4 (4) fullscreen clip quad (stride = 36 bytes)
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
-      -1, -1, 0,  0, 0,
-       1, -1, 0,  1, 0,
-      -1,  1, 0,  0, 1,
-       1,  1, 0,  1, 1
+      -1, -1, 0,  0, 0,  0, 0, 0, 0,
+       1, -1, 0,  1, 0,  1, 0, 1, 0,
+      -1,  1, 0,  0, 1,  0, 1, 0, 1,
+       1,  1, 0,  1, 1,  1, 1, 1, 1
     ]), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 20, 0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 36, 0);
     gl.enableVertexAttribArray(1);
-    gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 20, 12);
+    gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 36, 12);
+    gl.enableVertexAttribArray(4);
+    gl.vertexAttribPointer(4, 4, gl.FLOAT, false, 36, 20);
     gl.bindVertexArray(null);
     return customQuadVao;
   }
@@ -4251,10 +4361,15 @@ public static partial class SceneWallpaper
         gl.useProgram(prog);
         for (let i = 0; i < 8; i++) gl.uniform1i(loc('g_Texture' + i), i);
         weShaderRt.applyAnnotatedUniforms(prog, loc, ps.vertex, ps.fragment, ps.values, ps);
-        const textures = (ps.textures || []).map(src => (!src || src.startsWith('_rt_')) ? src : loadTexObj(src, false, false));
+        const textures = (ps.textures || []).map((src, slot) => {
+          if (!src || src.startsWith('_rt_')) return src;
+          const sl = src.toLowerCase();
+          const wrapRep = slot >= 1 && !sl.includes('mask') && !sl.includes('opacity');
+          return loadTexObj(src, wrapRep, false);
+        });
         return { ps, prog, loc, textures };
       });
-      return { spec: cp, passes: compiledPasses, namedFbos: new Map() };
+      return { spec: cp, passes: compiledPasses, namedFbos: new Map(), scratchFbos: null };
     } catch (e) {
       console.warn('Custom WE effect shader fallback:', cp.name, e.message);
       return null;
@@ -4262,6 +4377,8 @@ public static partial class SceneWallpaper
   }
 
   const identMat4 = new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
+  const uvProjMat4 = new Float32Array([0.5,0,0,0, 0,0.5,0,0, 0,0,1,0, 0.5,0.5,0,1]);
+  const uvProjInvMat4 = new Float32Array([2,0,0,0, 0,2,0,0, 0,0,1,0, -1,-1,0,1]);
   let lastMouseNx = 0.5, lastMouseNy = 0.5;
   function runCustomPipeline(rt, inputTex, outFbo, outW, outH, t, dt, sceneBgTex) {
     ensureCustomQuadVao();
@@ -4296,9 +4413,17 @@ public static partial class SceneWallpaper
       const ps = cp.ps;
       const isLast = pi === rt.passes.length - 1;
       const targetNamed = ps.target ? rt.namedFbos.get(ps.target) : null;
-      const dstFbo = targetNamed ? targetNamed.fbo : (isLast ? outFbo : outFbo);
       const dstW = targetNamed ? targetNamed.w : outW;
       const dstH = targetNamed ? targetNamed.h : outH;
+      let scratchFbo = null;
+      if (!targetNamed && !isLast) {
+        if (!rt.scratchFbos || rt.scratchFbos.w !== dstW || rt.scratchFbos.h !== dstH) {
+          if (rt.scratchFbos) { for (const s of rt.scratchFbos.slots) { gl.deleteFramebuffer(s.fbo); gl.deleteTexture(s.tex); } }
+          rt.scratchFbos = createFboPair(dstW, dstH);
+        }
+        scratchFbo = rt.scratchFbos.slots[(pi + 1) % 2];
+      }
+      const dstFbo = targetNamed ? targetNamed.fbo : (scratchFbo ? scratchFbo.fbo : outFbo);
 
       gl.bindFramebuffer(gl.FRAMEBUFFER, dstFbo);
       gl.viewport(0, 0, dstW, dstH);
@@ -4333,7 +4458,7 @@ public static partial class SceneWallpaper
       }
       for (const b of (ps.binds || [])) {
         if (b.name === 'previous') bindSlot(b.index, prevTex, prevW, prevH);
-        else if (b.name === '_rt_FullFrameBuffer') bindSlot(b.index, sceneBgTex || prevTex, outW, outH);
+        else if (b.name === '_rt_FullFrameBuffer' || b.name === '_rt_MipMappedFrameBuffer') bindSlot(b.index, sceneBgTex || prevTex, outW, outH);
         else if (rt.namedFbos.has(b.name)) {
           const nf = rt.namedFbos.get(b.name);
           bindSlot(b.index, nf.tex, nf.w, nf.h);
@@ -4341,8 +4466,8 @@ public static partial class SceneWallpaper
       }
 
       gl.uniformMatrix4fv(cp.loc('g_ModelViewProjectionMatrix'), false, identMat4);
-      gl.uniformMatrix4fv(cp.loc('g_EffectTextureProjectionMatrix'), false, identMat4);
-      gl.uniformMatrix4fv(cp.loc('g_EffectTextureProjectionMatrixInverse'), false, identMat4);
+      gl.uniformMatrix4fv(cp.loc('g_EffectTextureProjectionMatrix'), false, uvProjMat4);
+      gl.uniformMatrix4fv(cp.loc('g_EffectTextureProjectionMatrixInverse'), false, uvProjInvMat4);
       gl.uniformMatrix4fv(cp.loc('g_EffectModelViewProjectionMatrix'), false, identMat4);
       gl.uniform1f(cp.loc('g_Time'), t);
       gl.uniform1f(cp.loc('g_Frametime'), dt);
@@ -4352,9 +4477,12 @@ public static partial class SceneWallpaper
       gl.uniform2f(cp.loc('g_PointerPositionLast'), lastMouseNx, 1 - lastMouseNy);
       gl.uniform2f(cp.loc('g_ParallaxPosition'), cx * 0.5 + 0.5, cy * 0.5 + 0.5);
       weShaderRt.bindAudioUniforms(cp.loc, audioSpectrum128);
+      gl.vertexAttrib4f(7, 1, 1, 1, 1);
+      gl.vertexAttrib4f(2, 0, 0, 1, 0);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
       if (targetNamed) { prevTex = targetNamed.tex; prevW = targetNamed.w; prevH = targetNamed.h; }
+      else if (scratchFbo) { prevTex = scratchFbo.tex; prevW = dstW; prevH = dstH; }
     }
     gl.bindVertexArray(null);
   }
@@ -4409,7 +4537,7 @@ public static partial class SceneWallpaper
         videoHost.appendChild(v);
         item.domVideo = v;
       } else {
-        v.style.display = 'none';
+        v.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0.001;pointer-events:none;';
         document.body.appendChild(v);
         item.video = v;
         if (useGl) item.videoGlTex = createGlTex(null, false);
@@ -4555,7 +4683,7 @@ public static partial class SceneWallpaper
           break;
         case 'scroll': {
           let sx = e.speedX ?? 0, sy = e.speedY ?? 0;
-          if (!e.hasExplicitScroll && sx === 0 && sy === 0) sx = e.speed ? e.speed * 0.06 : 0.05;
+          if (!e.hasExplicitScroll && sx === 0 && sy === 0 && (e.speed ?? 0) !== 0) sx = e.speed * 0.06;
           p.scroll = [sx, sy, (sx !== 0 || sy !== 0) ? 1 : 0, isBaseLayer ? 1 : 0];
           break;
         }
@@ -4616,9 +4744,11 @@ public static partial class SceneWallpaper
         case 'hueshift':
           p.colorFx[0] = e.speed ?? 0.25;
           break;
-        case 'chromatic':
-          p.colorFx[1] = Math.max(p.colorFx[1], Math.abs(e.strength ?? 0.008));
+        case 'chromatic': {
+          const cs = Math.abs(e.strength ?? 0.008);
+          p.colorFx[1] = Math.max(p.colorFx[1], Math.min(0.014, cs > 0.03 ? cs * 0.008 : cs));
           break;
+        }
         case 'glitch':
           p.colorFx[2] = Math.max(p.colorFx[2], Math.abs(e.strength ?? 0.25));
           break;
@@ -4709,21 +4839,24 @@ public static partial class SceneWallpaper
       const gx = (gxW * ca0 + gyW * sa0) / sx0;
       const gy = (-gxW * sa0 + gyW * ca0) / sy0;
       const drag = p.drag ?? 0;
-      const effT = drag > 0.05 ? (1 - Math.exp(-drag * age)) / drag : age;
-      const curVx = vx + gx * effT;
-      const curVy = vy + gy * effT;
+      const hasDrag = drag > 0.05;
+      const effT = hasDrag ? (1 - Math.exp(-drag * age)) / drag : age;
+      const gravTerm = hasDrag ? (age - effT) / drag : 0.5 * effT * effT;
+      const decay = hasDrag ? Math.exp(-drag * age) : 1;
+      const curVx = vx * decay + gx * effT;
+      const curVy = vy * decay + gy * effT;
 
       const sizeMin = p.sizeMin ?? 10;
       const sizeMax = Math.max(sizeMin, p.sizeMax ?? 28);
-      const alphaMin = p.alphaMin ?? 0.4;
-      const alphaMax = Math.max(alphaMin, p.alphaMax ?? 0.9);
+      const alphaMin = p.alphaMin ?? 1.0;
+      const alphaMax = Math.max(alphaMin, p.alphaMax ?? 1.0);
       const rotMin = p.rotMin ?? 0, rotMax = p.rotMax ?? 0;
       const angMin = p.angVelMin ?? 0, angMax = p.angVelMax ?? 0;
       const col = palette ? palette[Math.floor(Math.random() * palette.length)] : lerpColor(c0, c1, Math.random());
 
       return {
-        x: sx + vx * effT + 0.5 * gx * effT * effT,
-        y: sy + vy * effT + 0.5 * gy * effT * effT,
+        x: sx + vx * effT + gx * gravTerm,
+        y: sy + vy * effT + gy * gravTerm,
         vx: curVx,
         vy: curVy,
         life, age,
@@ -4755,15 +4888,29 @@ public static partial class SceneWallpaper
 
   // Text-Objekte (mit SceneScript & exakter Z-Reihenfolge!)
   const runtimeTexts = (scene.texts || []).map((txt, idx) => {
-    const lo = { name: txt.name || '', text: txt.text || '' };
-    return {
+    const item = {
       kind: 'text',
       zOrder: txt.zOrder ?? (20000 + idx),
       spec: txt,
-      script: compileSceneScript(txt.textScript, lo),
+      script: null,
       curText: txt.text || ''
     };
+    const lo = nodeIdLayerMap.get(txt.id) || { id: txt.id, name: txt.name || '' };
+    if (!Object.getOwnPropertyDescriptor(lo, 'text')) {
+      Object.defineProperty(lo, 'text', {
+        get: () => item.curText,
+        set: v => { item.curText = String(v ?? ''); },
+        configurable: true
+      });
+    }
+    item.script = compileSceneScript(txt.textScript, lo);
+    return item;
   });
+  for (const sc of allCompiledScripts) {
+    if (!sc.dead && sc.applyUserProperties) {
+      try { sc.applyUserProperties(scriptUserProps); } catch {}
+    }
+  }
 
   // Exakte Z-Reihenfolge aus scene.json (Ebenen, Partikel & Texte gemischt in Original-Reihenfolge!)
   const renderQueue = [...runtimeLayers, ...emitters, ...runtimeTexts].sort((a, b) => a.zOrder - b.zOrder);
@@ -6128,13 +6275,13 @@ public static partial class SceneWallpaper
             6 => DecodeDxt3(payload, mipW, mipH),
             7 => DecodeDxt1(payload, mipW, mipH),
             8 => DecodeRg88(payload, mipW, mipH, rg88Mode),
-            9 => DecodeR8(payload, mipW, mipH),
+            9 => DecodeR8(payload, mipW, mipH, rg88Mode),
             10 => DecodeRgba16F(payload, mipW, mipH),
-            11 => DecodeR16F(payload, mipW, mipH),
+            11 => DecodeR16F(payload, mipW, mipH, rg88Mode),
             12 => DecodeRg16F(payload, mipW, mipH, rg88Mode),
             13 => DecodeRgba32F(payload, mipW, mipH),
             14 => DecodeBc7(payload, mipW, mipH),
-            15 => DecodeBc4(payload, mipW, mipH),
+            15 => DecodeBc4(payload, mipW, mipH, rg88Mode),
             16 => DecodeBc5(payload, mipW, mipH, rg88Mode),
             _ => null
         };
@@ -6248,12 +6395,12 @@ public static partial class SceneWallpaper
                     10 => DecodeRgba16F(body, w, h),
                     34 => DecodeRg16F(body, w, h, rg88Mode),
                     49 or 50 => DecodeRg88(body, w, h, rg88Mode),
-                    54 => DecodeR16F(body, w, h),
-                    61 or 62 => DecodeR8(body, w, h),
+                    54 => DecodeR16F(body, w, h, rg88Mode),
+                    61 or 62 => DecodeR8(body, w, h, rg88Mode),
                     70 or 71 or 72 => DecodeDxt1(body, w, h),
                     73 or 74 or 75 => DecodeDxt3(body, w, h),
                     76 or 77 or 78 => DecodeDxt5(body, w, h),
-                    79 or 80 or 81 => DecodeBc4(body, w, h),
+                    79 or 80 or 81 => DecodeBc4(body, w, h, rg88Mode),
                     82 or 83 or 84 => DecodeBc5(body, w, h, rg88Mode),
                     87 or 88 => SwapBgraToRgba(body, w, h),
                     94 or 95 => DecodeBc6h(body, w, h, signed: false),
@@ -6272,7 +6419,7 @@ public static partial class SceneWallpaper
                     "DXT1" => DecodeDxt1(body, w, h),
                     "DXT3" => DecodeDxt3(body, w, h),
                     "DXT5" => DecodeDxt5(body, w, h),
-                    "ATI1" or "BC4U" or "BC4S" => DecodeBc4(body, w, h),
+                    "ATI1" or "BC4U" or "BC4S" => DecodeBc4(body, w, h, rg88Mode),
                     "ATI2" or "BC5U" or "BC5S" => DecodeBc5(body, w, h, rg88Mode),
                     _ when rgbBits == 24 && body.Length >= w * h * 3 => DecodeRgb24(body, w, h, bgr: rMask == 0x00FF0000 || rMask == 0),
                     _ when body.Length >= w * h * 4 => rMask == 0x00FF0000 ? SwapBgraToRgba(body, w, h) : body,
@@ -6513,7 +6660,7 @@ public static partial class SceneWallpaper
         return false;
     }
 
-    static byte[] DecodeR8(byte[] src, int w, int h)
+    static byte[] DecodeR8(byte[] src, int w, int h, Rg88Mode mode = Rg88Mode.Sprite)
     {
         var rgba = new byte[w * h * 4];
         int pxCount = Math.Min(w * h, src.Length);
@@ -6521,9 +6668,104 @@ public static partial class SceneWallpaper
         {
             byte v = src[i];
             int d = i * 4;
-            rgba[d] = v; rgba[d + 1] = v; rgba[d + 2] = v; rgba[d + 3] = 255;
+            rgba[d] = v; rgba[d + 1] = v; rgba[d + 2] = v; rgba[d + 3] = mode == Rg88Mode.Sprite ? v : (byte)255;
         }
         return rgba;
+    }
+
+    static string? TryStripOpaqueBlackParticleBg(string assetsDir, string assetRelSrc)
+    {
+        try
+        {
+            var relName = assetRelSrc.StartsWith("assets/", StringComparison.OrdinalIgnoreCase)
+                ? assetRelSrc["assets/".Length..]
+                : assetRelSrc;
+            var full = Path.Combine(assetsDir, relName);
+            if (!File.Exists(full)) return null;
+
+            var ext = Path.GetExtension(full).ToLowerInvariant();
+            if (ext is not (".png" or ".jpg" or ".jpeg" or ".bmp")) return null;
+
+            var bytes = File.ReadAllBytes(full);
+            using var ms = new MemoryStream(bytes);
+            using var src = new Bitmap(ms);
+            int w = src.Width, h = src.Height;
+            if (w < 4 || h < 4 || w > 4096 || h > 4096) return null;
+
+            using var bmp = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+            using (var g = Graphics.FromImage(bmp))
+                g.DrawImage(src, 0, 0, w, h);
+
+            var bd = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+            try
+            {
+                int stride = bd.Stride;
+                var buf = new byte[stride * h];
+                Marshal.Copy(bd.Scan0, buf, 0, buf.Length);
+
+                int stepX = Math.Max(1, w / 64);
+                int stepY = Math.Max(1, h / 64);
+                int minA = 255, maxRgb = 0;
+                for (int y = 0; y < h; y += stepY)
+                for (int x = 0; x < w; x += stepX)
+                {
+                    int i = y * stride + x * 4;
+                    byte b = buf[i], g = buf[i + 1], r = buf[i + 2], a = buf[i + 3];
+                    if (a < minA) minA = a;
+                    int m = Math.Max(r, Math.Max(g, b));
+                    if (m > maxRgb) maxRgb = m;
+                    if (minA < 245) return null;
+                }
+                if (maxRgb < 35) return null;
+
+                int borderTotal = 0, borderBlack = 0;
+                for (int x = 0; x < w; x += stepX)
+                {
+                    foreach (int y in new[] { 0, h - 1 })
+                    {
+                        int i = y * stride + x * 4;
+                        borderTotal++;
+                        if (Math.Max(buf[i + 2], Math.Max(buf[i + 1], buf[i])) <= 20) borderBlack++;
+                    }
+                }
+                for (int y = 0; y < h; y += stepY)
+                {
+                    foreach (int x in new[] { 0, w - 1 })
+                    {
+                        int i = y * stride + x * 4;
+                        borderTotal++;
+                        if (Math.Max(buf[i + 2], Math.Max(buf[i + 1], buf[i])) <= 20) borderBlack++;
+                    }
+                }
+                if (borderTotal == 0 || borderBlack * 4 < borderTotal * 3) return null;
+
+                for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    int i = y * stride + x * 4;
+                    byte b = buf[i], g = buf[i + 1], r = buf[i + 2];
+                    int lum = Math.Max(r, Math.Max(g, b));
+                    if (lum <= 4)
+                    {
+                        buf[i] = buf[i + 1] = buf[i + 2] = buf[i + 3] = 0;
+                    }
+                    else
+                    {
+                        buf[i] = (byte)Math.Min(255, b * 255 / lum);
+                        buf[i + 1] = (byte)Math.Min(255, g * 255 / lum);
+                        buf[i + 2] = (byte)Math.Min(255, r * 255 / lum);
+                        buf[i + 3] = (byte)lum;
+                    }
+                }
+                Marshal.Copy(buf, 0, bd.Scan0, buf.Length);
+            }
+            finally { bmp.UnlockBits(bd); }
+
+            var newRel = Path.GetFileNameWithoutExtension(relName) + "_p.png";
+            bmp.Save(Path.Combine(assetsDir, newRel), ImageFormat.Png);
+            return "assets/" + newRel;
+        }
+        catch { return null; }
     }
 
     static byte[] DecodeDxt1(byte[] src, int w, int h)
@@ -6705,6 +6947,7 @@ public static partial class SceneWallpaper
     {
         if (el.ValueKind == JsonValueKind.Object)
         {
+            bool hasUnmatchedCond = false;
             if (el.TryGetProperty("user", out var u))
             {
                 if (u.ValueKind == JsonValueKind.String)
@@ -6733,10 +6976,16 @@ public static partial class SceneWallpaper
                         }
                         return hit;
                     }
+                    hasUnmatchedCond = u.TryGetProperty("condition", out _);
                 }
             }
             if (el.TryGetProperty("value", out var v))
                 return v;
+            if (hasUnmatchedCond)
+            {
+                using var tmpFalse = JsonDocument.Parse("false");
+                return tmpFalse.RootElement.Clone();
+            }
         }
         return el;
     }

@@ -3865,11 +3865,10 @@ public partial class SettingsWindow : Window
                 Toggle(s.NotificationsEnabled, v => { s.NotificationsEnabled = v; }), "", status),
             Row("Test-Benachrichtigung", "Zeigt sofort ein Beispiel-Banner", Btn("Anzeigen", NotificationCenter.ShowTest, accent: true), "")));
 
-        p.Children.Add(Section("Windows-Banner ersetzen"));
+        p.Children.Add(Section("Windows-Benachrichtigungen"));
         p.Children.Add(Card(
-            Row("Windows-Banner ausschalten",
-                "Damit nichts doppelt erscheint: In den Windows-Einstellungen bei den Apps „Banner anzeigen“ ausschalten (Mitteilungszentrale bleibt an). " +
-                "FancyEngine liest die Mitteilungen trotzdem und zeigt sie im eigenen Look.",
+            Row("Windows-Banner automatisch aus",
+                "Solange „Eigene Benachrichtigungen“ aktiv ist, schaltet FancyEngine die Windows-Banner automatisch aus (Mitteilungszentrale bleibt aktiv) und stellt sie beim Ausschalten oder Beenden wieder her.",
                 Btn("Windows-Einstellungen öffnen", () => Launch.Start("ms-settings:notifications")), ""),
             Row("Zugriff auf Mitteilungen", "Falls der Status „Kein Zugriff“ zeigt: hier FancyEngine bzw. Desktop-Apps erlauben",
                 Btn("Datenschutz öffnen", () => Launch.Start("ms-settings:privacy-notifications")), "")));

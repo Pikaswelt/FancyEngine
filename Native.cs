@@ -523,4 +523,10 @@ internal static class Native
 
     [DllImport("gdi32.dll", SetLastError = true)]
     public static extern bool DeleteObject(IntPtr hObject);
+
+    public static readonly IntPtr HWND_BROADCAST = new(0xffff);
+    public const uint WM_SETTINGCHANGE = 0x001A;
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern bool SendNotifyMessage(IntPtr hWnd, uint Msg, UIntPtr wParam, string? lParam);
 }

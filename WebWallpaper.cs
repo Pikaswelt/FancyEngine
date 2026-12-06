@@ -28,6 +28,7 @@ public sealed class WebWallpaperManifest
     public string? Executable { get; set; }   // für application (.exe)
     public string? Arguments { get; set; }    // optionale Start-Argumente für application
     public string? SourceId { get; set; }     // Steam Workshop ID / Projektordnername
+    public string? SourceFolder { get; set; } // Original-Quellordner für automatische Re-Konvertierung bei Updates
     public string? UserPropertiesJson { get; set; } // Preset-/User-Property-Overrides
     public bool HasModelRendererUpdate { get; set; }
     public int ConverterVersion { get; set; } = 1;  // Konverter-Generation (alt < aktuell -> automatisch neu konvertieren)
@@ -659,6 +660,11 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
                     var entry = string.IsNullOrWhiteSpace(m.Entry) ? "index.html" : m.Entry.Replace('\\', '/').TrimStart('/');
                     core.SetVirtualHostNameToFolderMapping(host, dir, CoreWebView2HostResourceAccessKind.Allow);
                     core.Navigate($"https://{host}/{EscapeRelativeUrlPath(entry)}");
+                    if (string.Equals(m.Type, "scene", StringComparison.OrdinalIgnoreCase) &&
+                        m.ConverterVersion < SceneWallpaper.CurrentConverterVersion)
+                    {
+                        TryUpgradeSceneInBackground(target, dir, m);
+                    }
                     return;
                 }
             }
@@ -701,6 +707,127 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
             }
         }
         catch (Exception ex) { Config.Log(ex); }
+    }
+
+    static readonly HashSet<string> AutoUpgradedManifests = new(StringComparer.OrdinalIgnoreCase);
+
+    void TryUpgradeSceneInBackground(string manifestPath, string targetDir, WebWallpaperManifest manifest)
+    {
+        lock (AutoUpgradedManifests)
+        {
+            if (!AutoUpgradedManifests.Add(manifestPath)) return;
+        }
+        _ = Task.Run(async () =>
+        {
+            string? stageDir = null;
+            try
+            {
+                string? src = !string.IsNullOrWhiteSpace(manifest.SourceFolder) && Directory.Exists(manifest.SourceFolder)
+                    ? manifest.SourceFolder
+                    : null;
+                IReadOnlyList<string>? libs = null;
+                if (src == null && !string.IsNullOrWhiteSpace(manifest.SourceId))
+                {
+                    libs = WallpaperEngineImporter.DiscoverSteamLibraries();
+                    foreach (var lib in libs)
+                    {
+                        var cand = Path.Combine(lib, "steamapps", "workshop", "content", "431960", manifest.SourceId);
+                        if (Directory.Exists(cand)) { src = cand; break; }
+                    }
+                }
+                if (src == null) return;
+
+                var parentDir = Path.GetDirectoryName(targetDir);
+                if (string.IsNullOrWhiteSpace(parentDir)) return;
+                stageDir = Path.Combine(parentDir, Path.GetFileName(targetDir) + ".__upgrade");
+                try { if (Directory.Exists(stageDir)) Directory.Delete(stageDir, true); } catch { }
+
+                var stageManifestPath = await SceneWallpaper.ImportSceneAsync(
+                    src,
+                    string.IsNullOrWhiteSpace(manifest.Title) ? Path.GetFileName(targetDir) : manifest.Title,
+                    pkgRelative: null,
+                    previewFile: null,
+                    System.Threading.CancellationToken.None,
+                    sourceId: manifest.SourceId,
+                    userPropertiesOverrideJson: manifest.UserPropertiesJson,
+                    steamLibraries: libs,
+                    explicitTargetDir: stageDir);
+
+                if (string.IsNullOrWhiteSpace(stageManifestPath) ||
+                    !File.Exists(Path.Combine(stageDir, "index.html")))
+                    return;
+
+                bool wasActive = false;
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    try
+                    {
+                        wasActive = _ready && _web.CoreWebView2 != null &&
+                            string.Equals(_loadedTarget, manifestPath, StringComparison.OrdinalIgnoreCase);
+                        if (wasActive) _web.CoreWebView2!.Navigate("about:blank");
+                    }
+                    catch { }
+                });
+                if (wasActive) await Task.Delay(120);
+
+                var stageAssets = Path.Combine(stageDir, "assets");
+                var targetAssets = Path.Combine(targetDir, "assets");
+                try { if (Directory.Exists(targetAssets)) Directory.Delete(targetAssets, true); } catch { }
+                if (Directory.Exists(stageAssets))
+                {
+                    if (!Directory.Exists(targetAssets))
+                    {
+                        Directory.Move(stageAssets, targetAssets);
+                    }
+                    else
+                    {
+                        foreach (var srcFile in Directory.EnumerateFiles(stageAssets, "*", SearchOption.AllDirectories))
+                        {
+                            var rel = Path.GetRelativePath(stageAssets, srcFile);
+                            var dstFile = Path.Combine(targetAssets, rel);
+                            Directory.CreateDirectory(Path.GetDirectoryName(dstFile)!);
+                            try { File.Copy(srcFile, dstFile, true); } catch { }
+                        }
+                    }
+                }
+
+                File.Copy(Path.Combine(stageDir, "index.html"), Path.Combine(targetDir, "index.html"), true);
+
+                var stagedManifest = TryReadManifest(stageManifestPath);
+                if (stagedManifest != null)
+                {
+                    if (!string.IsNullOrWhiteSpace(manifest.Preview) &&
+                        !manifest.Preview.StartsWith("assets/", StringComparison.OrdinalIgnoreCase) &&
+                        File.Exists(Path.Combine(targetDir, manifest.Preview)))
+                    {
+                        stagedManifest.Preview = manifest.Preview;
+                    }
+                    File.WriteAllText(manifestPath, JsonSerializer.Serialize(stagedManifest, new JsonSerializerOptions { WriteIndented = true }));
+                }
+
+                _ = Dispatcher.BeginInvoke(() =>
+                {
+                    try
+                    {
+                        if (_ready && _web.CoreWebView2 != null &&
+                            string.Equals(_loadedTarget, manifestPath, StringComparison.OrdinalIgnoreCase))
+                        {
+                            var host = VirtualHostForDir(targetDir);
+                            var entry = string.IsNullOrWhiteSpace(manifest.Entry) ? "index.html" : manifest.Entry.Replace('\\', '/').TrimStart('/');
+                            _web.CoreWebView2.SetVirtualHostNameToFolderMapping(host, targetDir, CoreWebView2HostResourceAccessKind.Allow);
+                            _web.CoreWebView2.Navigate($"https://{host}/{EscapeRelativeUrlPath(entry)}");
+                        }
+                    }
+                    catch { }
+                });
+            }
+            catch (Exception ex) { Config.Log(ex); }
+            finally
+            {
+                if (!string.IsNullOrWhiteSpace(stageDir))
+                    try { if (Directory.Exists(stageDir)) Directory.Delete(stageDir, true); } catch { }
+            }
+        });
     }
 
     static string EscapeRelativeUrlPath(string rel)

@@ -185,7 +185,8 @@ public static partial class SceneWallpaper
         SceneVfs vfs,
         Dictionary<string, JsonElement> userProps,
         Func<string?, Rg88Mode, DecodedTex?> extractTex,
-        JsonElement? overridePass = null)
+        JsonElement? overridePass = null,
+        JsonElement? effectDefaultPass = null)
     {
         var shaderName = ReadRawStringProp(pass, "shader");
         if (string.IsNullOrEmpty(shaderName)) return null;
@@ -260,9 +261,10 @@ public static partial class SceneWallpaper
         }
 
         MergeFrom(pass);
+        if (effectDefaultPass.HasValue) MergeFrom(effectDefaultPass.Value);
         if (overridePass.HasValue) MergeFrom(overridePass.Value);
 
-        string blending = (ReadRawStringProp(pass, "blending") ?? "normal").ToLowerInvariant();
+        string blending = (ReadRawStringProp(overridePass ?? pass, "blending") ?? ReadRawStringProp(pass, "blending") ?? "normal").ToLowerInvariant();
         string cull = (ReadRawStringProp(pass, "cullmode") ?? "nocull").ToLowerInvariant();
         string dtest = (ReadRawStringProp(pass, "depthtest") ?? "disabled").ToLowerInvariant();
         string dwrite = (ReadRawStringProp(pass, "depthwrite") ?? "disabled").ToLowerInvariant();
@@ -337,7 +339,7 @@ public static partial class SceneWallpaper
                 }
 
                 JsonElement? instOverride = pIdx < instPasses.Count ? instPasses[pIdx] : null;
-                var shaderPass = ReadMaterialShaderPass(mPasses[0], vfs, userProps, extractTex, instOverride);
+                var shaderPass = ReadMaterialShaderPass(mPasses[0], vfs, userProps, extractTex, instOverride, dp);
                 if (shaderPass == null)
                 {
                     // If ANY pass is missing its shader source, abort custom pipeline so built-in fallback runs cleanly
@@ -446,6 +448,12 @@ ${defs}
 #define VEC2 vec2
 #define VEC3 vec3
 #define VEC4 vec4
+#define float2 vec2
+#define float3 vec3
+#define float4 vec4
+#define int2 ivec2
+#define int3 ivec3
+#define int4 ivec4
 #define MAT3 mat3
 #define MAT4 mat4
 #define texSample2D texture
@@ -490,7 +498,8 @@ vec3 ComputeLightSpecular(vec3 n, vec3 d, vec3 rgb, float radius, vec3 v, float 
       .replace(/\bgl_FragColor\b/g, 'feColor')
       .replace(/\btexture2D\b/g, 'texture')
       .replace(/\btexture2DLod\b/g, 'textureLod')
-      .replace(/\btexture2DProj\b/g, 'textureProj');
+      .replace(/\btexture2DProj\b/g, 'textureProj')
+      .replace(/\b(\d+\.\d+|\d+\.|\.\d+)f\b/gi, '$1');
 
     // Avoid redefinition if builtin include already defined BuildTangentSpace/DecompressNormal/etc.
     const cleanPreamble = body.includes('DecompressNormal(') && !vert
@@ -529,12 +538,21 @@ vec3 ComputeLightSpecular(vec3 n, vec3 d, vec3 rgb, float radius, vec3 v, float 
   }
 
   function applyAnnotatedUniforms(p, loc, vertSrc, fragSrc, values, pass) {
+    const valMap = new Map();
+    if (pass?.constantshadervalues) {
+      for (const [k, v] of Object.entries(pass.constantshadervalues)) valMap.set(k.toLowerCase(), v);
+    }
+    if (values) {
+      for (const [k, v] of Object.entries(values)) valMap.set(k.toLowerCase(), v);
+    }
+    const alphaLoc = loc('g_Alpha');
+    if (alphaLoc !== null) gl.uniform1f(alphaLoc, 1.0);
     const re = /uniform\s+(?:(?:lowp|mediump|highp)\s+)?(float|int|bool|vec[234]|ivec[234])\s+(\w+)\s*;\s*\/\/\s*(\{[^\n]*\})/g;
     for (const [, type, key, json] of (vertSrc + '\n' + fragSrc).matchAll(re)) {
       try {
         const meta = JSON.parse(json);
         const name = meta.material;
-        const raw = (values && name in values ? values[name] : undefined)
+        const raw = (name != null ? (values && name in values ? values[name] : valMap.get(String(name).toLowerCase())) : undefined)
           ?? pass?.constantshadervalues?.[name]
           ?? meta.default;
         if (raw === undefined || raw === null) continue;
@@ -545,8 +563,11 @@ vec3 ComputeLightSpecular(vec3 n, vec3 d, vec3 rgb, float radius, vec3 v, float 
           if (Number.isFinite(iv)) gl.uniform1i(uLoc, iv);
           continue;
         }
-        const v = String(raw).trim().split(/[ ,]+/).map(Number);
+        const v = Array.isArray(raw) ? raw.map(Number) : String(raw).trim().split(/[ ,]+/).map(Number);
         const want = type === 'float' ? 1 : Number(type[type.length - 1]);
+        if (v.length === 1 && want > 1 && Number.isFinite(v[0])) {
+          while (v.length < want) v.push(v[0]);
+        }
         if (v.every(Number.isFinite) && v.length >= want) {
           const sliced = v.slice(0, want);
           if (type.startsWith('ivec')) gl['uniform' + want + 'iv'](uLoc, sliced.map(Math.round));

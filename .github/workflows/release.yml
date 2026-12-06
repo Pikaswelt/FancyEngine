@@ -60,14 +60,17 @@ jobs:
         run: |
           SETUP_EXE="setup-out/FancyEngine-Setup-${VER}.exe"
           cat <<'EOF' > release-notes.md
-          ## FancyEngine v0.6.13
+          ## FancyEngine v0.6.14
 
-          ### Neu: Windows-Startmenü-Größe im Custom-Style & systemweiter Custom-Mauszeiger
-          - **Custom-Startmenü in nativer Windows-Startmenü-Größe (`Win-Größe`):** Neuer Layout-Modus `windows` im Startmenü übernimmt automatisch Größe & Position des echten Windows-11/10-Startmenüs (inkl. `TaskbarAl`-Ausrichtung & sauberem Abstand über der Taskleiste), behält aber zu 100 % dein Custom-Styling (Farben, Acryl/Glas/Bild, Glow, Eckenradius, Module).
-          - **Systemweiter Custom-Mauszeiger (`Mauszeiger`):** Aktivierbar und frei konfigurierbar mit 5 eingebauten Stilen (`Neon-Pfeil`, `Cyber-Klinge`, `Minimal-Ring`, `Fadenkreuz`, `Sakura-Glow`) oder eigenen `.cur`-, `.ani`-, `.png`- und `.ico`-Dateien inkl. Größe (`24–96 px`), Farbe, Hand-/Text-Cursor-Option, Hotspot-Wahl, Live-Vorschau und automatischer Wiederherstellung des Windows-Standards beim Deaktivieren/Beenden.
+          ### Fixes: Windows-Benachrichtigungen, Partikel, Custom Shader & SceneScript
+          - **Windows-Benachrichtigungen aus bei Custom Notifications:** Sobald eigene Benachrichtigungen aktiv und berechtigt sind, schaltet FancyEngine Windows-Toast-Banner (`NOC_GLOBAL_SETTING_TOASTS_ENABLED` und per-App `ShowBanner`) automatisch aus (Mitteilungszentrale bleibt aktiv) und stellt beim Deaktivieren oder Beenden den ursprünglichen Zustand wieder her.
+          - **Partikel-Transparenz & Prewarm-Physik:** `R8`-, `BC4`- und `R16F`-Sprite-Texturen schreiben korrekte Alpha-Werte statt vollflächig `255`; Partikel werten `ADDITIVE`-Combos sowie Root-`blending` aus, Standard-Partikelopacity startet bei `1.0`, opake schwarze Ränder werden freigestellt und Drag-Prewarm verteilt fallende Blätter/Partikel nun über die gesamte Höhe statt am oberen Rand.
+          - **Custom WE Shader, Hintergrund-Schwarzbild & Videos:** `ensureCustomQuadVao`/`runCustomPipeline` liefern nun `a_Color` (Weiß), `a_TexCoordVec4` und `_rt_MipMappedFrameBuffer`, vermeiden den `scratchFbos`-TDZ/Pool-Konflikt und lösen Uniforms case-insensitiv inkl. Scalar-zu-Vektor-Erweiterung auf; WebGL-Videolayer bleiben decodierbar.
+          - **SceneScript, Uhren, Bloom & Chromatic Aberration:** `createScriptProperties()` wird unterstützt, Text-Layer erhalten das echte `thisLayer`-Objekt und `applyUserProperties` startet sauber (inkl. doppelte `FontSize`-Skalierung behoben); `bloom` überstrahlt helle Motive nicht mehr weiß und `chromatic` skaliert auf realistische UV-Offsets.
+          - **Foliage-Sway, Flowmap-Shake & Himmels-/Scroll-Effekte (`ConverterVersion = 13`):** Maskierte Hintergrund-Ebenen werden nicht mehr per `scroll`/`cloudmotion` quer durch den Himmel gezogen, `waterflow`/`foliagesway`/`shake` nutzen saubere Amplituden und `g_EffectTextureProjectionMatrix` projiziert Effektmasken exakt auf `[0..1]`. Veraltete Szenen werden beim Laden automatisch neu konvertiert.
 
           ### Download
-          - **`FancyEngine-Setup-0.6.13.exe`** – Empfohlener 1-Klick-Installer
+          - **`FancyEngine-Setup-0.6.14.exe`** – Empfohlener 1-Klick-Installer
           - **`FancyEngine-win-x64.zip`** – Portable / Auto-Updater-Archiv
           EOF
 
