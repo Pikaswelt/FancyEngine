@@ -27,7 +27,7 @@ namespace FancyEngine;
 public static class SceneWallpaper
 {
     public const string ManifestFileName = "fancy.wallpaper.json";
-    public const int CurrentConverterVersion = 2;
+    public const int CurrentConverterVersion = 3;
 
     static readonly HashSet<string> KnownAssetExts = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -107,6 +107,31 @@ public static class SceneWallpaper
         };
         var manifestPath = Path.Combine(targetDir, ManifestFileName);
         await File.WriteAllTextAsync(manifestPath, JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }), ct);
+        try
+        {
+            var dbg = new
+            {
+                converterVersion = CurrentConverterVersion,
+                orthoW = sceneData.OrthoW,
+                orthoH = sceneData.OrthoH,
+                layers = sceneData.Layers.Select(l => new
+                {
+                    l.Id, l.ZOrder, l.Src, l.IsVideo, l.Width, l.Height, l.HasPuppetMdl,
+                    frames = l.Frames?.Count ?? 0,
+                    effects = l.Effects.Select(e => new { e.Kind, e.Strength, e.Speed, e.Scale, e.MaskSrc, e.FlowSrc })
+                }),
+                particles = sceneData.Particles.Select(p => new
+                {
+                    p.ZOrder, p.Src, p.Count, p.AnimationMode, p.X, p.Y, p.EmitW, p.EmitH,
+                    p.VxMin, p.VxMax, p.VyMin, p.VyMax, p.GravityX, p.GravityY, p.LifeMin, p.LifeMax,
+                    frames = p.Frames?.Count ?? 0
+                }),
+                soundGroups = sceneData.SoundGroups.Select(g => new { g.Mode, g.Volume, tracks = g.Tracks.Count })
+            };
+            await File.WriteAllTextAsync(Path.Combine(targetDir, "scene-debug.json"),
+                JsonSerializer.Serialize(dbg, new JsonSerializerOptions { WriteIndented = true }), ct);
+        }
+        catch { }
         return manifestPath;
     }
 
@@ -183,6 +208,31 @@ public static class SceneWallpaper
         };
         var manifestPath = Path.Combine(targetDir, ManifestFileName);
         await File.WriteAllTextAsync(manifestPath, JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }), ct);
+        try
+        {
+            var dbg = new
+            {
+                converterVersion = CurrentConverterVersion,
+                orthoW = sceneData.OrthoW,
+                orthoH = sceneData.OrthoH,
+                layers = sceneData.Layers.Select(l => new
+                {
+                    l.Id, l.ZOrder, l.Src, l.IsVideo, l.Width, l.Height, l.HasPuppetMdl,
+                    frames = l.Frames?.Count ?? 0,
+                    effects = l.Effects.Select(e => new { e.Kind, e.Strength, e.Speed, e.Scale, e.MaskSrc, e.FlowSrc })
+                }),
+                particles = sceneData.Particles.Select(p => new
+                {
+                    p.ZOrder, p.Src, p.Count, p.AnimationMode, p.X, p.Y, p.EmitW, p.EmitH,
+                    p.VxMin, p.VxMax, p.VyMin, p.VyMax, p.GravityX, p.GravityY, p.LifeMin, p.LifeMax,
+                    frames = p.Frames?.Count ?? 0
+                }),
+                soundGroups = sceneData.SoundGroups.Select(g => new { g.Mode, g.Volume, tracks = g.Tracks.Count })
+            };
+            await File.WriteAllTextAsync(Path.Combine(targetDir, "scene-debug.json"),
+                JsonSerializer.Serialize(dbg, new JsonSerializerOptions { WriteIndented = true }), ct);
+        }
+        catch { }
         return manifestPath;
     }
 
@@ -242,6 +292,31 @@ public static class SceneWallpaper
         };
         var manifestPath = Path.Combine(targetDir, ManifestFileName);
         await File.WriteAllTextAsync(manifestPath, JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }), ct);
+        try
+        {
+            var dbg = new
+            {
+                converterVersion = CurrentConverterVersion,
+                orthoW = sceneData.OrthoW,
+                orthoH = sceneData.OrthoH,
+                layers = sceneData.Layers.Select(l => new
+                {
+                    l.Id, l.ZOrder, l.Src, l.IsVideo, l.Width, l.Height, l.HasPuppetMdl,
+                    frames = l.Frames?.Count ?? 0,
+                    effects = l.Effects.Select(e => new { e.Kind, e.Strength, e.Speed, e.Scale, e.MaskSrc, e.FlowSrc })
+                }),
+                particles = sceneData.Particles.Select(p => new
+                {
+                    p.ZOrder, p.Src, p.Count, p.AnimationMode, p.X, p.Y, p.EmitW, p.EmitH,
+                    p.VxMin, p.VxMax, p.VyMin, p.VyMax, p.GravityX, p.GravityY, p.LifeMin, p.LifeMax,
+                    frames = p.Frames?.Count ?? 0
+                }),
+                soundGroups = sceneData.SoundGroups.Select(g => new { g.Mode, g.Volume, tracks = g.Tracks.Count })
+            };
+            await File.WriteAllTextAsync(Path.Combine(targetDir, "scene-debug.json"),
+                JsonSerializer.Serialize(dbg, new JsonSerializerOptions { WriteIndented = true }), ct);
+        }
+        catch { }
         return manifestPath;
     }
 
@@ -493,6 +568,31 @@ public static class SceneWallpaper
         };
         var manifestPath = Path.Combine(targetDir, ManifestFileName);
         await File.WriteAllTextAsync(manifestPath, JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }), ct);
+        try
+        {
+            var dbg = new
+            {
+                converterVersion = CurrentConverterVersion,
+                orthoW = sceneData.OrthoW,
+                orthoH = sceneData.OrthoH,
+                layers = sceneData.Layers.Select(l => new
+                {
+                    l.Id, l.ZOrder, l.Src, l.IsVideo, l.Width, l.Height, l.HasPuppetMdl,
+                    frames = l.Frames?.Count ?? 0,
+                    effects = l.Effects.Select(e => new { e.Kind, e.Strength, e.Speed, e.Scale, e.MaskSrc, e.FlowSrc })
+                }),
+                particles = sceneData.Particles.Select(p => new
+                {
+                    p.ZOrder, p.Src, p.Count, p.AnimationMode, p.X, p.Y, p.EmitW, p.EmitH,
+                    p.VxMin, p.VxMax, p.VyMin, p.VyMax, p.GravityX, p.GravityY, p.LifeMin, p.LifeMax,
+                    frames = p.Frames?.Count ?? 0
+                }),
+                soundGroups = sceneData.SoundGroups.Select(g => new { g.Mode, g.Volume, tracks = g.Tracks.Count })
+            };
+            await File.WriteAllTextAsync(Path.Combine(targetDir, "scene-debug.json"),
+                JsonSerializer.Serialize(dbg, new JsonSerializerOptions { WriteIndented = true }), ct);
+        }
+        catch { }
         return manifestPath;
     }
 
@@ -557,12 +657,14 @@ public static class SceneWallpaper
         public double Strength { get; set; } = 0.15;
         public double Scale { get; set; } = 5.0;
         public double Amount { get; set; } = 1.0;
+        public double Power { get; set; } = 1.4;
+        public double Friction { get; set; }
         public double Phase { get; set; }
         public double TimeOffset { get; set; }
         public double SpeedX { get; set; }
         public double SpeedY { get; set; }
-        public double DirX { get; set; }
-        public double DirY { get; set; } = 1.0;
+        public double DirX { get; set; } = 1.0;
+        public double DirY { get; set; } = 0.25;
         public double Min { get; set; }
         public double Max { get; set; } = 1.0;
         public string? MaskSrc { get; set; }
@@ -573,7 +675,9 @@ public static class SceneWallpaper
     sealed class SceneLayerSpec
     {
         public int Id { get; set; }
+        public int ZOrder { get; set; }
         public int? ParentId { get; set; }
+        public bool HasPuppetMdl { get; set; }
         public string Src { get; set; } = "";
         public List<string>? AtlasFiles { get; set; }
         public int AtlasWidth { get; set; }
@@ -604,15 +708,21 @@ public static class SceneWallpaper
 
     sealed class SceneParticleSpec
     {
+        public int ZOrder { get; set; }
         public int? ParentId { get; set; }
         public string? Src { get; set; }
         public List<string>? AtlasFiles { get; set; }
         public int AtlasWidth { get; set; }
         public int AtlasHeight { get; set; }
         public List<TexSpriteFrame>? Frames { get; set; }
+        public string AnimationMode { get; set; } = "sequence";
         public double SequenceMult { get; set; } = 1.0;
         public double X { get; set; } // WE Y-up
         public double Y { get; set; }
+        public double ScaleX { get; set; } = 1.0;
+        public double ScaleY { get; set; } = 1.0;
+        public double AngleRad { get; set; }
+        public double SpeedMult { get; set; } = 1.0;
         public double EmitOriginX { get; set; }
         public double EmitOriginY { get; set; }
         public double EmitW { get; set; } = 1920;
@@ -622,12 +732,12 @@ public static class SceneWallpaper
         public double Rate { get; set; } = 12;
         public double LifeMin { get; set; } = 2.0;
         public double LifeMax { get; set; } = 6.0;
-        public double SizeMin { get; set; } = 8;
+        public double SizeMin { get; set; } = 10;
         public double SizeMax { get; set; } = 28;
-        public double VxMin { get; set; } = -15;
-        public double VxMax { get; set; } = 15;
-        public double VyMin { get; set; } = 10;
-        public double VyMax { get; set; } = 50;
+        public double VxMin { get; set; }
+        public double VxMax { get; set; }
+        public double VyMin { get; set; }
+        public double VyMax { get; set; }
         public double GravityX { get; set; }
         public double GravityY { get; set; }
         public double Drag { get; set; }
@@ -758,10 +868,12 @@ public static class SceneWallpaper
                 return;
 
             int autoId = 100000;
+            int zOrder = 0;
             foreach (var obj in objects.EnumerateArray())
             {
                 if (ct.IsCancellationRequested) break;
                 if (obj.ValueKind != JsonValueKind.Object) continue;
+                int myZ = ++zOrder;
 
                 int objId = obj.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.Number && idEl.TryGetInt32(out var parsedId)
                     ? parsedId : ++autoId;
@@ -855,7 +967,7 @@ public static class SceneWallpaper
                     SceneParticleSpec? pSpec = null;
                     if (partProp.ValueKind == JsonValueKind.Object)
                     {
-                        pSpec = ParseParticleJson(partProp, vfs, userProps, extractTex, parentId, ox, oy, sx, sy, data.OrthoW, data.OrthoH, alpha, tintHex, px, py);
+                        pSpec = ParseParticleJson(partProp, obj, vfs, userProps, extractTex, parentId, myZ, ox, oy, sx, sy, rz, data.OrthoW, data.OrthoH, alpha, tintHex, px, py);
                     }
                     else
                     {
@@ -868,7 +980,7 @@ public static class SceneWallpaper
                                 try
                                 {
                                     using var pDoc = JsonDocument.Parse(pBytes, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
-                                    pSpec = ParseParticleJson(pDoc.RootElement, vfs, userProps, extractTex, parentId, ox, oy, sx, sy, data.OrthoW, data.OrthoH, alpha, tintHex, px, py);
+                                    pSpec = ParseParticleJson(pDoc.RootElement, obj, vfs, userProps, extractTex, parentId, myZ, ox, oy, sx, sy, rz, data.OrthoW, data.OrthoH, alpha, tintHex, px, py);
                                 }
                                 catch { }
                             }
@@ -916,6 +1028,13 @@ public static class SceneWallpaper
                 if (sizeH <= 0) sizeH = defaultH;
 
                 var effects = ParseLayerEffects(obj, vfs, userProps, extractTex);
+                bool hasPuppet = obj.TryGetProperty("animationlayers", out var animLayers) &&
+                                 animLayers.ValueKind == JsonValueKind.Array && animLayers.GetArrayLength() > 0;
+                if (hasPuppet && effects.Count == 0)
+                {
+                    // Sanfte organische Wind-/Atembewegung als Fallback für Puppet-Warp-Ebenen (.mdl)
+                    effects.Add(new SceneEffectSpec { Kind = "foliagesway", Speed = 1.25, Strength = 0.045, Scale = 1.8, Power = 1.2 });
+                }
                 string alignment = (ReadStringProp(obj, "alignment", userProps) ?? "center").ToLowerInvariant();
 
                 bool fullCover = !parentId.HasValue
@@ -925,7 +1044,9 @@ public static class SceneWallpaper
                 data.Layers.Add(new SceneLayerSpec
                 {
                     Id = objId,
+                    ZOrder = myZ,
                     ParentId = parentId,
+                    HasPuppetMdl = hasPuppet,
                     Src = resolved != null ? "assets/" + resolved.Tex.FileName : "",
                     AtlasFiles = resolved?.Tex.AtlasFiles?.Select(f => "assets/" + f).ToList(),
                     AtlasWidth = resolved?.Tex.AtlasWidth ?? 0,
@@ -1055,7 +1176,15 @@ public static class SceneWallpaper
                     }
                     else if (k is "strength" or "power" or "intensity" or "amplitude" or "magnitude" or "distortion" or "u_strength" or "u_amount")
                     {
-                        if (hasNum) spec.Strength = numVal;
+                        if (hasNum)
+                        {
+                            if (k == "power" && kind == "foliagesway") spec.Power = Math.Clamp(numVal, 0.3, 6.0);
+                            else spec.Strength = numVal;
+                        }
+                    }
+                    else if (k is "friction" or "u_friction")
+                    {
+                        if (hasNum) spec.Friction = Math.Clamp(numVal, 0, 2);
                     }
                     else if (k is "amount" or "pulseamount" or "multiply" or "opacity" or "alpha")
                     {
@@ -1260,11 +1389,13 @@ public static class SceneWallpaper
     // ---------- Full Particle System Parser ----------
     static SceneParticleSpec? ParseParticleJson(
         JsonElement root,
+        JsonElement sceneObj,
         SceneVfs vfs,
         Dictionary<string, JsonElement> userProps,
         Func<string?, bool, DecodedTex?> extractTex,
         int? parentId,
-        double ox, double oy, double sx, double sy,
+        int zOrder,
+        double ox, double oy, double sx, double sy, double rz,
         double orthoW, double orthoH, double alpha, string? tint,
         double px, double py)
     {
@@ -1273,22 +1404,28 @@ public static class SceneWallpaper
             string? matRef = ReadRawStringProp(root, "material");
             ResolvedModel? rm = !string.IsNullOrWhiteSpace(matRef) ? ResolveModelToTexture(matRef, vfs, extractTex) : null;
 
+            string animMode = (ReadRawStringProp(root, "animationmode") ?? "sequence").ToLowerInvariant();
             var spec = new SceneParticleSpec
             {
+                ZOrder = zOrder,
                 ParentId = parentId,
                 Src = rm != null ? "assets/" + rm.Tex.FileName : null,
                 AtlasFiles = rm?.Tex.AtlasFiles?.Select(f => "assets/" + f).ToList(),
                 AtlasWidth = rm?.Tex.AtlasWidth ?? 0,
                 AtlasHeight = rm?.Tex.AtlasHeight ?? 0,
                 Frames = rm?.Tex.Frames,
+                AnimationMode = animMode,
                 SequenceMult = ReadNumberProp(root, "sequencemultiplier", userProps, 1.0),
                 X = ox,
                 Y = oy,
-                EmitW = orthoW * 0.5,
-                EmitH = orthoH * 0.5,
+                ScaleX = sx,
+                ScaleY = sy,
+                AngleRad = rz,
+                EmitW = orthoW * 0.8,
+                EmitH = orthoH * 0.4,
                 Count = (int)Math.Clamp(ReadNumberProp(root, "maxcount", userProps, 48), 8, 220),
                 LayerAlpha = Math.Clamp(alpha, 0, 1),
-                Blend = rm?.Blend ?? "lighter",
+                Blend = rm?.Blend ?? "normal",
                 ColorMin = tint ?? "#ffffff",
                 ColorMax = tint ?? "#ffffff",
                 ParallaxX = px,
@@ -1304,26 +1441,30 @@ public static class SceneWallpaper
                     var en = (ReadRawStringProp(em, "name") ?? "").ToLowerInvariant();
                     spec.Rate = Math.Clamp(ReadNumberProp(em, "rate", userProps, spec.Rate), 0.5, 160);
                     var (eox, eoy, _) = ReadVec3Prop(em, "origin", userProps, 0, 0, 0);
-                    spec.EmitOriginX = eox;
-                    spec.EmitOriginY = eoy;
+                    spec.EmitOriginX = eox * sx;
+                    spec.EmitOriginY = eoy * sy;
+                    var (dirX, dirY, _) = ReadVec3Prop(em, "directions", userProps, 1, 1, 0);
+                    double dirScaleX = Math.Abs(dirX) > 0.001 ? Math.Abs(dirX) : 1.0;
+                    double dirScaleY = Math.Abs(dirY) > 0.001 ? Math.Abs(dirY) : 1.0;
 
                     if (en.Contains("sphere"))
                     {
                         spec.SphereEmitter = true;
-                        double dmax = ReadNumberProp(em, "distancemax", userProps, 250);
-                        spec.EmitW = Math.Max(40, dmax * 2 * Math.Abs(sx));
-                        spec.EmitH = Math.Max(40, dmax * 2 * Math.Abs(sy));
+                        var (dmx, dmy, _) = ReadVec3Prop(em, "distancemax", userProps, 250, 250, 0);
+                        spec.EmitW = Math.Max(30, Math.Abs(dmx) * 2 * dirScaleX * Math.Abs(sx));
+                        spec.EmitH = Math.Max(30, Math.Abs(dmy) * 2 * dirScaleY * Math.Abs(sy));
                     }
                     else if (en.Contains("box"))
                     {
                         var (dx, dy, _) = ReadVec3Prop(em, "distancemax", userProps, 400, 400, 0);
-                        spec.EmitW = Math.Max(40, dx * 2 * Math.Abs(sx));
-                        spec.EmitH = Math.Max(40, dy * 2 * Math.Abs(sy));
+                        spec.EmitW = Math.Max(30, Math.Abs(dx) * 2 * dirScaleX * Math.Abs(sx));
+                        spec.EmitH = Math.Max(30, Math.Abs(dy) * 2 * dirScaleY * Math.Abs(sy));
                     }
                     break;
                 }
             }
 
+            bool hasVel = false;
             // Initializers
             if (root.TryGetProperty("initializer", out var inits) && inits.ValueKind == JsonValueKind.Array)
             {
@@ -1334,21 +1475,22 @@ public static class SceneWallpaper
                     if (name.Contains("lifetimerandom"))
                     {
                         spec.LifeMin = Math.Clamp(ReadNumberProp(ini, "min", userProps, 1.5), 0.2, 30);
-                        spec.LifeMax = Math.Clamp(ReadNumberProp(ini, "max", userProps, 5.0), spec.LifeMin, 40);
+                        spec.LifeMax = Math.Clamp(ReadNumberProp(ini, "max", userProps, 6.0), spec.LifeMin, 45);
                     }
                     else if (name.Contains("sizerandom"))
                     {
-                        spec.SizeMin = Math.Clamp(ReadNumberProp(ini, "min", userProps, 8), 2, 220);
-                        spec.SizeMax = Math.Clamp(ReadNumberProp(ini, "max", userProps, 28), spec.SizeMin, 300);
+                        spec.SizeMin = Math.Clamp(ReadNumberProp(ini, "min", userProps, 10), 2, 260);
+                        spec.SizeMax = Math.Clamp(ReadNumberProp(ini, "max", userProps, 28), spec.SizeMin, 360);
                     }
-                    else if (name.Contains("velocityrandom"))
+                    else if (name.Contains("velocityrandom") && !name.Contains("angular"))
                     {
-                        var (minX, minY, _) = ReadVec3Prop(ini, "min", userProps, -30, -30, 0);
-                        var (maxX, maxY, _) = ReadVec3Prop(ini, "max", userProps, 30, 30, 0);
+                        var (minX, minY, _) = ReadVec3Prop(ini, "min", userProps, 0, 0, 0);
+                        var (maxX, maxY, _) = ReadVec3Prop(ini, "max", userProps, 0, 0, 0);
                         spec.VxMin = Math.Min(minX, maxX);
                         spec.VxMax = Math.Max(minX, maxX);
                         spec.VyMin = Math.Min(minY, maxY);
                         spec.VyMax = Math.Max(minY, maxY);
+                        hasVel = true;
                     }
                     else if (name.Contains("turbulentvelocity"))
                     {
@@ -1357,6 +1499,7 @@ public static class SceneWallpaper
                         double avg = (spdMin + spdMax) * 0.5;
                         spec.VxMin = -avg; spec.VxMax = avg;
                         spec.VyMin = -avg; spec.VyMax = avg;
+                        hasVel = true;
                     }
                     else if (name.Contains("colorrandom"))
                     {
@@ -1379,15 +1522,15 @@ public static class SceneWallpaper
                     }
                     else if (name.Contains("angularvelocity"))
                     {
-                        var (_, _, w0) = ReadVec3Prop(ini, "min", userProps, 0, 0, -1);
-                        var (_, _, w1) = ReadVec3Prop(ini, "max", userProps, 0, 0, 1);
+                        var (_, _, w0) = ReadVec3Prop(ini, "min", userProps, 0, 0, -1.5);
+                        var (_, _, w1) = ReadVec3Prop(ini, "max", userProps, 0, 0, 1.5);
                         spec.AngVelMin = w0;
                         spec.AngVelMax = w1;
                     }
                 }
             }
 
-            // Operators (Gravity, Drag, Fade, SizeChange, Turbulence)
+            // Operators (Gravity, Drag, Fade, SizeChange, Turbulence, AngularMovement)
             if (root.TryGetProperty("operator", out var ops) && ops.ValueKind == JsonValueKind.Array)
             {
                 foreach (var op in ops.EnumerateArray())
@@ -1401,6 +1544,15 @@ public static class SceneWallpaper
                         spec.GravityY = gy;
                         spec.Drag = Math.Clamp(ReadNumberProp(op, "drag", userProps, 0), 0, 10);
                     }
+                    else if (name.Contains("angularmovement"))
+                    {
+                        var (_, _, fz) = ReadVec3Prop(op, "force", userProps, 0, 0, 0);
+                        if (Math.Abs(fz) > 0.01 && Math.Abs(spec.AngVelMin) < 0.01 && Math.Abs(spec.AngVelMax) < 0.01)
+                        {
+                            spec.AngVelMin = -Math.Abs(fz);
+                            spec.AngVelMax = Math.Abs(fz);
+                        }
+                    }
                     else if (name.Contains("alphafade"))
                     {
                         spec.FadeIn = Math.Clamp(ReadNumberProp(op, "fadeintime", userProps, 0.15), 0, 0.9);
@@ -1411,11 +1563,49 @@ public static class SceneWallpaper
                         spec.SizeStart = Math.Clamp(ReadNumberProp(op, "startvalue", userProps, 1.0), 0.05, 5.0);
                         spec.SizeEnd = Math.Clamp(ReadNumberProp(op, "endvalue", userProps, 1.0), 0.05, 5.0);
                     }
-                    else if (name.Contains("turbulence") || name.Contains("oscillate"))
+                    else if (name.Contains("turbulence") || name.Contains("oscillate") || name.Contains("vortex"))
                     {
                         spec.TurbSpeed = Math.Clamp(ReadNumberProp(op, "speed", userProps, ReadNumberProp(op, "frequencymin", userProps, 1.5)), 0.1, 12);
-                        spec.TurbScale = Math.Clamp(ReadNumberProp(op, "scale", userProps, ReadNumberProp(op, "scalemin", userProps, 25)), 1, 200);
+                        spec.TurbScale = Math.Clamp(ReadNumberProp(op, "scale", userProps, ReadNumberProp(op, "scalemin", userProps, 35)), 2, 260);
                     }
+                }
+            }
+
+            // Falls weder Velocity noch Gravity definiert waren, dezentes Abwärtstreiben statt Stillstand
+            if (!hasVel && Math.Abs(spec.GravityX) < 0.1 && Math.Abs(spec.GravityY) < 0.1)
+            {
+                spec.VxMin = -12; spec.VxMax = 12;
+                spec.VyMin = -35; spec.VyMax = -10;
+            }
+
+            // instanceoverride aus scene.json anwenden (Größe, Geschwindigkeit, Anzahl, Lebensdauer, Alpha, Farbe)
+            if (sceneObj.TryGetProperty("instanceoverride", out var ov) && ov.ValueKind == JsonValueKind.Object)
+            {
+                double sizeMul = Math.Clamp(ReadNumberProp(ov, "size", userProps, 1.0), 0.05, 10.0);
+                double countMul = Math.Clamp(ReadNumberProp(ov, "count", userProps, 1.0), 0.05, 10.0);
+                double rateMul = Math.Clamp(ReadNumberProp(ov, "rate", userProps, 1.0), 0.05, 10.0);
+                double speedMul = Math.Clamp(ReadNumberProp(ov, "speed", userProps, 1.0), 0.05, 10.0);
+                double lifeMul = Math.Clamp(ReadNumberProp(ov, "lifetime", userProps, 1.0), 0.1, 10.0);
+                double alphaMul = Math.Clamp(ReadNumberProp(ov, "alpha", userProps, 1.0), 0.0, 2.0);
+
+                spec.SizeMin *= sizeMul;
+                spec.SizeMax *= sizeMul;
+                spec.Count = (int)Math.Clamp(Math.Round(spec.Count * countMul), 4, 240);
+                spec.Rate *= rateMul;
+                spec.SpeedMult = speedMul;
+                spec.LifeMin *= lifeMul;
+                spec.LifeMax *= lifeMul;
+                spec.LayerAlpha = Math.Clamp(spec.LayerAlpha * alphaMul, 0, 1);
+
+                if (ov.TryGetProperty("colorn", out var cn) && TryParseColorVec(ResolvePropString(cn, userProps), out var cnh))
+                {
+                    spec.ColorMin = cnh;
+                    spec.ColorMax = cnh;
+                }
+                else if (ov.TryGetProperty("color", out var co) && TryParseColorVec(ResolvePropString(co, userProps), out var coh))
+                {
+                    spec.ColorMin = coh;
+                    spec.ColorMax = coh;
                 }
             }
 
@@ -1743,6 +1933,7 @@ public static class SceneWallpaper
       uniform vec2 uCenter;
       uniform vec2 uSize;
       uniform float uAngle;
+      uniform float uFlipY;
       out vec2 vUv;
       out vec2 vLocal;
       void main() {
@@ -1750,6 +1941,7 @@ public static class SceneWallpaper
         float c = cos(uAngle), s = sin(uAngle);
         vec2 rp = vec2(p.x * c - p.y * s, p.x * s + p.y * c) + uCenter;
         vec2 clip = vec2((rp.x / uRes.x) * 2.0 - 1.0, 1.0 - (rp.y / uRes.y) * 2.0);
+        if (uFlipY > 0.5) clip.y = -clip.y;
         gl_Position = vec4(clip, 0.0, 1.0);
         vUv = aUv;
         vLocal = aPos + 0.5;
@@ -1776,7 +1968,8 @@ public static class SceneWallpaper
       uniform vec4 uWaterRipple; // x=strength, y=speed, z=scale, w=active
       uniform vec4 uWaterFlow;   // x=strength, y=speed, z=phase, w=active
       uniform vec4 uShake;       // x=strength, y=speed, z=scale, w=phase
-      uniform vec4 uSway;        // x=strength, y=speed, z=scale, w=phase
+      uniform vec4 uSway;        // x=strength, y=speed, z=scale, w=power
+      uniform vec4 uSwayDir;     // x=dirX, y=dirY, z=phase, w=friction
       uniform vec4 uScroll;      // x=speedX, y=speedY, z=active, w=0
       uniform vec4 uPulseGlow;   // x=pulseAmt, y=pulseSpd, z=glowStr, w=godrayStr
       uniform vec4 uColorFx;     // x=hueShift, y=chromatic, z=glitchStr, w=vignetteStr
@@ -1809,7 +2002,8 @@ public static class SceneWallpaper
 
       void main() {
         vec2 uv = vUv;
-        float mask = uHasMask > 0 ? texture(uMask, vLocal).r : 1.0;
+        vec4 maskSample = uHasMask > 0 ? texture(uMask, vLocal) : vec4(1.0);
+        float mask = maskSample.r * maskSample.a;
 
         // 1) Scroll
         if (uScroll.z > 0.5) {
@@ -1817,26 +2011,36 @@ public static class SceneWallpaper
           uv = uUvMin + fract((uv - uUvMin) / max(uUvSize, vec2(0.0001)) + delta) * uUvSize;
         }
 
-        // 2) Shake (maskierte Haar-/Kleider-/Flammen-Bewegung!)
+        // 2) Shake (sanfte organische Bewegung für Haare/Kleidung/Äste/Blätter mit Flowmap & Maske)
         if (uShake.x > 0.0001) {
           float st = uTime * uShake.y + uShake.w;
-          vec2 dir = vec2(1.0, 0.65);
+          float mCurve = pow(clamp(mask, 0.0, 1.0), 1.15);
+          vec2 dir = normalize(vec2(uSwayDir.x, uSwayDir.y) + vec2(0.0001));
           if (uHasFlow > 0) {
             vec2 fv = texture(uFlow, vLocal).rg * 2.0 - 1.0;
             if (length(fv) > 0.01) dir = fv;
           }
-          float n1 = sin(st + vLocal.y * uShake.z * 2.2 + vLocal.x * uShake.z);
-          float n2 = cos(st * 1.37 + vLocal.x * uShake.z * 1.9 - vLocal.y * uShake.z * 1.4);
-          vec2 disp = vec2(n1 * dir.x + n2 * 0.4, n2 * dir.y + n1 * 0.35) * uShake.x * 0.14 * mask;
-          uv += disp;
+          float freq = clamp(uShake.z, 0.4, 4.5);
+          float w1 = sin(st + vLocal.x * freq * 1.1 + vLocal.y * freq * 0.9);
+          float w2 = sin(st * 1.618 + 1.4 + vLocal.y * freq * 1.3 - vLocal.x * freq * 0.7) * 0.45;
+          float wave = (w1 + w2) / 1.45;
+          float perp = cos(st * 0.85 + vLocal.x * freq) * 0.35;
+          vec2 perpDir = vec2(-dir.y, dir.x);
+          uv += (dir * wave + perpDir * perp) * uShake.x * 0.12 * mCurve;
         }
 
-        // 3) Foliage Sway (Wind-Schwingen)
+        // 3) Foliage Sway (natürliches Biegen von Ästen & Laub – Stamm fix, Spitzen biegen weich im Wind)
         if (uSway.x > 0.0001) {
-          float wt = uTime * uSway.y + uSway.w;
-          float bend = (sin(wt + vLocal.x * uSway.z) * 0.7 + sin(wt * 2.1 + vLocal.y * uSway.z * 1.5) * 0.3);
-          uv.x += bend * uSway.x * 0.18 * mask;
-          uv.y += cos(wt * 1.3 + vLocal.x * uSway.z) * uSway.x * 0.05 * mask;
+          float wt = uTime * uSway.y + uSwayDir.z;
+          float mCurve = pow(clamp(mask, 0.0, 1.0), max(0.6, uSway.w));
+          float freq = clamp(uSway.z, 0.4, 4.0);
+          float gust = sin(wt + vLocal.x * freq * 0.9 + vLocal.y * freq * 0.5) * 0.62
+                     + sin(wt * 1.618 + 1.3 + vLocal.y * freq * 1.1) * 0.26
+                     + sin(wt * 0.53 + 2.7 + vLocal.x * freq * 0.4) * 0.18;
+          float arc = cos(wt * 0.95 + vLocal.x * freq * 0.7) * 0.32;
+          vec2 windDir = normalize(vec2(uSwayDir.x, uSwayDir.y) + vec2(0.0001));
+          vec2 windPerp = vec2(-windDir.y, windDir.x);
+          uv += (windDir * gust + windPerp * arc) * uSway.x * 0.15 * mCurve;
         }
 
         // 4) Water Waves
@@ -1976,9 +2180,9 @@ public static class SceneWallpaper
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([128, 128, 128, 255]));
 
     const names = [
-      'uRes','uCenter','uSize','uAngle','uTex','uMask','uFlow','uHasMask','uHasFlow','uIsSolid',
+      'uRes','uCenter','uSize','uAngle','uFlipY','uTex','uMask','uFlow','uHasMask','uHasFlow','uIsSolid',
       'uTint','uAlpha','uTime','uAudio','uUvMin','uUvSize',
-      'uWaterWaves','uWaterRipple','uWaterFlow','uShake','uSway','uScroll','uPulseGlow','uColorFx','uExtraFx','uFxColor'
+      'uWaterWaves','uWaterRipple','uWaterFlow','uShake','uSway','uSwayDir','uScroll','uPulseGlow','uColorFx','uExtraFx','uFxColor'
     ];
     glUniforms = {};
     for (const n of names) glUniforms[n] = gl.getUniformLocation(glProg, n);
@@ -1986,6 +2190,34 @@ public static class SceneWallpaper
   }
 
   const useGl = initWebGL();
+
+  // Ping-Pong FBOs für Multi-Pass-Effekte (jeder Effekt einer Ebene bekommt seine eigene Maske & Flowmap!)
+  let fboPair = null;
+  function ensureFbos(w, h) {
+    if (!useGl) return null;
+    const fw = Math.max(64, Math.min(1920, Math.round(w)));
+    const fh = Math.max(64, Math.min(1080, Math.round(h)));
+    if (fboPair && fboPair.w === fw && fboPair.h === fh) return fboPair;
+    if (fboPair) {
+      for (const s of fboPair.slots) { gl.deleteFramebuffer(s.fbo); gl.deleteTexture(s.tex); }
+    }
+    const slots = [0, 1].map(() => {
+      const tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, fw, fh, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      const fbo = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      return { fbo, tex };
+    });
+    fboPair = { w: fw, h: fh, slots };
+    return fboPair;
+  }
 
   function loadTexObj(src, wrapRepeat) {
     const obj = { img: null, glTex: null, ready: false, wrapRepeat: !!wrapRepeat };
@@ -2000,12 +2232,20 @@ public static class SceneWallpaper
     return obj;
   }
 
-  // ---- Ebenen laden (Bilder, Videos, Multi-Atlas-Spritesheets, Effekt-Masken & Flowmaps) ----
+  // ---- Ebenen laden (Bilder, Videos, Multi-Atlas-Spritesheets, individuelle Effekt-Masken & Flowmaps) ----
   const runtimeLayers = (scene.layers || []).map((l, idx) => {
     const effects = l.effects || [];
     const hasScroll = effects.some(e => e.kind === 'scroll');
     const hasShaderFx = effects.length > 0;
+    const fxPasses = effects.map(ef => ({
+      spec: ef,
+      pack: packEffects([ef]),
+      maskTex: ef.maskSrc ? loadTexObj(ef.maskSrc, false) : null,
+      flowTex: ef.flowSrc ? loadTexObj(ef.flowSrc, false) : null
+    }));
     const item = {
+      kind: 'layer',
+      zOrder: l.zOrder ?? idx,
       spec: l,
       tint: parseHexRgb(l.tint),
       tex: null,
@@ -2013,20 +2253,14 @@ public static class SceneWallpaper
       video: null,
       domVideo: null,
       videoGlTex: null,
-      maskTex: null,
-      flowTex: null,
+      fxPasses,
       ready: !!l.isSolid,
       frameIdx: 0,
       frameAcc: 0,
       seed: idx * 1.73,
-      fxPack: packEffects(effects)
+      spinSpeed: fxPasses.reduce((a, p) => a + (p.pack.spinSpeed || 0), 0),
+      audioScale: fxPasses.reduce((a, p) => Math.max(a, p.pack.audioScale || 0), 0)
     };
-
-    // Maske / Flowmap laden
-    for (const ef of effects) {
-      if (ef.maskSrc && !item.maskTex) item.maskTex = loadTexObj(ef.maskSrc, false);
-      if (ef.flowSrc && !item.flowTex) item.flowTex = loadTexObj(ef.flowSrc, false);
-    }
 
     if (l.isVideo) {
       const v = document.createElement('video');
@@ -2065,8 +2299,9 @@ public static class SceneWallpaper
       waterWaves: [0, 3, 20, 0],
       waterRipple: [0, 2, 12, 0],
       waterFlow: [0, 0.35, 0, 0],
-      shake: [0, 2.5, 3, 0],
-      sway: [0, 1.6, 3, 0],
+      shake: [0, 2.5, 2.2, 0],
+      sway: [0, 1.5, 2.0, 1.4],
+      swayDir: [1.0, 0.25, 0, 0],
       scroll: [0, 0, 0, 0],
       pulseGlow: [0, 2, 0, 0],
       colorFx: [0, 0, 0, 0],
@@ -2088,10 +2323,12 @@ public static class SceneWallpaper
           p.waterFlow = [Math.max(p.waterFlow[0], Math.abs(e.strength || 0.08)), e.speed || 0.35, e.phase || 0, 1];
           break;
         case 'shake':
-          p.shake = [Math.max(p.shake[0], Math.abs(e.strength || 0.06)), e.speed || 2.5, e.scale || 3, e.phase || 0];
+          p.shake = [Math.max(p.shake[0], Math.abs(e.strength || 0.06)), e.speed || 2.2, e.scale || 2.2, e.phase || 0];
+          p.swayDir = [e.dirX ?? 1.0, e.dirY ?? 0.35, e.phase || 0, e.friction || 0];
           break;
         case 'foliagesway':
-          p.sway = [Math.max(p.sway[0], Math.abs(e.strength || 0.05)), e.speed || 1.6, e.scale || 3, e.phase || 0];
+          p.sway = [Math.max(p.sway[0], Math.abs(e.strength || 0.06)), e.speed || 1.5, e.scale || 2.0, e.power || 1.4];
+          p.swayDir = [e.dirX ?? 1.0, e.dirY ?? 0.25, e.phase || 0, e.friction || 0];
           break;
         case 'scroll':
           p.scroll = [e.speedX || (e.speed ? e.speed * 0.06 : 0.05), e.speedY || 0, 1, 0];
@@ -2143,7 +2380,7 @@ public static class SceneWallpaper
   function lerpColor(c0, c1, t) {
     return [c0[0] + (c1[0] - c0[0]) * t, c0[1] + (c1[1] - c0[1]) * t, c0[2] + (c1[2] - c0[2]) * t];
   }
-  const emitters = (scene.particles || []).map(p => {
+  const emitters = (scene.particles || []).map((p, idx) => {
     let tex = null, atlases = null;
     if (p.atlasFiles && p.atlasFiles.length > 1) {
       atlases = p.atlasFiles.map(src => loadTexObj(src, false));
@@ -2152,38 +2389,67 @@ public static class SceneWallpaper
       tex = loadTexObj(p.src, false);
     }
     const c0 = parseHexRgb(p.colorMin), c1 = parseHexRgb(p.colorMax);
-    const count = Math.min(p.count || 40, 180);
+    const count = Math.min(p.count ?? 40, 220);
+    const speedMul = p.speedMult ?? 1;
+    const objScale = ((Math.abs(p.scaleX ?? 1) + Math.abs(p.scaleY ?? 1)) * 0.5) || 1;
+    const angCos = Math.cos(p.angleRad ?? 0), angSin = Math.sin(p.angleRad ?? 0);
+    const frameCount = p.frames ? p.frames.length : 0;
+
     function spawnDot(prewarm) {
       let sx, sy;
       if (p.sphereEmitter) {
         const a = Math.random() * Math.PI * 2;
         const r = Math.sqrt(Math.random());
-        sx = p.emitOriginX + Math.cos(a) * r * (p.emitW * 0.5);
-        sy = p.emitOriginY + Math.sin(a) * r * (p.emitH * 0.5);
+        sx = (p.emitOriginX ?? 0) + Math.cos(a) * r * ((p.emitW ?? 400) * 0.5);
+        sy = (p.emitOriginY ?? 0) + Math.sin(a) * r * ((p.emitH ?? 400) * 0.5);
       } else {
-        sx = p.emitOriginX + (Math.random() - 0.5) * p.emitW;
-        sy = p.emitOriginY + (Math.random() - 0.5) * p.emitH;
+        sx = (p.emitOriginX ?? 0) + (Math.random() - 0.5) * (p.emitW ?? 800);
+        sy = (p.emitOriginY ?? 0) + (Math.random() - 0.5) * (p.emitH ?? 400);
       }
-      const life = (p.lifeMin || 2) + Math.random() * Math.max(0.2, (p.lifeMax || 6) - (p.lifeMin || 2));
+      const lifeMin = p.lifeMin ?? 2;
+      const lifeMax = Math.max(lifeMin + 0.1, p.lifeMax ?? 6);
+      const life = lifeMin + Math.random() * (lifeMax - lifeMin);
       const age = prewarm ? Math.random() * life : 0;
-      const vx = (p.vxMin || -15) + Math.random() * ((p.vxMax || 15) - (p.vxMin || -15));
-      const vy = (p.vyMin || 10) + Math.random() * ((p.vyMax || 50) - (p.vyMin || 10));
+
+      const vx0 = ((p.vxMin ?? 0) + Math.random() * ((p.vxMax ?? 0) - (p.vxMin ?? 0))) * speedMul;
+      const vy0 = ((p.vyMin ?? 0) + Math.random() * ((p.vyMax ?? 0) - (p.vyMin ?? 0))) * speedMul;
+      const vx = vx0 * angCos - vy0 * angSin;
+      const vy = vx0 * angSin + vy0 * angCos;
+      const gx = (p.gravityX ?? 0) * speedMul;
+      const gy = (p.gravityY ?? 0) * speedMul;
+      const drag = p.drag ?? 0;
+      const effT = drag > 0.05 ? (1 - Math.exp(-drag * age)) / drag : age;
+      const curVx = vx + gx * effT;
+      const curVy = vy + gy * effT;
+
+      const sizeMin = p.sizeMin ?? 10;
+      const sizeMax = Math.max(sizeMin, p.sizeMax ?? 28);
+      const alphaMin = p.alphaMin ?? 0.4;
+      const alphaMax = Math.max(alphaMin, p.alphaMax ?? 0.9);
+      const rotMin = p.rotMin ?? 0, rotMax = p.rotMax ?? 0;
+      const angMin = p.angVelMin ?? 0, angMax = p.angVelMax ?? 0;
+
       return {
-        x: sx + vx * age,
-        y: sy + vy * age,
-        vx, vy,
+        x: sx + vx * effT + 0.5 * gx * effT * effT,
+        y: sy + vy * effT + 0.5 * gy * effT * effT,
+        vx: curVx,
+        vy: curVy,
         life, age,
-        sz: (p.sizeMin || 8) + Math.random() * Math.max(1, (p.sizeMax || 24) - (p.sizeMin || 8)),
-        alpha: (p.alphaMin || 0.4) + Math.random() * Math.max(0.05, (p.alphaMax || 0.9) - (p.alphaMin || 0.4)),
-        rot: (p.rotMin || 0) + Math.random() * ((p.rotMax || 0) - (p.rotMin || 0)),
-        angVel: (p.angVelMin || 0) + Math.random() * ((p.angVelMax || 0) - (p.angVelMin || 0)),
+        sz: (sizeMin + Math.random() * (sizeMax - sizeMin)) * objScale,
+        alpha: alphaMin + Math.random() * (alphaMax - alphaMin),
+        rot: rotMin + Math.random() * (rotMax - rotMin),
+        angVel: (angMin + Math.random() * (angMax - angMin)) * speedMul,
         col: lerpColor(c0, c1, Math.random()),
+        framePick: frameCount > 1 ? Math.floor(Math.random() * frameCount) : 0,
         ph: Math.random() * Math.PI * 2
       };
     }
     const dots = Array.from({ length: count }, () => spawnDot(true));
-    return { spec: p, tex, atlases, dots, spawnDot };
+    return { kind: 'particle', zOrder: p.zOrder ?? (10000 + idx), spec: p, tex, atlases, dots, spawnDot };
   });
+
+  // Exakte Z-Reihenfolge aus scene.json (Partikel fallen z. B. ZWISCHEN Hintergrund & Vordergrund-Ästen!)
+  const renderQueue = [...runtimeLayers, ...emitters].sort((a, b) => a.zOrder - b.zOrder);
 
   // Maus-Parallax
   let tx = 0, ty = 0, cx = 0, cy = 0;
@@ -2223,7 +2489,7 @@ public static class SceneWallpaper
     };
   }
 
-  function drawGlQuad(tex, maskTex, flowTex, isSolid, centerX, centerY, drawW, drawH, angleRad, tint, alpha, blend, uvInfo, fxPack, t) {
+  function drawGlQuad(tex, maskTex, flowTex, isSolid, centerX, centerY, drawW, drawH, angleRad, tint, alpha, blend, uvInfo, fxPack, t, resW, resH, flipY) {
     setGlBlend(blend);
     gl.useProgram(glProg);
 
@@ -2255,10 +2521,11 @@ public static class SceneWallpaper
     gl.uniform1i(glUniforms.uHasFlow, hasFlow ? 1 : 0);
 
     gl.uniform1i(glUniforms.uIsSolid, isSolid ? 1 : 0);
-    gl.uniform2f(glUniforms.uRes, cw, ch);
+    gl.uniform2f(glUniforms.uRes, resW ?? cw, resH ?? ch);
     gl.uniform2f(glUniforms.uCenter, centerX, centerY);
     gl.uniform2f(glUniforms.uSize, drawW, drawH);
     gl.uniform1f(glUniforms.uAngle, angleRad);
+    gl.uniform1f(glUniforms.uFlipY, flipY ? 1.0 : 0.0);
     gl.uniform3f(glUniforms.uTint, tint[0], tint[1], tint[2]);
     gl.uniform1f(glUniforms.uAlpha, Math.max(0, Math.min(1, alpha)));
     gl.uniform1f(glUniforms.uTime, t);
@@ -2272,6 +2539,7 @@ public static class SceneWallpaper
       gl.uniform4fv(glUniforms.uWaterFlow, fxPack.waterFlow);
       gl.uniform4fv(glUniforms.uShake, fxPack.shake);
       gl.uniform4fv(glUniforms.uSway, fxPack.sway);
+      gl.uniform4fv(glUniforms.uSwayDir, fxPack.swayDir);
       gl.uniform4fv(glUniforms.uScroll, fxPack.scroll);
       gl.uniform4fv(glUniforms.uPulseGlow, fxPack.pulseGlow);
       gl.uniform4fv(glUniforms.uColorFx, fxPack.colorFx);
@@ -2282,7 +2550,8 @@ public static class SceneWallpaper
       gl.uniform4f(glUniforms.uWaterRipple, 0,0,1,0);
       gl.uniform4f(glUniforms.uWaterFlow, 0,0,0,0);
       gl.uniform4f(glUniforms.uShake, 0,0,1,0);
-      gl.uniform4f(glUniforms.uSway, 0,0,1,0);
+      gl.uniform4f(glUniforms.uSway, 0,0,1,1);
+      gl.uniform4f(glUniforms.uSwayDir, 1,0,0,0);
       gl.uniform4f(glUniforms.uScroll, 0,0,0,0);
       gl.uniform4f(glUniforms.uPulseGlow, 0,0,0,0);
       gl.uniform4f(glUniforms.uColorFx, 0,0,0,0);
@@ -2291,6 +2560,45 @@ public static class SceneWallpaper
     }
 
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+
+  function renderLayerGl(item, activeTex, uvInfo, screenX, screenY, drawW, drawH, rot, alpha, t) {
+    const l = item.spec;
+    const passes = item.fxPasses || [];
+    if (passes.length === 0) {
+      drawGlQuad(activeTex, null, null, l.isSolid, screenX, screenY, drawW, drawH, rot, item.tint, alpha, l.blend, uvInfo, null, t);
+      return;
+    }
+    if (passes.length === 1) {
+      const p0 = passes[0];
+      drawGlQuad(activeTex, p0.maskTex, p0.flowTex, l.isSolid, screenX, screenY, drawW, drawH, rot, item.tint, alpha, l.blend, uvInfo, p0.pack, t);
+      return;
+    }
+
+    // Multi-Pass Ping-Pong FBO: jeder Effekt läuft mit SEINER EIGENEN Maske & Flowmap!
+    const fbos = ensureFbos(Math.abs(drawW) * dpr, Math.abs(drawH) * dpr);
+    let curTex = activeTex;
+    let curUv = uvInfo;
+    let curSolid = l.isSolid;
+    const unitUv = { arr: [0, 0, 1, 0, 0, 1, 1, 1], min: [0, 0], size: [1, 1] };
+
+    for (let pi = 0; pi < passes.length - 1; pi++) {
+      const pass = passes[pi];
+      const dst = fbos.slots[pi % 2];
+      gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fbo);
+      gl.viewport(0, 0, fbos.w, fbos.h);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      drawGlQuad(curTex, pass.maskTex, pass.flowTex, curSolid, fbos.w * 0.5, fbos.h * 0.5, fbos.w, fbos.h, 0, [1, 1, 1], 1.0, 'opaque', curUv, pass.pack, t, fbos.w, fbos.h, true);
+      curTex = dst.tex;
+      curUv = unitUv;
+      curSolid = false;
+    }
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, glCanvas.width, glCanvas.height);
+    const last = passes[passes.length - 1];
+    drawGlQuad(curTex, last.maskTex, last.flowTex, curSolid, screenX, screenY, drawW, drawH, rot, item.tint, alpha, l.blend, curUv, last.pack, t);
   }
 
   let lastTs = performance.now();
@@ -2321,149 +2629,158 @@ public static class SceneWallpaper
     uiCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
     uiCtx.clearRect(0, 0, cw, ch);
 
-    // 1) Alle Ebenen in Z-Reihenfolge
-    for (const item of runtimeLayers) {
-      const l = item.spec;
-      if (item.domVideo) {
-        if (scene.parallax) {
-          const dx = (-cx * pAmt * (l.parallaxX ?? 0.5)).toFixed(1);
-          const dy = (-cy * pAmt * (l.parallaxY ?? 0.5)).toFixed(1);
-          item.domVideo.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
-        }
-        continue;
-      }
-
-      const wt = nodeMap.has(l.id) ? getWorldTransform(l.id, t) : { x: l.x, y: l.y, sx: l.scaleX, sy: l.scaleY, ang: l.angleRad, alpha: l.alpha, vis: true };
-      if (!wt.vis || wt.alpha <= 0.005) continue;
-
-      let activeTex = null;
-      let activeImg = null;
-      let uvInfo = { arr: [0, 0, 1, 0, 0, 1, 1, 1], min: [0, 0], size: [1, 1] };
-
-      if (l.isVideo) {
-        if (!item.video || item.video.readyState < 2) continue;
-        if (useGl && item.videoGlTex) {
-          gl.bindTexture(gl.TEXTURE_2D, item.videoGlTex);
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, item.video);
-          activeTex = item.videoGlTex;
-        }
-        activeImg = item.video;
-      } else if (!l.isSolid) {
-        let curFrame = null;
-        if (l.frames && l.frames.length > 1) {
-          item.frameAcc += dt;
-          const f = l.frames[item.frameIdx % l.frames.length];
-          if (item.frameAcc >= Math.max(0.016, f.duration || 0.05)) {
-            item.frameAcc -= Math.max(0.016, f.duration || 0.05);
-            item.frameIdx = (item.frameIdx + 1) % l.frames.length;
+    // 1) Alle Ebenen & Partikel in exakter Z-Reihenfolge aus scene.json
+    for (const node of renderQueue) {
+      if (node.kind === 'layer') {
+        const item = node;
+        const l = item.spec;
+        if (item.domVideo) {
+          if (scene.parallax) {
+            const dx = (-cx * pAmt * (l.parallaxX ?? 0.5)).toFixed(1);
+            const dy = (-cy * pAmt * (l.parallaxY ?? 0.5)).toFixed(1);
+            item.domVideo.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
           }
-          curFrame = l.frames[item.frameIdx];
-          const texSlot = item.atlases ? item.atlases[Math.min(curFrame.imageId || 0, item.atlases.length - 1)] : item.tex;
-          if (!texSlot || !texSlot.ready) continue;
-          activeTex = texSlot.glTex;
-          activeImg = texSlot.img;
-          uvInfo = frameUvs(curFrame, l.atlasWidth || activeImg.naturalWidth, l.atlasHeight || activeImg.naturalHeight);
-        } else {
-          if (!item.tex || !item.tex.ready) continue;
-          activeTex = item.tex.glTex;
-          activeImg = item.tex.img;
-        }
-      }
-
-      const audioBoost = 1 + audioBass * (item.fxPack.audioScale || 0);
-      const drawW = (l.width || (activeImg && (activeImg.naturalWidth || activeImg.videoWidth)) || ow) * wt.sx * audioBoost * coverScale;
-      const drawH = (l.height || (activeImg && (activeImg.naturalHeight || activeImg.videoHeight)) || oh) * wt.sy * audioBoost * coverScale;
-      const dx = -cx * pAmt * (l.parallaxX ?? 0.5);
-      const dy = -cy * pAmt * (l.parallaxY ?? 0.5);
-      let alignX = 0, alignY = 0;
-      const al = l.alignment || 'center';
-      if (al.includes('left')) alignX = drawW * 0.5;
-      else if (al.includes('right')) alignX = -drawW * 0.5;
-      if (al.includes('top')) alignY = drawH * 0.5;
-      else if (al.includes('bottom')) alignY = -drawH * 0.5;
-      const screenX = offX + wt.x * coverScale + dx + alignX;
-      const screenY = offY + (oh - wt.y) * coverScale + dy + alignY;
-      const rot = -wt.ang + (item.fxPack.spinSpeed ? t * item.fxPack.spinSpeed : 0);
-
-      if (useGl) {
-        drawGlQuad(activeTex, item.maskTex, item.flowTex, l.isSolid, screenX, screenY, drawW, drawH, rot, item.tint, wt.alpha, l.blend, uvInfo, item.fxPack, t);
-      } else if (activeImg) {
-        uiCtx.save();
-        uiCtx.globalAlpha = Math.max(0, Math.min(1, wt.alpha));
-        uiCtx.globalCompositeOperation = l.blend === 'lighter' ? 'lighter' : (l.blend === 'screen' ? 'screen' : (l.blend === 'multiply' ? 'multiply' : 'source-over'));
-        uiCtx.translate(screenX, screenY);
-        if (rot) uiCtx.rotate(rot);
-        uiCtx.drawImage(activeImg, -drawW / 2, -drawH / 2, drawW, drawH);
-        uiCtx.restore();
-      }
-    }
-
-    // 2) Echte Partikel-Emitter (WebGL2 oder Canvas2D)
-    for (const em of emitters) {
-      const p = em.spec;
-      const pw = p.parentId != null ? getWorldTransform(p.parentId, t) : { x: p.x, y: p.y, sx: 1, sy: 1, ang: 0, alpha: 1, vis: true };
-      if (!pw.vis) continue;
-      const baseX = p.parentId != null ? pw.x + p.x : p.x;
-      const baseY = p.parentId != null ? pw.y + p.y : p.y;
-
-      for (let i = 0; i < em.dots.length; i++) {
-        const d = em.dots[i];
-        d.age += dt;
-        if (d.age >= d.life) {
-          em.dots[i] = em.spawnDot(false);
           continue;
         }
-        const dragMul = p.drag > 0 ? Math.max(0.1, 1 - p.drag * dt) : 1;
-        d.vx = (d.vx + (p.gravityX || 0) * dt) * dragMul;
-        d.vy = (d.vy + (p.gravityY || 0) * dt) * dragMul;
-        if (p.turbScale > 0) {
-          d.vx += Math.sin(t * p.turbSpeed + d.ph) * p.turbScale * dt;
-          d.vy += Math.cos(t * p.turbSpeed * 0.8 + d.ph) * p.turbScale * dt;
-        }
-        d.x += d.vx * dt;
-        d.y += d.vy * dt;
-        d.rot += d.angVel * dt;
 
-        const u = d.age / d.life;
-        let fade = 1;
-        if (p.fadeIn > 0 && u < p.fadeIn) fade = u / p.fadeIn;
-        else if (p.fadeOut < 1 && u > p.fadeOut) fade = Math.max(0, 1 - (u - p.fadeOut) / Math.max(0.01, 1 - p.fadeOut));
+        const wt = nodeMap.has(l.id) ? getWorldTransform(l.id, t) : { x: l.x, y: l.y, sx: l.scaleX, sy: l.scaleY, ang: l.angleRad, alpha: l.alpha, vis: true };
+        if (!wt.vis || wt.alpha <= 0.005) continue;
 
-        const szScale = (p.sizeStart ?? 1) + ((p.sizeEnd ?? 1) - (p.sizeStart ?? 1)) * u;
-        const sz = d.sz * szScale * coverScale;
-        const sxPos = offX + (baseX + d.x) * coverScale - cx * pAmt * (p.parallaxX ?? 0.8);
-        const syPos = offY + (oh - (baseY + d.y)) * coverScale - cy * pAmt * (p.parallaxY ?? 0.8);
-        if (sxPos < -sz || sxPos > cw + sz || syPos < -sz || syPos > ch + sz) continue;
+        let activeTex = null;
+        let activeImg = null;
+        let uvInfo = { arr: [0, 0, 1, 0, 0, 1, 1, 1], min: [0, 0], size: [1, 1] };
 
-        const a = Math.max(0, Math.min(1, d.alpha * fade * (p.layerAlpha ?? 1)));
-        if (a <= 0.005) continue;
-
-        let pTex = em.tex;
-        let pUv = { arr: [0, 0, 1, 0, 0, 1, 1, 1], min: [0, 0], size: [1, 1] };
-        if (p.frames && p.frames.length > 1) {
-          const fi = Math.floor(u * p.frames.length * (p.sequenceMult || 1)) % p.frames.length;
-          const fr = p.frames[fi];
-          pTex = em.atlases ? em.atlases[Math.min(fr.imageId || 0, em.atlases.length - 1)] : em.tex;
-          if (pTex && pTex.ready) pUv = frameUvs(fr, p.atlasWidth || pTex.img.naturalWidth, p.atlasHeight || pTex.img.naturalHeight);
-        }
-
-        if (useGl && pTex && pTex.ready && pTex.glTex) {
-          drawGlQuad(pTex.glTex, null, null, false, sxPos, syPos, sz, sz, -d.rot, d.col, a, p.blend, pUv, null, t);
-        } else {
-          uiCtx.save();
-          uiCtx.globalAlpha = a;
-          uiCtx.globalCompositeOperation = p.blend === 'screen' ? 'screen' : (p.blend === 'normal' ? 'source-over' : 'lighter');
-          if (pTex && pTex.ready && pTex.img) {
-            uiCtx.translate(sxPos, syPos);
-            if (d.rot) uiCtx.rotate(-d.rot);
-            uiCtx.drawImage(pTex.img, -sz / 2, -sz / 2, sz, sz);
-          } else {
-            uiCtx.beginPath();
-            uiCtx.arc(sxPos, syPos, Math.max(1.2, sz * 0.28), 0, Math.PI * 2);
-            uiCtx.fillStyle = `rgb(${Math.round(d.col[0]*255)},${Math.round(d.col[1]*255)},${Math.round(d.col[2]*255)})`;
-            uiCtx.fill();
+        if (l.isVideo) {
+          if (!item.video || item.video.readyState < 2) continue;
+          if (useGl && item.videoGlTex) {
+            gl.bindTexture(gl.TEXTURE_2D, item.videoGlTex);
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, item.video);
+            activeTex = item.videoGlTex;
           }
+          activeImg = item.video;
+        } else if (!l.isSolid) {
+          let curFrame = null;
+          if (l.frames && l.frames.length > 1) {
+            item.frameAcc += dt;
+            const f = l.frames[item.frameIdx % l.frames.length];
+            if (item.frameAcc >= Math.max(0.016, f.duration || 0.05)) {
+              item.frameAcc -= Math.max(0.016, f.duration || 0.05);
+              item.frameIdx = (item.frameIdx + 1) % l.frames.length;
+            }
+            curFrame = l.frames[item.frameIdx];
+            const texSlot = item.atlases ? item.atlases[Math.min(curFrame.imageId || 0, item.atlases.length - 1)] : item.tex;
+            if (!texSlot || !texSlot.ready) continue;
+            activeTex = texSlot.glTex;
+            activeImg = texSlot.img;
+            uvInfo = frameUvs(curFrame, l.atlasWidth || activeImg.naturalWidth, l.atlasHeight || activeImg.naturalHeight);
+          } else {
+            if (!item.tex || !item.tex.ready) continue;
+            activeTex = item.tex.glTex;
+            activeImg = item.tex.img;
+          }
+        }
+
+        const audioBoost = 1 + audioBass * (item.audioScale || 0);
+        const drawW = (l.width || (activeImg && (activeImg.naturalWidth || activeImg.videoWidth)) || ow) * wt.sx * audioBoost * coverScale;
+        const drawH = (l.height || (activeImg && (activeImg.naturalHeight || activeImg.videoHeight)) || oh) * wt.sy * audioBoost * coverScale;
+        const dx = -cx * pAmt * (l.parallaxX ?? 0.5);
+        const dy = -cy * pAmt * (l.parallaxY ?? 0.5);
+        let alignX = 0, alignY = 0;
+        const al = l.alignment || 'center';
+        if (al.includes('left')) alignX = drawW * 0.5;
+        else if (al.includes('right')) alignX = -drawW * 0.5;
+        if (al.includes('top')) alignY = drawH * 0.5;
+        else if (al.includes('bottom')) alignY = -drawH * 0.5;
+        const screenX = offX + wt.x * coverScale + dx + alignX;
+        const screenY = offY + (oh - wt.y) * coverScale + dy + alignY;
+        const rot = -wt.ang + (item.spinSpeed ? t * item.spinSpeed : 0);
+
+        if (useGl) {
+          renderLayerGl(item, activeTex, uvInfo, screenX, screenY, drawW, drawH, rot, wt.alpha, t);
+        } else if (activeImg) {
+          uiCtx.save();
+          uiCtx.globalAlpha = Math.max(0, Math.min(1, wt.alpha));
+          uiCtx.globalCompositeOperation = l.blend === 'lighter' ? 'lighter' : (l.blend === 'screen' ? 'screen' : (l.blend === 'multiply' ? 'multiply' : 'source-over'));
+          uiCtx.translate(screenX, screenY);
+          if (rot) uiCtx.rotate(rot);
+          uiCtx.drawImage(activeImg, -drawW / 2, -drawH / 2, drawW, drawH);
           uiCtx.restore();
+        }
+      } else {
+        // Partikel-Emitter in exakter Z-Reihenfolge
+        const em = node;
+        const p = em.spec;
+        const pw = p.parentId != null ? getWorldTransform(p.parentId, t) : { x: p.x, y: p.y, sx: 1, sy: 1, ang: 0, alpha: 1, vis: true };
+        if (!pw.vis) continue;
+        const baseX = p.parentId != null ? pw.x + p.x : p.x;
+        const baseY = p.parentId != null ? pw.y + p.y : p.y;
+        const speedMul = p.speedMult ?? 1;
+        const gx = (p.gravityX ?? 0) * speedMul;
+        const gy = (p.gravityY ?? 0) * speedMul;
+
+        for (let i = 0; i < em.dots.length; i++) {
+          const d = em.dots[i];
+          d.age += dt;
+          if (d.age >= d.life) {
+            em.dots[i] = em.spawnDot(false);
+            continue;
+          }
+          const dragMul = (p.drag ?? 0) > 0 ? Math.max(0.1, 1 - p.drag * dt) : 1;
+          d.vx = (d.vx + gx * dt) * dragMul;
+          d.vy = (d.vy + gy * dt) * dragMul;
+          if ((p.turbScale ?? 0) > 0) {
+            d.vx += Math.sin(t * (p.turbSpeed ?? 1.5) + d.ph) * p.turbScale * dt;
+            d.vy += Math.cos(t * (p.turbSpeed ?? 1.5) * 0.8 + d.ph) * p.turbScale * dt;
+          }
+          d.x += d.vx * dt;
+          d.y += d.vy * dt;
+          d.rot += d.angVel * dt;
+
+          const u = d.age / d.life;
+          let fade = 1;
+          if ((p.fadeIn ?? 0) > 0 && u < p.fadeIn) fade = u / p.fadeIn;
+          else if ((p.fadeOut ?? 1) < 1 && u > p.fadeOut) fade = Math.max(0, 1 - (u - p.fadeOut) / Math.max(0.01, 1 - p.fadeOut));
+
+          const szScale = (p.sizeStart ?? 1) + ((p.sizeEnd ?? 1) - (p.sizeStart ?? 1)) * u;
+          const sz = d.sz * szScale * coverScale;
+          const sxPos = offX + (baseX + d.x) * coverScale - cx * pAmt * (p.parallaxX ?? 0.8);
+          const syPos = offY + (oh - (baseY + d.y)) * coverScale - cy * pAmt * (p.parallaxY ?? 0.8);
+          if (sxPos < -sz * 2 || sxPos > cw + sz * 2 || syPos < -sz * 2 || syPos > ch + sz * 2) continue;
+
+          const a = Math.max(0, Math.min(1, d.alpha * fade * (p.layerAlpha ?? 1)));
+          if (a <= 0.005) continue;
+
+          let pTex = em.tex;
+          let pUv = { arr: [0, 0, 1, 0, 0, 1, 1, 1], min: [0, 0], size: [1, 1] };
+          if (p.frames && p.frames.length > 1) {
+            const fi = p.animationMode === 'randomframe'
+              ? d.framePick
+              : (p.animationMode === 'once'
+                ? Math.min(p.frames.length - 1, Math.floor(u * p.frames.length * (p.sequenceMult || 1)))
+                : Math.floor(u * p.frames.length * (p.sequenceMult || 1)) % p.frames.length);
+            const fr = p.frames[fi];
+            pTex = em.atlases ? em.atlases[Math.min(fr.imageId || 0, em.atlases.length - 1)] : em.tex;
+            if (pTex && pTex.ready) pUv = frameUvs(fr, p.atlasWidth || pTex.img.naturalWidth, p.atlasHeight || pTex.img.naturalHeight);
+          }
+
+          if (useGl && pTex && pTex.ready && pTex.glTex) {
+            drawGlQuad(pTex.glTex, null, null, false, sxPos, syPos, sz, sz, -d.rot, d.col, a, p.blend, pUv, null, t);
+          } else {
+            uiCtx.save();
+            uiCtx.globalAlpha = a;
+            uiCtx.globalCompositeOperation = p.blend === 'screen' ? 'screen' : (p.blend === 'normal' ? 'source-over' : 'lighter');
+            if (pTex && pTex.ready && pTex.img) {
+              uiCtx.translate(sxPos, syPos);
+              if (d.rot) uiCtx.rotate(-d.rot);
+              uiCtx.drawImage(pTex.img, -sz / 2, -sz / 2, sz, sz);
+            } else {
+              uiCtx.beginPath();
+              uiCtx.arc(sxPos, syPos, Math.max(1.2, sz * 0.28), 0, Math.PI * 2);
+              uiCtx.fillStyle = `rgb(${Math.round(d.col[0]*255)},${Math.round(d.col[1]*255)},${Math.round(d.col[2]*255)})`;
+              uiCtx.fill();
+            }
+            uiCtx.restore();
+          }
         }
       }
     }
@@ -2500,47 +2817,64 @@ public static class SceneWallpaper
     static readonly object SharedAssetsLock = new();
     static Dictionary<string, (string? FilePath, string? PkgPath, long Offset, int Length)>? _sharedWeAssets;
 
-    static Dictionary<string, (string? FilePath, string? PkgPath, long Offset, int Length)> GetSharedWeAssets(IReadOnlyList<string>? steamLibraries)
+    static Dictionary<string, (string? FilePath, string? PkgPath, long Offset, int Length)> GetSharedWeAssets(IReadOnlyList<string>? steamLibraries, string? sourceFolder = null)
     {
         lock (SharedAssetsLock)
         {
-            if (_sharedWeAssets != null) return _sharedWeAssets;
+            if (_sharedWeAssets != null && _sharedWeAssets.Count > 0) return _sharedWeAssets;
             var map = new Dictionary<string, (string? FilePath, string? PkgPath, long Offset, int Length)>(StringComparer.OrdinalIgnoreCase);
+
+            var candidateRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (steamLibraries != null)
             {
                 foreach (var lib in steamLibraries)
+                    candidateRoots.Add(Path.Combine(lib, "steamapps", "common", "wallpaper_engine", "assets"));
+            }
+            if (!string.IsNullOrWhiteSpace(sourceFolder))
+            {
+                try
                 {
-                    var assetsRoot = Path.Combine(lib, "steamapps", "common", "wallpaper_engine", "assets");
-                    if (!Directory.Exists(assetsRoot)) continue;
+                    var cur = new DirectoryInfo(sourceFolder);
+                    for (int i = 0; i < 6 && cur != null; i++, cur = cur.Parent)
+                    {
+                        candidateRoots.Add(Path.Combine(cur.FullName, "assets"));
+                        candidateRoots.Add(Path.Combine(cur.FullName, "common", "wallpaper_engine", "assets"));
+                        candidateRoots.Add(Path.Combine(cur.FullName, "steamapps", "common", "wallpaper_engine", "assets"));
+                    }
+                }
+                catch { }
+            }
 
+            foreach (var assetsRoot in candidateRoots)
+            {
+                if (!Directory.Exists(assetsRoot)) continue;
+                try
+                {
+                    foreach (var pkg in Directory.EnumerateFiles(assetsRoot, "*.pkg", SearchOption.AllDirectories))
+                    {
+                        foreach (var e in ReadPkgEntries(pkg))
+                            map.TryAdd(NormalizeVfsKey(e.Name), (null, pkg, e.Offset, e.Length));
+                    }
+                }
+                catch { }
+
+                foreach (var sub in new[] { "materials", "particles", "effects", "models" })
+                {
+                    var dir = Path.Combine(assetsRoot, sub);
+                    if (!Directory.Exists(dir)) continue;
                     try
                     {
-                        foreach (var pkg in Directory.EnumerateFiles(assetsRoot, "*.pkg", SearchOption.AllDirectories))
+                        foreach (var f in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
                         {
-                            foreach (var e in ReadPkgEntries(pkg))
-                                map.TryAdd(NormalizeVfsKey(e.Name), (null, pkg, e.Offset, e.Length));
+                            var rel = NormalizeVfsKey(Path.GetRelativePath(assetsRoot, f));
+                            map[rel] = (f, null, 0, 0);
                         }
                     }
                     catch { }
-
-                    foreach (var sub in new[] { "materials", "particles", "effects", "models" })
-                    {
-                        var dir = Path.Combine(assetsRoot, sub);
-                        if (!Directory.Exists(dir)) continue;
-                        try
-                        {
-                            foreach (var f in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
-                            {
-                                var rel = NormalizeVfsKey(Path.GetRelativePath(assetsRoot, f));
-                                map[rel] = (f, null, 0, 0);
-                            }
-                        }
-                        catch { }
-                    }
-                    if (map.Count > 0) break;
                 }
+                if (map.Count > 0) break;
             }
-            _sharedWeAssets = map;
+            if (map.Count > 0) _sharedWeAssets = map;
             return map;
         }
     }
@@ -2559,7 +2893,7 @@ public static class SceneWallpaper
         {
             var vfs = new SceneVfs
             {
-                _shared = GetSharedWeAssets(steamLibraries)
+                _shared = GetSharedWeAssets(steamLibraries, sourceFolder)
             };
 
             // 1) Alle .pkg / .mpkg Archive im Projektordner
@@ -3484,7 +3818,26 @@ public static class SceneWallpaper
 
     static (double X, double Y, double Z) ReadVec3Prop(JsonElement obj, string name, Dictionary<string, JsonElement> userProps, double dx, double dy, double dz)
     {
-        var raw = ReadStringProp(obj, name, userProps);
+        if (!obj.TryGetProperty(name, out var el)) return (dx, dy, dz);
+        var r = ResolveUserElement(el, userProps);
+        if (r.ValueKind == JsonValueKind.Number && r.TryGetDouble(out var sn)) return (sn, sn, sn);
+        if (r.ValueKind == JsonValueKind.Array)
+        {
+            double ax = dx, ay = dy, az = dz;
+            int idx = 0;
+            foreach (var item in r.EnumerateArray())
+            {
+                if (item.TryGetDouble(out var v))
+                {
+                    if (idx == 0) ax = v;
+                    else if (idx == 1) ay = v;
+                    else if (idx == 2) az = v;
+                }
+                idx++;
+            }
+            return (ax, ay, az);
+        }
+        var raw = r.ValueKind == JsonValueKind.String ? r.GetString() : null;
         if (string.IsNullOrWhiteSpace(raw)) return (dx, dy, dz);
         var parts = raw.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         double x = parts.Length >= 1 && double.TryParse(parts[0], CultureInfo.InvariantCulture, out var vx) ? vx : dx;
@@ -3495,7 +3848,25 @@ public static class SceneWallpaper
 
     static (double X, double Y) ReadVec2Prop(JsonElement obj, string name, Dictionary<string, JsonElement> userProps, double dx, double dy)
     {
-        var raw = ReadStringProp(obj, name, userProps);
+        if (!obj.TryGetProperty(name, out var el)) return (dx, dy);
+        var r = ResolveUserElement(el, userProps);
+        if (r.ValueKind == JsonValueKind.Number && r.TryGetDouble(out var sn)) return (sn, sn);
+        if (r.ValueKind == JsonValueKind.Array)
+        {
+            double ax = dx, ay = dy;
+            int idx = 0;
+            foreach (var item in r.EnumerateArray())
+            {
+                if (item.TryGetDouble(out var v))
+                {
+                    if (idx == 0) ax = v;
+                    else if (idx == 1) ay = v;
+                }
+                idx++;
+            }
+            return (ax, ay);
+        }
+        var raw = r.ValueKind == JsonValueKind.String ? r.GetString() : null;
         if (string.IsNullOrWhiteSpace(raw)) return (dx, dy);
         var parts = raw.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         double x = parts.Length >= 1 && double.TryParse(parts[0], CultureInfo.InvariantCulture, out var vx) ? vx : dx;

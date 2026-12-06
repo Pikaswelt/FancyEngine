@@ -60,21 +60,21 @@ jobs:
         run: |
           SETUP_EXE="setup-out/FancyEngine-Setup-${VER}.exe"
           cat <<'EOF' > release-notes.md
-          ## FancyEngine v0.6.1
+          ## FancyEngine v0.6.2
 
           ### Neu & Verbessert
-          - **Wallpaper Engine 1:1 Konverter & WebGL2-Szenen-Engine komplett überarbeitet:**
-            - **TEXB0004 Video-Texturen & Multi-Atlas-Spritesheets (`TEXS0001`–`TEXS0003`):** Dekodiert jetzt alle modernen Wallpaper-Engine-Szenenvideos (exakter V4-Header inkl. `conditionJson`), mehrseitige & rotierte GIF-Spritesheets (ohne Abschneiden von Frames!) sowie Flowmaps (`RG88`).
-            - **Echte GPU-WebGL2-Animationen:** Maskierte Shader-Effekte (`WaterFlow`/Flowmaps, `WaterWaves`, `WaterRipple`, `Shake`, `FoliageSway`, `Scroll`, `Pulse`, `Glow`, `GodRays`, `Fire`, `Clouds`, `HueShift`, `Chromatic`, `Glitch`/`VHS`, `Blur`, `Vignette`, `Audio`), Parent-Child-Hierarchie, Keyframe-Timeline-Animationen (`c0`/`c1`/`c2` Bezier), User-Property-Overrides, Alignment & vollwertige Partikel-Emitter inkl. gemeinsam genutzter `<wallpaper_engine>/assets/`.
-            - **WebView2-Animations-Fix:** Anti-Occlusion-Flags verhindern, dass Chromium animierte Szenen/Videos hinter den Desktop-Symbolen einfriert.
-            - **Automatisches Upgrade alter Konvertierungen:** Bereits in v0.6.0 konvertierte Szenen werden automatisch neu konvertiert (+ neuer Button „Alle neu konvertieren“).
-          - **Wallpaper-Musik & Sound-Wiedergabe repariert:**
-            - `WallpaperAudioDucking` ignoriert jetzt die gesamte eigene Prozess-Hierarchie inkl. `msedgewebview2.exe` (FancyEngine schaltet seine eigene Wallpaper-Musik nicht mehr selbst stumm!).
-            - Vollständiger Audio-Playlist-Manager pro Sound-Objekt (`loop`, `random`, `single`, kein Überlappen mehr) + automatischer Fallback-Scan für Sounddateien im `.pkg` + sofortiges Unmute & Resume.
-          - **Discord Homescreen-Fokus repariert:** Klick auf Discord im Homescreen/Dock/Startmenü holt ein bereits offenes, minimiertes oder im System-Tray liegendes Discord-Fenster zuverlässig in den Vordergrund.
+          - **Fallende Blätter & Partikel-Physik repariert:**
+            - JS-`0`-Falsy-Bug behoben (`vyMax = 0` katapultierte fallende Blätter nach oben aus dem Bild!).
+            - Korrekte Schwerkraft-Vorsimulation beim Start (`0.5 * g * t²`), `instanceoverride` (`size`, `speed`, `count`, `rate`, `lifetime`, `alpha`, `colorn`), `animationmode: "randomframe"` für Blätter-/Kirschblüten-Spritesheets, flexible Vec3-/Zahlen-Felder (`distancemax`, `directions`), Objekt-Skalierung/Rotation sowie exakte Z-Reihenfolge (Partikel fallen zwischen Hintergrund- und Vordergrund-Ebenen).
+            - Verbesserte Suche nach gemeinsamen `<wallpaper_engine>/assets/` (auch über Elternordner des Workshop-Pfads).
+          - **Weiche, natürliche Ast- & Laub-Bewegung (`foliagesway` / `shake`):**
+            - **Multi-Pass WebGL2 Ping-Pong-FBOs:** Ebenen mit mehreren Effekten führen jeden Effekt jetzt nacheinander mit **seiner eigenen Maske & Flowmap** aus (statt alle weiteren Masken zu überschreiben).
+            - **Masken-Alphakanal (`r * a`):** Unterstützt jetzt sowohl `R8`- als auch `DXT5`/`RGBA`-Alpha-Masken.
+            - **Organisches Wind-Biegen:** Hinged-Kurve (`pow(mask, power)` hält Baumstämme fix und biegt Astspitzen sanft), Multi-Oktaven-Windböen und Fallback für Puppet-Warp-Ebenen (`animationlayers`).
+          - **Automatisches Neu-Konvertieren (`ConverterVersion = 3`):** Alte Szenen werden beim nächsten Sync automatisch mit der neuen Engine aktualisiert (+ `scene-debug.json` zur Diagnose).
 
           ### Download
-          - **`FancyEngine-Setup-0.6.1.exe`** – Empfohlener 1-Klick-Installer
+          - **`FancyEngine-Setup-0.6.2.exe`** – Empfohlener 1-Klick-Installer
           - **`FancyEngine-win-x64.zip`** – Portable / Auto-Updater-Archiv
           EOF
 
