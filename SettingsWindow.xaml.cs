@@ -1501,6 +1501,12 @@ public partial class SettingsWindow : Window
             Process.Start(new ProcessStartInfo(Config.WallpaperDir) { UseShellExecute = true })?.Dispose();
         });
 
+        var restoreExamples = Btn("Beispiele laden", () =>
+        {
+            ExampleWallpapers.EnsureSeeded(force: true);
+            RefreshPage("wallpaper");
+        });
+
         // ---- Aktiver Status ----
         var activeDesc = WallpaperEngine.ActiveFile != null
             ? $"Gerade aktiv ({WallpaperEngine.ActiveSourceLabel}): {WallpaperEngine.GetDisplayName(WallpaperEngine.ActiveFile)}"
@@ -1515,7 +1521,15 @@ public partial class SettingsWindow : Window
             gallery.Children.Add(MediaTile(f, WallpaperEngine.GetDisplayName(f), sel, Use, allowDelete: true));
         }
 
-        p.Children.Add(Card(Row("Deine Hintergründe", activeDesc, Buttons(folder, add), ""), gallery));
+        p.Children.Add(Card(Row("Deine Hintergründe", activeDesc, Buttons(restoreExamples, folder, add), ""), gallery));
+
+        // ---- Live Wallpaper-Engine-Eigenschaften (Slider, Farben, Optionen, Toggles) ----
+        var propsCard = BuildWallpaperPropertiesCard(WallpaperEngine.ActiveFile);
+        if (propsCard != null)
+        {
+            p.Children.Add(Section("Wallpaper-Eigenschaften (Live)"));
+            p.Children.Add(propsCard);
+        }
 
         // ---- Zufälliger Hintergrund ----
         p.Children.Add(Section("Zufälliger Hintergrund"));
@@ -1732,6 +1746,202 @@ public partial class SettingsWindow : Window
     // =====================================================================
     //  Wallpaper Engine 1-Klick-Import
     // =====================================================================
+    FrameworkElement? BuildWallpaperPropertiesCard(string? activeManifest)
+    {
+        if (string.IsNullOrWhiteSpace(activeManifest) ||
+            !System.IO.Path.GetFileName(activeManifest).Equals(SceneWallpaper.ManifestFileName, StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        var dir = System.IO.Path.GetDirectoryName(activeManifest);
+        if (string.IsNullOrEmpty(dir)) return null;
+        var projPath = System.IO.Path.Combine(dir, "project.json");
+        if (!System.IO.File.Exists(projPath)) return null;
+
+        try
+        {
+            var opts = new System.Text.Json.JsonDocumentOptions { CommentHandling = System.Text.Json.JsonCommentHandling.Skip, AllowTrailingCommas = true };
+            using var doc = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(projPath), opts);
+            if (!doc.RootElement.TryGetProperty("general", out var gen) ||
+                !gen.TryGetProperty("properties", out var props) ||
+                props.ValueKind != System.Text.Json.JsonValueKind.Object)
+                return null;
+
+            var overrides = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+            var manifest = WebWallpaperWindow.TryReadManifest(activeManifest);
+            if (!string.IsNullOrWhiteSpace(manifest?.UserPropertiesJson))
+            {
+                try
+                {
+                    using var odoc = System.Text.Json.JsonDocument.Parse(manifest.UserPropertiesJson, opts);
+                    if (odoc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object)
+                    {
+                        foreach (var ov in odoc.RootElement.EnumerateObject())
+                        {
+                            var v = ov.Value.ValueKind == System.Text.Json.JsonValueKind.Object && ov.Value.TryGetProperty("value", out var iv)
+                                ? iv : ov.Value;
+                            overrides[ov.Name] = v.ValueKind switch
+                            {
+                                System.Text.Json.JsonValueKind.True => true,
+                                System.Text.Json.JsonValueKind.False => false,
+                                System.Text.Json.JsonValueKind.Number when v.TryGetDouble(out var d) => d,
+                                System.Text.Json.JsonValueKind.String => v.GetString(),
+                                _ => v.GetRawText()
+                            };
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            void PushLive()
+            {
+                var json = System.Text.Json.JsonSerializer.Serialize(overrides);
+                WallpaperEngine.UpdateUserProperties(activeManifest, json);
+            }
+
+            var rows = new List<UIElement>();
+            foreach (var prop in props.EnumerateObject())
+            {
+                if (prop.Value.ValueKind != System.Text.Json.JsonValueKind.Object) continue;
+                var key = prop.Name;
+                var type = prop.Value.TryGetProperty("type", out var tEl) && tEl.ValueKind == System.Text.Json.JsonValueKind.String
+                    ? (tEl.GetString() ?? "").ToLowerInvariant() : "";
+                if (type is "text" && !prop.Value.TryGetProperty("value", out _)) continue; // Nur Überschrift ohne Wert
+                var label = prop.Value.TryGetProperty("text", out var lEl) && lEl.ValueKind == System.Text.Json.JsonValueKind.String
+                    ? (lEl.GetString() ?? key) : key;
+                label = System.Text.RegularExpressions.Regex.Replace(label, "<[^>]+>", "").Trim();
+                if (string.IsNullOrEmpty(label)) label = key;
+
+                prop.Value.TryGetProperty("value", out var defVal);
+
+                if (type == "bool")
+                {
+                    bool cur = overrides.TryGetValue(key, out var ov) && ov is bool b
+                        ? b : (defVal.ValueKind == System.Text.Json.JsonValueKind.True);
+                    rows.Add(Row(label, null, Toggle(cur, v => { overrides[key] = v; PushLive(); })));
+                }
+                else if (type == "slider")
+                {
+                    double min = prop.Value.TryGetProperty("min", out var mn) && mn.TryGetDouble(out var mnv) ? mnv : 0;
+                    double max = prop.Value.TryGetProperty("max", out var mx) && mx.TryGetDouble(out var mxv) ? mxv : 100;
+                    if (max <= min) max = min + 1;
+                    double cur = overrides.TryGetValue(key, out var ov) && ov is double d
+                        ? d : (defVal.ValueKind == System.Text.Json.JsonValueKind.Number && defVal.TryGetDouble(out var dv) ? dv : min);
+                    double step = prop.Value.TryGetProperty("step", out var st) && st.TryGetDouble(out var stv) && stv > 0 ? stv : 0;
+                    rows.Add(Row(label, null, SliderBox(min, max, cur, v => step >= 1 ? $"{v:0}" : $"{v:0.##}", v => { overrides[key] = v; PushLive(); }, snap: step)));
+                }
+                else if (type == "combo" && prop.Value.TryGetProperty("options", out var optArr) && optArr.ValueKind == System.Text.Json.JsonValueKind.Array)
+                {
+                    var items = new List<(string Val, string Lbl)>();
+                    foreach (var o in optArr.EnumerateArray())
+                    {
+                        if (o.ValueKind != System.Text.Json.JsonValueKind.Object) continue;
+                        var ovVal = o.TryGetProperty("value", out var ove) ? (ove.ValueKind == System.Text.Json.JsonValueKind.String ? ove.GetString() ?? "" : ove.GetRawText()) : "";
+                        var ovLbl = o.TryGetProperty("label", out var ole) && ole.ValueKind == System.Text.Json.JsonValueKind.String ? (ole.GetString() ?? ovVal) : ovVal;
+                        items.Add((ovVal, ovLbl));
+                    }
+                    if (items.Count > 0)
+                    {
+                        string cur = overrides.TryGetValue(key, out var ov) ? Convert.ToString(ov, System.Globalization.CultureInfo.InvariantCulture) ?? ""
+                            : (defVal.ValueKind == System.Text.Json.JsonValueKind.String ? defVal.GetString() ?? "" : defVal.ToString());
+                        var cb = new ComboBox { Width = 220 };
+                        foreach (var it in items) cb.Items.Add(new ComboBoxItem { Content = it.Lbl, Tag = it.Val });
+                        int selIdx = items.FindIndex(x => string.Equals(x.Val, cur, StringComparison.OrdinalIgnoreCase));
+                        cb.SelectedIndex = selIdx >= 0 ? selIdx : 0;
+                        cb.SelectionChanged += (_, _) =>
+                        {
+                            if (cb.SelectedItem is ComboBoxItem cbi && cbi.Tag is string sv)
+                            {
+                                overrides[key] = sv;
+                                PushLive();
+                            }
+                        };
+                        rows.Add(Row(label, null, cb));
+                    }
+                }
+                else if (type == "color")
+                {
+                    string raw = overrides.TryGetValue(key, out var ov) ? Convert.ToString(ov, System.Globalization.CultureInfo.InvariantCulture) ?? "1 1 1"
+                        : (defVal.ValueKind == System.Text.Json.JsonValueKind.String ? defVal.GetString() ?? "1 1 1" : "1 1 1");
+                    string hex = WeColorToHex(raw);
+                    var swatch = new Border
+                    {
+                        Width = 24, Height = 24, CornerRadius = new CornerRadius(6), Margin = new Thickness(0, 0, 8, 0),
+                        Background = new SolidColorBrush(ParseColorOrDefault(hex)),
+                        BorderBrush = new SolidColorBrush(Color.FromArgb(0x40, 255, 255, 255)), BorderThickness = new Thickness(1)
+                    };
+                    var tb = new TextBox { Text = hex, Width = 110 };
+                    tb.TextChanged += (_, _) =>
+                    {
+                        var h = tb.Text.Trim();
+                        if (h.StartsWith('#') && h.Length == 7 && TryHexToWeColor(h, out var weCol, out var wpfCol))
+                        {
+                            swatch.Background = new SolidColorBrush(wpfCol);
+                            overrides[key] = weCol;
+                            PushLive();
+                        }
+                    };
+                    var ctrl = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Children = { swatch, tb } };
+                    rows.Add(Row(label, "Hex-Farbe (z. B. #38C6F4)", ctrl));
+                }
+                else if (type is "textinput" or "file" or "directory")
+                {
+                    string cur = overrides.TryGetValue(key, out var ov) ? Convert.ToString(ov) ?? ""
+                        : (defVal.ValueKind == System.Text.Json.JsonValueKind.String ? defVal.GetString() ?? "" : "");
+                    rows.Add(Row(label, null, Input(cur, v => { overrides[key] = v; PushLive(); }, 220)));
+                }
+                if (rows.Count >= 24) break;
+            }
+
+            if (rows.Count == 0) return null;
+            var resetBtn = Btn("Standardwerte", () =>
+            {
+                overrides.Clear();
+                WallpaperEngine.UpdateUserProperties(activeManifest, "{}");
+                RefreshPage("wallpaper");
+            });
+            rows.Add(Row("Eigenschaften zurücksetzen", "Stellt die Standardwerte dieses Wallpapers wieder her", resetBtn, "\uE777"));
+            return Card(rows.ToArray());
+        }
+        catch { return null; }
+    }
+
+    static string WeColorToHex(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return "#FFFFFF";
+        if (raw.StartsWith('#') && raw.Length == 7) return raw.ToUpperInvariant();
+        var parts = raw.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length >= 3 &&
+            double.TryParse(parts[0], System.Globalization.CultureInfo.InvariantCulture, out var r) &&
+            double.TryParse(parts[1], System.Globalization.CultureInfo.InvariantCulture, out var g) &&
+            double.TryParse(parts[2], System.Globalization.CultureInfo.InvariantCulture, out var b))
+        {
+            if (r <= 1.0 && g <= 1.0 && b <= 1.0) { r *= 255; g *= 255; b *= 255; }
+            return $"#{(int)Math.Clamp(Math.Round(r), 0, 255):X2}{(int)Math.Clamp(Math.Round(g), 0, 255):X2}{(int)Math.Clamp(Math.Round(b), 0, 255):X2}";
+        }
+        return "#FFFFFF";
+    }
+
+    static Color ParseColorOrDefault(string hex)
+    {
+        try { return (Color)ColorConverter.ConvertFromString(hex); }
+        catch { return Colors.White; }
+    }
+
+    static bool TryHexToWeColor(string hex, out string weColor, out Color wpfColor)
+    {
+        weColor = "1 1 1";
+        wpfColor = Colors.White;
+        try
+        {
+            wpfColor = (Color)ColorConverter.ConvertFromString(hex);
+            weColor = string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0:0.###} {1:0.###} {2:0.###}",
+                wpfColor.R / 255.0, wpfColor.G / 255.0, wpfColor.B / 255.0);
+            return true;
+        }
+        catch { return false; }
+    }
+
     string? _weCustomFolder;
     WallpaperEngineScanResult? _weScan;
     System.Threading.CancellationTokenSource? _weCts;

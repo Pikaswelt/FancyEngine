@@ -178,6 +178,7 @@ public static class WallpaperEngine
 
     public static string[] RandomPool()
     {
+        ExampleWallpapers.EnsureSeeded();
         var dir = RandomFolderPath();
         if (!Directory.Exists(dir)) return [];
         try
@@ -432,6 +433,21 @@ public static class WallpaperEngine
         WallpaperAudioDucking.Sync(hasVideo: true);
     }
 
+    /// <summary>Speichert geänderte Wallpaper-Engine-Benutzereigenschaften in fancy.wallpaper.json und überträgt sie live.</summary>
+    public static void UpdateUserProperties(string manifestPath, string userPropertiesJson)
+    {
+        try
+        {
+            var m = WebWallpaperWindow.TryReadManifest(manifestPath);
+            if (m == null) return;
+            m.UserPropertiesJson = userPropertiesJson;
+            File.WriteAllText(manifestPath, System.Text.Json.JsonSerializer.Serialize(m, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+            if (_window is WebWallpaperWindow web && string.Equals(_applied, manifestPath, StringComparison.OrdinalIgnoreCase))
+                web.ApplyUserPropertiesOverride(manifestPath);
+        }
+        catch (Exception ex) { Config.Log(ex); }
+    }
+
     static void StopVideo()
     {
         WallpaperAudioDucking.Sync(hasVideo: false);
@@ -493,6 +509,7 @@ public static class WallpaperEngine
 
     public static string[] Library()
     {
+        ExampleWallpapers.EnsureSeeded();
         if (!Directory.Exists(Config.WallpaperDir)) return [];
         var list = Directory.EnumerateFiles(Config.WallpaperDir)
             .Where(f => IsVideo(f) || IsImage(f) || IsWebOrScene(f))

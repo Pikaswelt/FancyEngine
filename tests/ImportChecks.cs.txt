@@ -47,5 +47,12 @@ foreach(var i in new[]{fixture}.Concat(args.SelectMany(a=>WallpaperEngineImporte
  }
  if(i==fixture && System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(Path.GetDirectoryName(p),"scene-debug.json"))).RootElement.GetProperty("meshes").GetArrayLength()!=1) throw new Exception("Missing triangle");
  if(i==fixture&&System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(Path.GetDirectoryName(p),"scene-debug.json"))).RootElement.GetProperty("orthoW").GetDouble()!=731)throw new Exception("Wrong scene");
+ if(i==fixture){
+    var html=File.ReadAllText(Path.Combine(Path.GetDirectoryName(p),"index.html"));
+    if(!html.Contains("createWeShaderRuntime")) throw new Exception("Missing unified WE shader transpiler");
+    if(!html.Contains("getNodeTransform3D")) throw new Exception("Missing 3D node transform bridge");
+ }
  }catch(Exception e){Console.WriteLine(i.Title+" ERROR "+e.Message);Environment.ExitCode=1;}
 }
+ExampleWallpapers.EnsureSeeded(force: true);
+if(WallpaperEngine.Library().Length < 3) throw new Exception("Missing built-in example wallpapers");

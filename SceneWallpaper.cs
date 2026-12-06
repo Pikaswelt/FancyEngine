@@ -27,7 +27,7 @@ namespace FancyEngine;
 public static partial class SceneWallpaper
 {
     public const string ManifestFileName = "fancy.wallpaper.json";
-    public const int CurrentConverterVersion = 11;
+    public const int CurrentConverterVersion = 12;
 
     enum Rg88Mode { Sprite, Mask, FlowMap }
 
@@ -35,7 +35,7 @@ public static partial class SceneWallpaper
     {
         ".tex", ".json", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tga", ".dds",
         ".mp4", ".webm", ".ogv", ".mov", ".mkv", ".mp3", ".ogg", ".wav", ".flac", ".m4a", ".aac",
-        ".mdl", ".frag", ".vert", ".html", ".htm", ".pkg", ".mpkg"
+        ".mdl", ".frag", ".vert", ".h", ".html", ".htm", ".pkg", ".mpkg", ".ttf", ".otf", ".woff", ".woff2"
     };
 
     /// <summary>Erstellt einen Online-Web-Wallpaper-Eintrag (z. B. https://...) in der Bibliothek.</summary>
@@ -212,18 +212,19 @@ public static partial class SceneWallpaper
             exeFull = Directory.EnumerateFiles(sourceFolder, "*.exe", SearchOption.AllDirectories).FirstOrDefault() ?? "";
 
         long totalBytes = 0;
+        const long maxStandaloneAppBytes = 4L * 1024 * 1024 * 1024; // Bis 4 GB komplett standalone kopieren (läuft ohne Steam/WE!)
         try
         {
             foreach (var f in Directory.EnumerateFiles(sourceFolder, "*", SearchOption.AllDirectories))
             {
                 totalBytes += new FileInfo(f).Length;
-                if (totalBytes > 250L * 1024 * 1024) break;
+                if (totalBytes > maxStandaloneAppBytes) break;
             }
         }
         catch { }
 
         string exeEntry;
-        if (totalBytes <= 250L * 1024 * 1024 && !string.IsNullOrEmpty(exeFull))
+        if (totalBytes <= maxStandaloneAppBytes && !string.IsNullOrEmpty(exeFull))
         {
             await CopyDirectoryAsync(sourceFolder, targetDir, ct);
             exeEntry = Path.GetRelativePath(sourceFolder, exeFull).Replace('\\', '/');
@@ -282,6 +283,7 @@ public static partial class SceneWallpaper
                 var libs = steamLibraries ?? WallpaperEngineImporter.DiscoverSteamLibraries();
                 using var vfs = SceneVfs.Build(sourceFolder, pkgRelative, libs);
                 var userProps = LoadUserProperties(sourceFolder, userPropertiesOverrideJson);
+                sceneData.UserProps = userProps;
                 var decodedCache = new Dictionary<string, DecodedTex?>(StringComparer.OrdinalIgnoreCase);
                 int assetCounter = 0;
 
@@ -560,6 +562,8 @@ public static partial class SceneWallpaper
         public List<SceneParticleSpec> Particles { get; } = new();
         public List<SceneSoundGroupSpec> SoundGroups { get; } = new();
         public List<SceneTextSpec> Texts { get; } = new();
+        public List<SceneFontSpec> Fonts { get; } = new();
+        public Dictionary<string, JsonElement>? UserProps { get; set; }
     }
 
     sealed class AnimKeyframe
@@ -589,10 +593,15 @@ public static partial class SceneWallpaper
         public string? Name { get; set; }
         public double X { get; set; }
         public double Y { get; set; } // WE Y-up Koordinaten!
+        public double Z { get; set; }
         public double ScaleX { get; set; } = 1;
         public double ScaleY { get; set; } = 1;
+        public double ScaleZ { get; set; } = 1;
+        public double AngleX { get; set; }
+        public double AngleY { get; set; }
         public double AngleRad { get; set; }
         public double Alpha { get; set; } = 1;
+        public string? Color { get; set; }
         public bool Visible { get; set; } = true;
         public AnimTrack? OriginAnim { get; set; }
         public AnimTrack? ScaleAnim { get; set; }
@@ -602,13 +611,34 @@ public static partial class SceneWallpaper
         public string? ScaleScript { get; set; }
         public string? AngleScript { get; set; }
         public string? AlphaScript { get; set; }
+        public string? ColorScript { get; set; }
         public string? VisibleScript { get; set; }
+    }
+
+    sealed class BoneSimSpec
+    {
+        public double Gravity { get; set; } = 0;
+        public double Stiffness { get; set; } = 25;
+        public double Damping { get; set; } = 0.85;
+        public double Mass { get; set; } = 1.0;
+        public double MinAngle { get; set; } = -0.6;
+        public double MaxAngle { get; set; } = 0.6;
+        public double Drag { get; set; } = 0.2;
     }
 
     sealed class PuppetBoneSpec
     {
+        public string? Name { get; set; }
         public int Parent { get; set; } = -1;
         public float[] Mat { get; set; } = Array.Empty<float>(); // 16 floats column-major
+        public BoneSimSpec? Sim { get; set; }
+    }
+
+    sealed class PuppetAttachmentSpec
+    {
+        public int BoneIndex { get; set; }
+        public string Name { get; set; } = "";
+        public float[] Mat { get; set; } = Array.Empty<float>();
     }
 
     sealed class PuppetAnimSpec
@@ -639,6 +669,7 @@ public static partial class SceneWallpaper
         public List<PuppetBoneSpec> Bones { get; set; } = new();
         public List<PuppetAnimSpec> Anims { get; set; } = new();
         public List<PuppetAnimLayerSpec> AnimLayers { get; set; } = new();
+        public List<PuppetAttachmentSpec>? Attachments { get; set; }
     }
 
     sealed class SceneEffectSpec
@@ -680,6 +711,7 @@ public static partial class SceneWallpaper
         public string? MaskSrc { get; set; }
         public string? FlowSrc { get; set; }
         public string? Color { get; set; }
+        public CustomEffectPipelineSpec? CustomPipeline { get; set; }
     }
 
     sealed class SceneLayerSpec
@@ -698,6 +730,9 @@ public static partial class SceneWallpaper
         public bool IsSolid { get; set; }
         public bool IsEffectLayer { get; set; }
         public bool FullCover { get; set; }
+        public bool Nearest { get; set; }
+        public bool ClampUVs { get; set; }
+        public CustomShaderPassSpec? CustomMaterialShader { get; set; }
         public double Width { get; set; }
         public double Height { get; set; }
         public double X { get; set; } // WE Y-up Koordinaten (wird im Renderer transformiert)
@@ -825,10 +860,37 @@ public static partial class SceneWallpaper
         public string Blend { get; set; } = "lighter";
         public double ParallaxX { get; set; } = 0.8;
         public double ParallaxY { get; set; } = 0.8;
+        public bool EmitFollowMouse { get; set; }
+        public bool WorldSpace { get; set; }
+        public bool RopeMode { get; set; }
+        public List<string>? ColorList { get; set; }
+        public double CapVelocity { get; set; }
+        public bool CollisionBounds { get; set; }
+        public double CollisionBounce { get; set; } = 0.6;
+        public double? CollisionPlaneY { get; set; }
+        public double BoidsRadius { get; set; }
+        public double BoidsStrength { get; set; }
+        public double RadialSpeedMin { get; set; }
+        public double RadialSpeedMax { get; set; }
+        public double ForceStrength { get; set; }
+        public double ForceDirX { get; set; }
+        public double ForceDirY { get; set; }
+        public bool ForceMouse { get; set; }
+        public double AudioEmitMult { get; set; }
+        public List<SceneParticleChildSpec>? Children { get; set; }
+    }
+
+    sealed class SceneParticleChildSpec
+    {
+        public string Type { get; set; } = "static"; // static, eventfollow, eventspawn, eventdeath
+        public double Probability { get; set; } = 1.0;
+        public SceneParticleSpec? Particle { get; set; }
     }
 
     sealed class SceneSoundGroupSpec
     {
+        public int Id { get; set; }
+        public string? Name { get; set; }
         public List<string> Tracks { get; set; } = new();
         public double Volume { get; set; } = 0.85;
         public string Mode { get; set; } = "loop"; // "loop", "random", "single"
@@ -845,6 +907,10 @@ public static partial class SceneWallpaper
         public string? Name { get; set; }
         public string Text { get; set; } = "";
         public string? TextScript { get; set; }
+        public string? FontFamily { get; set; }
+        public bool DropShadow { get; set; }
+        public string? OutlineColor { get; set; }
+        public double OutlineSize { get; set; }
         public string Alignment { get; set; } = "center";
         public string VerticalAlignment { get; set; } = "center";
         public double Padding { get; set; }
@@ -860,7 +926,7 @@ public static partial class SceneWallpaper
     }
 
     sealed record TexSpriteFrame(int ImageId, float Duration, float X, float Y, float W, float Wy, float Hx, float H);
-    sealed record DecodedTex(string FileName, int Width, int Height, int AtlasWidth, int AtlasHeight, bool IsVideo, List<TexSpriteFrame>? Frames, List<string>? AtlasFiles);
+    sealed record DecodedTex(string FileName, int Width, int Height, int AtlasWidth, int AtlasHeight, bool IsVideo, List<TexSpriteFrame>? Frames, List<string>? AtlasFiles, bool ClampUVs = false, bool Nearest = false);
 
     // ---------- User Properties (project.json + Preset Overrides) ----------
     static Dictionary<string, JsonElement> LoadUserProperties(string sourceFolder, string? overrideJson)
@@ -954,6 +1020,7 @@ public static partial class SceneWallpaper
 
             int autoId = 100000;
             int zOrder = 0;
+            var fontCache = new Dictionary<string, SceneFontSpec?>(StringComparer.OrdinalIgnoreCase);
             foreach (var obj in objects.EnumerateArray())
             {
                 if (ct.IsCancellationRequested) break;
@@ -969,9 +1036,9 @@ public static partial class SceneWallpaper
                 bool visible = ReadBoolProp(obj, "visible", userProps, true);
                 double defX = parentId.HasValue ? 0 : data.OrthoW / 2.0;
                 double defY = parentId.HasValue ? 0 : data.OrthoH / 2.0;
-                var (ox, oy, _) = ReadVec3Prop(obj, "origin", userProps, defX, defY, 0);
-                var (sx, sy, _) = ReadVec3Prop(obj, "scale", userProps, 1, 1, 1);
-                var (_, _, rz) = ReadVec3Prop(obj, "angles", userProps, 0, 0, 0);
+                var (ox, oy, oz) = ReadVec3Prop(obj, "origin", userProps, defX, defY, 0);
+                var (sx, sy, sz) = ReadVec3Prop(obj, "scale", userProps, 1, 1, 1);
+                var (rx, ry, rz) = ReadVec3Prop(obj, "angles", userProps, 0, 0, 0);
                 double alpha = ReadNumberProp(obj, "alpha", userProps, 1.0);
 
                 var originAnim = ReadAnimTrack(obj, "origin");
@@ -983,9 +1050,14 @@ public static partial class SceneWallpaper
                 var scaleScript = ReadScriptProp(obj, "scale");
                 var angleScript = ReadScriptProp(obj, "angles");
                 var alphaScript = ReadScriptProp(obj, "alpha");
+                var colorScript = ReadScriptProp(obj, "color");
                 var visibleScript = ReadScriptProp(obj, "visible");
 
-                // Jedes Objekt (auch reine Parent-Container!) in die Knotenliste aufnehmen
+                string? nodeColorHex = null;
+                if (obj.TryGetProperty("color", out var nodeColProp) && TryParseColorVec(ResolvePropString(nodeColProp, userProps), out var nch))
+                    nodeColorHex = nch;
+
+                // Jedes Objekt (auch reine Parent-Container & 3D-Nodes!) in die Knotenliste aufnehmen
                 data.Nodes.Add(new SceneNodeSpec
                 {
                     Id = objId,
@@ -993,10 +1065,15 @@ public static partial class SceneWallpaper
                     Name = objName,
                     X = ox,
                     Y = oy,
+                    Z = oz,
                     ScaleX = sx,
                     ScaleY = sy,
+                    ScaleZ = sz,
+                    AngleX = rx,
+                    AngleY = ry,
                     AngleRad = rz,
                     Alpha = Math.Clamp(alpha, 0, 1),
+                    Color = nodeColorHex,
                     Visible = visible,
                     OriginAnim = originAnim,
                     ScaleAnim = scaleAnim,
@@ -1006,6 +1083,7 @@ public static partial class SceneWallpaper
                     ScaleScript = scaleScript,
                     AngleScript = angleScript,
                     AlphaScript = alphaScript,
+                    ColorScript = colorScript,
                     VisibleScript = visibleScript
                 });
 
@@ -1037,6 +1115,8 @@ public static partial class SceneWallpaper
                         {
                             data.SoundGroups.Add(new SceneSoundGroupSpec
                             {
+                                Id = objId,
+                                Name = objName,
                                 Tracks = tracks,
                                 Volume = vol,
                                 Mode = mode,
@@ -1103,6 +1183,20 @@ public static partial class SceneWallpaper
                         bool opaqueBg = ReadBoolProp(obj, "opaquebackground", userProps, false);
                         if (opaqueBg || !bgh.Equals("#000000", StringComparison.OrdinalIgnoreCase)) bgHex = bgh;
                     }
+                    var fontRef = ReadStringProp(obj, "font", userProps);
+                    var fontSpec = ExtractFontAsset(fontRef, vfs, assetsDir, fontCache, ref assetCounter);
+                    if (fontSpec != null && !data.Fonts.Any(f => f.Family == fontSpec.Family))
+                        data.Fonts.Add(fontSpec);
+                    bool dropShadow = ReadBoolProp(obj, "dropshadow", userProps, false);
+                    string? outlineHex = null;
+                    double outlineSz = 0;
+                    if (obj.TryGetProperty("outline", out var outProp) && ReadBoolProp(obj, "outline", userProps, false))
+                    {
+                        outlineSz = Math.Clamp(ReadNumberProp(obj, "outlinesize", userProps, 2.0), 0.5, 24.0);
+                        if (obj.TryGetProperty("outlinecolor", out var ocProp) && TryParseColorVec(ResolvePropString(ocProp, userProps), out var och))
+                            outlineHex = och;
+                        else outlineHex = "#000000";
+                    }
                     data.Texts.Add(new SceneTextSpec
                     {
                         Id = objId,
@@ -1111,6 +1205,10 @@ public static partial class SceneWallpaper
                         Name = objName,
                         Text = textProp ?? "",
                         TextScript = textScript,
+                        FontFamily = fontSpec?.Family,
+                        DropShadow = dropShadow,
+                        OutlineColor = outlineHex,
+                        OutlineSize = outlineSz,
                         Alignment = hAlign,
                         VerticalAlignment = vAlign,
                         Padding = pad,
@@ -1127,10 +1225,11 @@ public static partial class SceneWallpaper
                     continue;
                 }
 
-                // 4) Bild- / Video- / Solid- / Puppet- / Compose- & Postprocess-Effekt-Ebene
-                if (visible && ReadStringProp(obj, "model", userProps) is string model && model.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase))
+                // 4) Bild- / Video- / Solid- / Puppet- / 3D-Model- / Compose- & Postprocess-Effekt-Ebene
+                if ((visible || visibleScript != null) && ReadStringProp(obj, "model", userProps) is string model &&
+                    (model.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase) || model.EndsWith(".json", StringComparison.OrdinalIgnoreCase)))
                     LoadMeshes(model, obj, root, userProps, vfs, material => ResolveModelToTexture(material, vfs, extractTex),
-                        name => extractTex(name, default)?.FileName, data);
+                        name => extractTex(name, default)?.FileName, data, objId);
                 var imageRef = ReadStringProp(obj, "image", userProps);
                 if (string.IsNullOrWhiteSpace(imageRef)) continue;
 
@@ -1192,6 +1291,8 @@ public static partial class SceneWallpaper
                     IsSolid = isSolid && !isEffectLayer,
                     IsEffectLayer = isEffectLayer,
                     FullCover = fullCover,
+                    Nearest = resolved?.Tex?.Nearest ?? false,
+                    ClampUVs = resolved?.Tex?.ClampUVs ?? false,
                     Width = sizeW,
                     Height = sizeH,
                     X = ox,
@@ -1261,11 +1362,18 @@ public static partial class SceneWallpaper
             var file = fileRaw.ToLowerInvariant();
             var name = (ReadStringProp(ef, "name", userProps) ?? "").ToLowerInvariant();
 
+            // 1:1 Original-Shader-Pipeline (inkl. Multi-Pass FBOs & #include) versuchen!
+            var customPipeline = TryReadCustomEffectPipeline(ef, fileRaw, vfs, userProps, extractTex);
+
             string kind = ClassifyEffectKind(file, allowLooseWave: false);
             if (string.IsNullOrEmpty(kind)) kind = ClassifyEffectKind(name, allowLooseWave: false);
-            if (string.IsNullOrEmpty(kind)) continue;
+            if (string.IsNullOrEmpty(kind))
+            {
+                if (customPipeline != null) kind = "custom";
+                else continue;
+            }
 
-            var spec = new SceneEffectSpec { Kind = kind };
+            var spec = new SceneEffectSpec { Kind = kind, CustomPipeline = customPipeline };
 
             // Default-Werte nach Effekttyp
             switch (kind)
@@ -1666,9 +1774,9 @@ public static partial class SceneWallpaper
                 }
             }
 
-            if (expectedMask && spec.MaskSrc == null && kind == "opacity")
+            if (expectedMask && spec.MaskSrc == null && kind == "opacity" && spec.CustomPipeline == null)
                 continue;
-            if (kind == "blend" && spec.BlendSrc == null)
+            if (kind == "blend" && spec.BlendSrc == null && spec.CustomPipeline == null)
                 continue;
 
             list.Add(spec);
@@ -1678,6 +1786,7 @@ public static partial class SceneWallpaper
 
     static string ClassifyEffectKind(string combined, bool allowLooseWave = true)
     {
+        if (combined.Contains("fluidsimulation") || combined.Contains("fluid_sim") || combined.Contains("fluid")) return "fluidsimulation";
         if (combined.Contains("depthparallax") || combined.Contains("depth_parallax")) return "depthparallax";
         if (combined.Contains("opacity")) return "opacity";
         if (combined.Contains("colorkey") || combined.Contains("chromakey")) return "colorkey";
@@ -1687,29 +1796,40 @@ public static partial class SceneWallpaper
         if (combined.Contains("waterripple") || combined.Contains("ripple")) return "waterripple";
         if (combined.Contains("foliagesway") || combined.Contains("sway")) return "foliagesway";
         if (combined.Contains("shake")) return "shake";
-        if (combined.Contains("scroll") || combined.Contains("pan")) return "scroll";
+        if (combined.Contains("iris") || combined.Contains("eyeblink") || combined.Contains("eye_blink")) return "iris";
+        if (combined.Contains("scroll") || combined.Contains("pan") || combined.Contains("cloudmotion")) return "scroll";
         if (combined.Contains("pulse") || combined.Contains("blink") || combined.Contains("flicker")) return "pulse";
         if (combined.Contains("godray") || combined.Contains("lightshaft") || combined.Contains("sunbeam")) return "godrays";
-        if (combined.Contains("fire") || combined.Contains("flame") || combined.Contains("nitro")) return "fire";
+        if (combined.Contains("caustic")) return "caustics";
+        if (combined.Contains("fire") || combined.Contains("flame") || combined.Contains("nitro") || combined.Contains("burn") || combined.Contains("dissolve")) return "fire";
         if (combined.Contains("cloud") || combined.Contains("fog") || combined.Contains("mist") || combined.Contains("smoke")) return "clouds";
         if (combined.Contains("edgeglow") || combined.Contains("edgedetect") || combined.Contains("outline")) return "edgeglow";
         if (combined.Contains("glint") || combined.Contains("shine")) return "glint";
         if (combined.Contains("glow") || combined.Contains("bloom") || combined.Contains("aura")) return "glow";
-        if (combined.Contains("spin") || combined.Contains("rotate")) return "spin";
+        if (combined.Contains("spin") || combined.Contains("rotate") || combined.Contains("orbit")) return "spin";
         if (combined.Contains("hueshift") || combined.Contains("rainbow") || combined.Contains("colorcycle")) return "hueshift";
-        if (combined.Contains("tint") || combined.Contains("colorize")) return "tint";
-        if (combined.Contains("localcontrast") || combined.Contains("coloradjustment") || combined.Contains("/color/")) return "color";
-        if (combined.Contains("refraction")) return "refraction";
+        if (combined.Contains("tint") || combined.Contains("colorize") || combined.Contains("duotone")) return "tint";
+        if (combined.Contains("invert") || combined.Contains("negative")) return "invert";
+        if (combined.Contains("grayscale") || combined.Contains("greyscale") || combined.Contains("desaturate")) return "grayscale";
+        if (combined.Contains("sepia")) return "sepia";
+        if (combined.Contains("posterize")) return "posterize";
+        if (combined.Contains("emboss")) return "emboss";
+        if (combined.Contains("sharpen")) return "sharpen";
+        if (combined.Contains("xray") || combined.Contains("x-ray")) return "xray";
+        if (combined.Contains("halftone") || combined.Contains("dotscreen")) return "halftone";
+        if (combined.Contains("kaleidoscope")) return "kaleidoscope";
+        if (combined.Contains("localcontrast") || combined.Contains("coloradjustment") || combined.Contains("/color/") || combined.Contains("lut")) return "color";
+        if (combined.Contains("refraction") || combined.Contains("displace")) return "refraction";
         if (combined.Contains("reflection")) return "reflection";
         if (combined.Contains("/blend/") || combined.EndsWith("blend.json")) return "blend";
-        if (combined.Contains("transform") || combined.Contains("perspective")) return "transform";
+        if (combined.Contains("transform") || combined.Contains("perspective") || combined.Contains("skew")) return "transform";
         if (combined.Contains("chromatic") || combined.Contains("aberration")) return "chromatic";
         if (combined.Contains("scanline") || combined.Contains("crt")) return "scanlines";
         if (combined.Contains("filmgrain") || combined.Contains("grain")) return "filmgrain";
         if (combined.Contains("pixelate") || combined.Contains("mosaic")) return "pixelate";
-        if (combined.Contains("fisheye")) return "fisheye";
-        if (combined.Contains("swirl") || combined.Contains("twirl")) return "swirl";
-        if (combined.Contains("radialblur") || combined.Contains("zoomblur")) return "radialblur";
+        if (combined.Contains("fisheye") || combined.Contains("warp")) return "fisheye";
+        if (combined.Contains("swirl") || combined.Contains("twirl") || combined.Contains("polar")) return "swirl";
+        if (combined.Contains("radialblur") || combined.Contains("zoomblur") || combined.Contains("motionblur")) return "radialblur";
         if (combined.Contains("glitch") || combined.Contains("vhs")) return "glitch";
         if (combined.Contains("vignette")) return "vignette";
         if (combined.Contains("blur")) return "blur";
@@ -1891,15 +2011,21 @@ public static partial class SceneWallpaper
             var bones = new List<PuppetBoneSpec>(boneCount);
             for (int i = 0; i < boneCount; i++)
             {
-                _ = ReadNullTermString(br, 256); // bone name
+                var boneName = ReadNullTermString(br, 256); // bone name
                 _ = br.ReadInt32(); // unk
                 uint parent = br.ReadUInt32();
                 uint matBytes = br.ReadUInt32();
                 if (matBytes != 64 || ms.Position + 64 > ms.Length) return null;
                 var mat = new float[16];
                 for (int m = 0; m < 16; m++) mat[m] = br.ReadSingle();
-                _ = ReadNullTermString(br, 4096); // bone simulation json
-                bones.Add(new PuppetBoneSpec { Parent = parent == 0xFFFFFFFFu ? -1 : (int)parent, Mat = mat });
+                var simJson = ReadNullTermString(br, 4096); // bone simulation json
+                bones.Add(new PuppetBoneSpec
+                {
+                    Name = boneName,
+                    Parent = parent == 0xFFFFFFFFu ? -1 : (int)parent,
+                    Mat = mat,
+                    Sim = ParseBoneSim(simJson)
+                });
             }
 
             if (mdlsVer > 1 && ms.Position + 10 < ms.Length)
@@ -1925,7 +2051,8 @@ public static partial class SceneWallpaper
                 }
             }
 
-            // MDAT-Sektionen & Füll-Nullen bis MDLA überspringen
+            // MDAT-Sektionen (Attachments!) & Füll-Nullen bis MDLA lesen
+            var attachments = new List<PuppetAttachmentSpec>();
             int mdlaVer = 0;
             bool foundMdla = false;
             int guard = 0;
@@ -1939,11 +2066,13 @@ public static partial class SceneWallpaper
                     {
                         _ = br.ReadUInt32();
                         ushort attCount = br.ReadUInt16();
-                        for (int a = 0; a < attCount && ms.Position < ms.Length; a++)
+                        for (int a = 0; a < attCount && ms.Position + 66 <= ms.Length; a++)
                         {
-                            _ = br.ReadUInt16();
-                            _ = ReadNullTermString(br, 256);
-                            ms.Position += 64;
+                            ushort bIdx = br.ReadUInt16();
+                            var attName = ReadNullTermString(br, 256);
+                            var amat = new float[16];
+                            for (int m = 0; m < 16 && ms.Position + 4 <= ms.Length; m++) amat[m] = br.ReadSingle();
+                            attachments.Add(new PuppetAttachmentSpec { BoneIndex = bIdx, Name = attName, Mat = amat });
                         }
                     }
                     else if (head == "MDLA")
@@ -2030,7 +2159,8 @@ public static partial class SceneWallpaper
                 }
             }
 
-            if (anims.Count == 0) return null;
+            bool hasPhysics = bones.Any(b => b.Sim != null);
+            if (anims.Count == 0 && !hasPhysics) return null;
 
             // animationlayers aus scene.json auslesen
             var animLayers = new List<PuppetAnimLayerSpec>();
@@ -2046,7 +2176,7 @@ public static partial class SceneWallpaper
                     if (aId > 0) animLayers.Add(new PuppetAnimLayerSpec { AnimId = aId, Blend = blend, Rate = rate, Visible = vis });
                 }
             }
-            if (animLayers.Count == 0)
+            if (animLayers.Count == 0 && anims.Count > 0)
             {
                 animLayers.Add(new PuppetAnimLayerSpec { AnimId = anims[0].Id, Blend = 1.0, Rate = 1.0, Visible = true });
             }
@@ -2060,13 +2190,44 @@ public static partial class SceneWallpaper
                 Idx = idx,
                 Bones = bones,
                 Anims = anims,
-                AnimLayers = animLayers
+                AnimLayers = animLayers,
+                Attachments = attachments.Count > 0 ? attachments : null
             };
         }
         catch
         {
             return null;
         }
+    }
+
+    static BoneSimSpec? ParseBoneSim(string? simJson)
+    {
+        if (string.IsNullOrWhiteSpace(simJson) || !simJson.Contains('{')) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(simJson, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+            var r = doc.RootElement;
+            if (r.ValueKind != JsonValueKind.Object) return null;
+            bool active = false;
+            var spec = new BoneSimSpec();
+            if (r.TryGetProperty("gravity", out var gr) && gr.TryGetDouble(out var gv)) { spec.Gravity = gv; active = true; }
+            if (r.TryGetProperty("stiffness", out var st) && st.TryGetDouble(out var sv)) { spec.Stiffness = Math.Clamp(sv, 0.5, 200); active = true; }
+            if (r.TryGetProperty("damping", out var da) && da.TryGetDouble(out var dv)) { spec.Damping = Math.Clamp(dv, 0.05, 0.99); active = true; }
+            if (r.TryGetProperty("mass", out var ma) && ma.TryGetDouble(out var mv)) { spec.Mass = Math.Clamp(mv, 0.05, 50); active = true; }
+            if (r.TryGetProperty("drag", out var dr) && dr.TryGetDouble(out var drv)) { spec.Drag = Math.Clamp(drv, 0, 10); active = true; }
+            if (r.TryGetProperty("minangle", out var mina) && mina.TryGetDouble(out var minv)) { spec.MinAngle = minv; active = true; }
+            if (r.TryGetProperty("maxangle", out var maxa) && maxa.TryGetDouble(out var maxv)) { spec.MaxAngle = maxv; active = true; }
+            if (r.TryGetProperty("constraints", out var cons) && cons.ValueKind == JsonValueKind.Object)
+            {
+                if (cons.TryGetProperty("spring", out var sp) && sp.ValueKind == JsonValueKind.Object)
+                {
+                    if (sp.TryGetProperty("strength", out var sps) && sps.TryGetDouble(out var spsv)) { spec.Stiffness = Math.Clamp(spsv, 0.5, 200); active = true; }
+                    if (sp.TryGetProperty("dampening", out var spd) && spd.TryGetDouble(out var spdv)) { spec.Damping = Math.Clamp(1.0 - spdv * 0.1, 0.1, 0.99); active = true; }
+                }
+            }
+            return active ? spec : null;
+        }
+        catch { return null; }
     }
 
     // ---------- Full Particle System Parser ----------
@@ -2081,7 +2242,7 @@ public static partial class SceneWallpaper
         int zOrder,
         double ox, double oy, double sx, double sy, double rz,
         double orthoW, double orthoH, double alpha, string? tint,
-        double px, double py)
+        double px, double py, int depth = 0)
     {
         try
         {
@@ -2089,6 +2250,7 @@ public static partial class SceneWallpaper
             ResolvedModel? rm = !string.IsNullOrWhiteSpace(matRef) ? ResolveModelToTexture(matRef, vfs, extractTex) : null;
 
             string animMode = (ReadRawStringProp(root, "animationmode") ?? "sequence").ToLowerInvariant();
+            int pFlags = (int)Math.Round(ReadNumberProp(root, "flags", userProps, 0));
             var spec = new SceneParticleSpec
             {
                 Id = objId,
@@ -2108,13 +2270,14 @@ public static partial class SceneWallpaper
                 AngleRad = rz,
                 EmitW = orthoW * 0.8,
                 EmitH = orthoH * 0.4,
-                Count = (int)Math.Clamp(ReadNumberProp(root, "maxcount", userProps, 48), 1, 1024),
+                Count = (int)Math.Clamp(ReadNumberProp(root, "maxcount", userProps, 48), 1, 4096),
                 LayerAlpha = Math.Clamp(alpha, 0, 1),
                 Blend = rm?.Blend ?? "normal",
                 ColorMin = tint ?? "#ffffff",
                 ColorMax = tint ?? "#ffffff",
                 ParallaxX = px,
-                ParallaxY = py
+                ParallaxY = py,
+                WorldSpace = (pFlags & 1) != 0
             };
 
             // Renderer-Typ (sprite / spritetrail / rope)
@@ -2124,7 +2287,12 @@ public static partial class SceneWallpaper
                 {
                     if (ren.ValueKind != JsonValueKind.Object) continue;
                     var rn = (ReadRawStringProp(ren, "name") ?? "").ToLowerInvariant();
-                    if (rn.Contains("trail") || rn.Contains("rope"))
+                    if (rn.Contains("rope"))
+                    {
+                        spec.RopeMode = true;
+                        spec.TrailLength = Math.Clamp(ReadNumberProp(ren, "length", userProps, 0.08), 0.01, 2.0);
+                    }
+                    else if (rn.Contains("trail"))
                     {
                         spec.TrailMode = true;
                         spec.TrailLength = Math.Clamp(ReadNumberProp(ren, "length", userProps, 0.08), 0.01, 2.0);
@@ -2168,6 +2336,16 @@ public static partial class SceneWallpaper
                     else { spec.Rate = Math.Min(240, spec.Rate + emRate); spec.Instantaneous = Math.Min(1024, spec.Instantaneous + emInst); }
 
                     int emCp = (int)Math.Round(ReadNumberProp(em, "controlpoint", userProps, 0));
+                    if (mouseControlPoints.Contains(emCp)) spec.EmitFollowMouse = true;
+                    double audioMode = ReadNumberProp(em, "audioprocessingmode", userProps, 0);
+                    if (audioMode > 0) spec.AudioEmitMult = Math.Max(spec.AudioEmitMult, Math.Clamp(ReadNumberProp(em, "audioprocessingexponent", userProps, 1.5), 0.5, 5.0));
+                    double radMin = ReadNumberProp(em, "speedmin", userProps, 0);
+                    double radMax = ReadNumberProp(em, "speedmax", userProps, 0);
+                    if (Math.Abs(radMin) > 0.01 || Math.Abs(radMax) > 0.01)
+                    {
+                        spec.RadialSpeedMin = radMin;
+                        spec.RadialSpeedMax = Math.Max(radMin, radMax);
+                    }
                     var (cpOffX, cpOffY) = cpOffsets.TryGetValue(emCp, out var cpo) ? cpo : (0.0, 0.0);
                     var (eox, eoy, _) = ReadVec3Prop(em, "origin", userProps, 0, 0, 0);
                     eox += cpOffX;
@@ -2274,6 +2452,20 @@ public static partial class SceneWallpaper
                         spec.VyMin = cy - hwY;
                         spec.VyMax = cy + hwY;
                         hasVel = true;
+                    }
+                    else if (name.Contains("colorlist"))
+                    {
+                        var cl = new List<string>();
+                        if (ini.TryGetProperty("colors", out var cArr) && cArr.ValueKind == JsonValueKind.Array)
+                        {
+                            foreach (var ce in cArr.EnumerateArray())
+                            {
+                                var cs = ce.ValueKind == JsonValueKind.Object && ce.TryGetProperty("color", out var cv)
+                                    ? ResolvePropString(cv, userProps) : ResolvePropString(ce, userProps);
+                                if (TryParseColorVec(cs, out var chx)) cl.Add(chx);
+                            }
+                        }
+                        if (cl.Count > 0) spec.ColorList = cl;
                     }
                     else if (name.Contains("colorrandom"))
                     {
@@ -2408,7 +2600,62 @@ public static partial class SceneWallpaper
                         spec.TurbSpeed = Math.Clamp(ts, 0.1, 12);
                         spec.TurbScale = Math.Clamp((spMin + spMax) * 0.5 * Math.Clamp(ReadNumberProp(op, "scale", userProps, 1.0), 0.25, 3.0), 2, 320);
                     }
+                    else if (name.Contains("capvelocity"))
+                    {
+                        spec.CapVelocity = Math.Clamp(ReadNumberProp(op, "maxspeed", userProps, 500), 1, 10000);
+                    }
+                    else if (name.Contains("collisionbounds"))
+                    {
+                        spec.CollisionBounds = true;
+                        spec.CollisionBounce = Math.Clamp(ReadNumberProp(op, "bounce", userProps, 0.6), 0, 1.2);
+                    }
+                    else if (name.Contains("collisionplane"))
+                    {
+                        spec.CollisionPlaneY = ReadNumberProp(op, "distance", userProps, 0);
+                        spec.CollisionBounce = Math.Clamp(ReadNumberProp(op, "bounce", userProps, 0.6), 0, 1.2);
+                    }
+                    else if (name.Contains("maintaindistance") || name.Contains("boids"))
+                    {
+                        spec.BoidsRadius = Math.Clamp(ReadNumberProp(op, "distance", userProps, 60), 5, 500);
+                        spec.BoidsStrength = Math.Clamp(ReadNumberProp(op, "strength", userProps, 40), 1, 500);
+                    }
+                    else if (name.Contains("controlpointforce"))
+                    {
+                        int cpIdx = (int)Math.Round(ReadNumberProp(op, "controlpoint", userProps, 0));
+                        spec.ForceStrength = ReadNumberProp(op, "scale", userProps, 100);
+                        var (fdx, fdy, _) = ReadVec3Prop(op, "direction", userProps, 0, 1, 0);
+                        spec.ForceDirX = fdx; spec.ForceDirY = fdy;
+                        spec.ForceMouse = mouseControlPoints.Contains(cpIdx);
+                    }
                 }
+            }
+
+            // Child Particle Systems (Feuerwerk, Regen-Splashes, Funken-Trails: static / eventfollow / eventspawn / eventdeath)
+            if (depth < 2 && root.TryGetProperty("children", out var childrenEl) && childrenEl.ValueKind == JsonValueKind.Array)
+            {
+                var childList = new List<SceneParticleChildSpec>();
+                foreach (var ch in childrenEl.EnumerateArray())
+                {
+                    if (ch.ValueKind != JsonValueKind.Object) continue;
+                    var chName = ReadRawStringProp(ch, "name");
+                    if (string.IsNullOrWhiteSpace(chName)) continue;
+                    var chType = (ReadRawStringProp(ch, "type") ?? "static").ToLowerInvariant();
+                    double chProb = Math.Clamp(ReadNumberProp(ch, "probability", userProps, 1.0), 0.01, 1.0);
+                    var chBytes = vfs.TryReadAny(BuildAssetPathCandidates(chName, "particles", [".json"]));
+                    if (chBytes == null) continue;
+                    try
+                    {
+                        using var chDoc = JsonDocument.Parse(chBytes, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+                        var chSpec = ParseParticleJson(chDoc.RootElement, sceneObj, vfs, userProps, extractTex, objId * 31 + childList.Count + 1, parentId, zOrder, ox, oy, sx, sy, rz, orthoW, orthoH, alpha, tint, px, py, depth + 1);
+                        if (chSpec != null)
+                        {
+                            childList.Add(new SceneParticleChildSpec { Type = chType, Probability = chProb, Particle = chSpec });
+                        }
+                    }
+                    catch { }
+                    if (childList.Count >= 6) break;
+                }
+                if (childList.Count > 0) spec.Children = childList;
             }
 
             // Falls absolut keine Bewegung, Anziehung oder Oszillation definiert war, dezentes Abwärtstreiben statt komplettem Stillstand
@@ -2433,7 +2680,7 @@ public static partial class SceneWallpaper
 
                 spec.SizeMin *= sizeMul;
                 spec.SizeMax *= sizeMul;
-                spec.Count = (int)Math.Clamp(Math.Round(spec.Count * countMul), 1, 1024);
+                spec.Count = (int)Math.Clamp(Math.Round(spec.Count * countMul), 1, 4096);
                 spec.Rate *= rateMul;
                 spec.SpeedMult = speedMul;
                 spec.LifeMin *= lifeMul;
@@ -2533,6 +2780,12 @@ public static partial class SceneWallpaper
         string dataJson = JsonSerializer.Serialize(data, opts);
         string safeTitle = System.Net.WebUtility.HtmlEncode(data.Title);
 
+        var fontCss = new StringBuilder();
+        foreach (var f in data.Fonts)
+        {
+            fontCss.Append("@font-face{font-family:'").Append(f.Family).Append("';src:url('").Append(f.Src).Append("');font-display:swap;}\n");
+        }
+
         const string template = """
 <!DOCTYPE html>
 <html lang="de">
@@ -2540,6 +2793,7 @@ public static partial class SceneWallpaper
 <meta charset="utf-8"/>
 <title>__TITLE__</title>
 <style>
+  __FONT_FACES__
   * { margin: 0; padding: 0; box-sizing: border-box; }
   html, body { width: 100%; height: 100%; overflow: hidden; background: __CLEAR__; }
   #videos { position: fixed; inset: 0; overflow: hidden; }
@@ -2554,9 +2808,9 @@ public static partial class SceneWallpaper
 <script>
 (() => {
   const scene = __SCENE_JSON__;
+  __WE_SHADER_TRANSPILER__
   __MODEL_RENDERER__
   let drawModels = null;
-  try { if (scene.meshes.length) drawModels = renderModels(scene); } catch (error) { console.warn(error); }
   const glCanvas = document.getElementById('gl');
   const uiCanvas = document.getElementById('ui');
   const uiCtx = uiCanvas.getContext('2d');
@@ -2633,6 +2887,15 @@ public static partial class SceneWallpaper
       state.started = true;
       if (!a.muted) a.play().catch(() => {});
     }
+    const ctrl = {
+      state, applyVol, playCurrent,
+      play() { playCurrent(); },
+      pause() { clearTimeout(state.timer); try { a.pause(); } catch {} },
+      stop() { clearTimeout(state.timer); try { a.pause(); a.currentTime = 0; } catch {} },
+      isPlaying() { return !a.paused && !a.ended; },
+      get volume() { return g.volume ?? 0.85; },
+      set volume(v) { g.volume = Math.max(0, Math.min(1, Number(v) || 0)); applyVol(); }
+    };
     a.addEventListener('ended', () => {
       if (g.mode === 'single') return;
       if (g.tracks.length > 1) {
@@ -2651,10 +2914,10 @@ public static partial class SceneWallpaper
     if (g.startSilent && g.maxTime > 0) {
       const wait = (g.minTime || 0) + Math.random() * Math.max(0, g.maxTime - (g.minTime || 0));
       state.timer = setTimeout(playCurrent, wait * 1000);
-    } else {
+    } else if (!g.startSilent) {
       playCurrent();
     }
-    return { state, applyVol, playCurrent };
+    return ctrl;
   });
 
   function syncAllMediaAudio() {
@@ -2718,6 +2981,15 @@ public static partial class SceneWallpaper
     equals(o) { return !!o && Math.abs(this.x - (+o.x || 0)) < 1e-5 && Math.abs(this.y - (+o.y || 0)) < 1e-5 && Math.abs(this.z - (+o.z || 0)) < 1e-5; }
     toString() { return `${this.x} ${this.y} ${this.z}`; }
   }
+  class Vec4 {
+    constructor(x = 0, y = 0, z = 0, w = 1) {
+      if (typeof x === 'string') { const p = x.trim().split(/\s+/); this.x = +p[0]||0; this.y = +p[1]||0; this.z = +p[2]||0; this.w = p[3]!=null?+p[3]:1; }
+      else if (x && typeof x === 'object') { this.x = +x.x||0; this.y = +x.y||0; this.z = +x.z||0; this.w = x.w!=null?+x.w:1; }
+      else { this.x = +x||0; this.y = +y||0; this.z = +z||0; this.w = +w; }
+    }
+    copy() { return new Vec4(this.x, this.y, this.z, this.w); }
+    toString() { return `${this.x} ${this.y} ${this.z} ${this.w}`; }
+  }
   const WEMath = {
     deg2rad: Math.PI / 180,
     rad2deg: 180 / Math.PI,
@@ -2748,11 +3020,20 @@ public static partial class SceneWallpaper
     normalizeColor: (r, g, b) => new Vec3(r / 255, g / 255, b / 255)
   };
   const scriptShared = {};
+  const allCompiledScripts = [];
+  const scriptUserProps = Object.assign({}, scene.userProps || {});
+  const scriptStorage = {
+    get(k, def) { try { const v = localStorage.getItem('fe_sc_' + k); return v != null ? JSON.parse(v) : def; } catch { return def; } },
+    set(k, v) { try { localStorage.setItem('fe_sc_' + k, JSON.stringify(v)); } catch {} },
+    delete(k) { try { localStorage.removeItem('fe_sc_' + k); } catch {} }
+  };
   const scriptEngine = {
     frametime: 0.016,
     runtime: 0,
     timeOfDay: 0,
     canvasSize: new Vec2(scene.orthoW || 1920, scene.orthoH || 1080),
+    screenResolution: new Vec2(window.innerWidth || 1920, window.innerHeight || 1080),
+    userProperties: scriptUserProps,
     AUDIO_RESOLUTION_16: 16,
     AUDIO_RESOLUTION_32: 32,
     AUDIO_RESOLUTION_64: 64,
@@ -2762,16 +3043,32 @@ public static partial class SceneWallpaper
       audioBufferSubs.push(buf);
       return buf;
     },
+    setTimeout: (cb, ms) => window.setTimeout(cb, ms),
+    setInterval: (cb, ms) => window.setInterval(cb, ms),
+    clearTimeout: id => window.clearTimeout(id),
+    clearInterval: id => window.clearInterval(id),
     isWallpaper: () => true,
     isRunningInEditor: () => false
   };
   const scriptInput = { cursorScreenPosition: new Vec2(0.5, 0.5), cursorWorldPosition: new Vec3(960, 540, 0), cursorLeftDown: false };
   const nodeNameMap = new Map();
+  const nodeIdLayerMap = new Map();
   const scriptScene = {
-    getLayer: name => {
-      const n = nodeNameMap.get(name);
-      return n ? n._layerObj : null;
-    }
+    getLayer: nameOrId => {
+      if (typeof nameOrId === 'number') return nodeIdLayerMap.get(nameOrId) || null;
+      const n = nodeNameMap.get(nameOrId);
+      return n ? (n._layerObj || n) : null;
+    },
+    enumerateLayers: () => Array.from(nodeIdLayerMap.values()),
+    getLayerCount: () => nodeIdLayerMap.size,
+    get bloom() { return !!scene.bloom; },
+    set bloom(v) { scene.bloom = !!v; },
+    get bloomstrength() { return scene.bloomStrength ?? 1.5; },
+    set bloomstrength(v) { scene.bloomStrength = Number(v) || 0; },
+    get bloomthreshold() { return scene.bloomThreshold ?? 0.65; },
+    set bloomthreshold(v) { scene.bloomThreshold = Number(v) || 0; },
+    get clearcolor() { return scene.clearColor || '#000000'; },
+    set clearcolor(v) { if (typeof v === 'string') scene.clearColor = v; }
   };
   function compileSceneScript(src, layerObj) {
     if (!src || typeof src !== 'string') return null;
@@ -2783,10 +3080,30 @@ public static partial class SceneWallpaper
         .replace(/\bexport\s+function\b/g, 'function')
         .replace(/\bexport\s+(let|var|const)\b/g, '$1')
         .replace(/\bexport\s+default\b/g, '');
-      const fn = new Function('engine', 'input', 'thisLayer', 'thisScene', 'thisObject', 'shared', 'Vec2', 'Vec3', 'WEColor', 'WEMath',
-        `${cleaned}\nreturn { init: typeof init === 'function' ? init : null, update: typeof update === 'function' ? update : null };`);
-      const inst = fn(scriptEngine, scriptInput, layerObj, scriptScene, layerObj, scriptShared, Vec2, Vec3, WEColor, WEMath);
-      return inst && (inst.update || inst.init) ? { init: inst.init, update: inst.update, inited: false, dead: false } : null;
+      const fn = new Function('engine', 'input', 'thisLayer', 'thisScene', 'thisObject', 'shared', 'storage', 'localStorage', 'Vec2', 'Vec3', 'Vec4', 'WEColor', 'WEMath',
+        `${cleaned}\nreturn {
+          init: typeof init === 'function' ? init : null,
+          update: typeof update === 'function' ? update : null,
+          cursorEnter: typeof cursorEnter === 'function' ? cursorEnter : null,
+          cursorLeave: typeof cursorLeave === 'function' ? cursorLeave : null,
+          cursorMove: typeof cursorMove === 'function' ? cursorMove : null,
+          cursorDown: typeof cursorDown === 'function' ? cursorDown : null,
+          cursorUp: typeof cursorUp === 'function' ? cursorUp : null,
+          cursorClick: typeof cursorClick === 'function' ? cursorClick : null,
+          applyUserProperties: typeof applyUserProperties === 'function' ? applyUserProperties : null,
+          mediaStatusChanged: typeof mediaStatusChanged === 'function' ? mediaStatusChanged : null,
+          mediaPropertiesChanged: typeof mediaPropertiesChanged === 'function' ? mediaPropertiesChanged : null,
+          mediaPlaybackChanged: typeof mediaPlaybackChanged === 'function' ? mediaPlaybackChanged : null,
+          mediaTimelineChanged: typeof mediaTimelineChanged === 'function' ? mediaTimelineChanged : null,
+          mediaThumbnailChanged: typeof mediaThumbnailChanged === 'function' ? mediaThumbnailChanged : null
+        };`);
+      const inst = fn(scriptEngine, scriptInput, layerObj, scriptScene, layerObj, scriptShared, scriptStorage, scriptStorage, Vec2, Vec3, Vec4, WEColor, WEMath);
+      if (!inst) return null;
+      const hasAny = Object.values(inst).some(v => typeof v === 'function');
+      if (!hasAny) return null;
+      const sc = Object.assign({ layerObj, inited: false, dead: false }, inst);
+      allCompiledScripts.push(sc);
+      return sc;
     } catch { return null; }
   }
   function runSceneScript(sc, val) {
@@ -2797,6 +3114,31 @@ public static partial class SceneWallpaper
       return val;
     } catch { sc.dead = true; return val; }
   }
+  function broadcastScriptEvent(hook, payload) {
+    for (const sc of allCompiledScripts) {
+      if (sc.dead || !sc[hook]) continue;
+      try { sc[hook](payload); } catch {}
+    }
+  }
+  // Wire live WE property & media events into SceneScript!
+  window.wallpaperPropertyListener = {
+    applyUserProperties(props) {
+      if (!props) return;
+      const flat = {};
+      for (const [k, v] of Object.entries(props)) {
+        const val = (v && typeof v === 'object' && 'value' in v) ? v.value : v;
+        scriptUserProps[k] = val;
+        flat[k] = val;
+      }
+      broadcastScriptEvent('applyUserProperties', flat);
+    },
+    applyGeneralProperties() {}
+  };
+  if (window.wallpaperRegisterMediaStatusListener) window.wallpaperRegisterMediaStatusListener(e => broadcastScriptEvent('mediaStatusChanged', e));
+  if (window.wallpaperRegisterMediaPropertiesListener) window.wallpaperRegisterMediaPropertiesListener(e => broadcastScriptEvent('mediaPropertiesChanged', e));
+  if (window.wallpaperRegisterMediaPlaybackListener) window.wallpaperRegisterMediaPlaybackListener(e => broadcastScriptEvent('mediaPlaybackChanged', e));
+  if (window.wallpaperRegisterMediaTimelineListener) window.wallpaperRegisterMediaTimelineListener(e => broadcastScriptEvent('mediaTimelineChanged', e));
+  if (window.wallpaperRegisterMediaThumbnailListener) window.wallpaperRegisterMediaThumbnailListener(e => broadcastScriptEvent('mediaThumbnailChanged', e));
 
   // ---- Keyframe-Timeline-Auswertung (exakte 2D kubische Bezier-Kurve mit Newton-Raphson für fx/bx!) ----
   function evalChannel(keys, frame) {
@@ -2856,36 +3198,60 @@ public static partial class SceneWallpaper
     ];
   }
 
-  // ---- Hierarchie-Knoten (Parent-Child-Transformationen + SceneScript) ----
+  // ---- Hierarchie-Knoten (Parent-Child-Transformationen 2D & 3D + SceneScript + Sound-Layer) ----
   const nodeMap = new Map();
+  const soundById = new Map();
+  for (const sg of soundGroups) {
+    if (sg.state?.spec?.id != null) soundById.set(sg.state.spec.id, sg);
+  }
   for (const n of (scene.nodes || [])) {
-    const lo = { name: n.name || '', origin: new Vec3(n.x, n.y, 0), scale: new Vec3(n.scaleX, n.scaleY, 1), angles: new Vec3(0, 0, n.angleRad), alpha: n.alpha, visible: n.visible };
+    const sg = soundById.get(n.id);
+    const lo = {
+      id: n.id,
+      name: n.name || '',
+      origin: new Vec3(n.x, n.y, n.z || 0),
+      scale: new Vec3(n.scaleX, n.scaleY, n.scaleZ ?? 1),
+      angles: new Vec3(n.angleX || 0, n.angleY || 0, n.angleRad || 0),
+      alpha: n.alpha,
+      visible: n.visible,
+      color: n.color ? new Vec3(...parseHexRgb(n.color)) : new Vec3(1, 1, 1),
+      size: new Vec2(0, 0),
+      getParent: () => n.parentId != null ? (nodeIdLayerMap.get(n.parentId) || null) : null,
+      getChildren: () => Array.from(nodeMap.values()).filter(c => c.parentId === n.id).map(c => c._layerObj),
+      play: () => sg && sg.play(),
+      pause: () => sg && sg.pause(),
+      stop: () => sg && sg.stop(),
+      isPlaying: () => sg ? sg.isPlaying() : false,
+      get volume() { return sg ? sg.volume : 1; },
+      set volume(v) { if (sg) sg.volume = v; }
+    };
     n._layerObj = lo;
-    n._baseOrigin = new Vec3(n.x, n.y, 0);
-    n._baseScale = new Vec3(n.scaleX, n.scaleY, 1);
-    n._baseAngles = new Vec3(0, 0, n.angleRad);
+    n._baseOrigin = new Vec3(n.x, n.y, n.z || 0);
+    n._baseScale = new Vec3(n.scaleX, n.scaleY, n.scaleZ ?? 1);
+    n._baseAngles = new Vec3(n.angleX || 0, n.angleY || 0, n.angleRad || 0);
     n._baseAlpha = n.alpha;
     n._baseVisible = n.visible;
     n._originSc = compileSceneScript(n.originScript, lo);
     n._scaleSc = compileSceneScript(n.scaleScript, lo);
     n._angleSc = compileSceneScript(n.angleScript, lo);
     n._alphaSc = compileSceneScript(n.alphaScript, lo);
+    n._colorSc = compileSceneScript(n.colorScript, lo);
     n._visSc = compileSceneScript(n.visibleScript, lo);
     nodeMap.set(n.id, n);
+    nodeIdLayerMap.set(n.id, lo);
     if (n.name) nodeNameMap.set(n.name, n);
   }
   const worldCache = new Map();
 
   function getWorldTransform(nodeId, tSec, depth) {
-    if (nodeId == null) return { x: 0, y: 0, sx: 1, sy: 1, ang: 0, alpha: 1, vis: true };
+    if (nodeId == null) return { x: 0, y: 0, z: 0, sx: 1, sy: 1, sz: 1, ax: 0, ay: 0, ang: 0, alpha: 1, vis: true };
     const cached = worldCache.get(nodeId);
     if (cached) return cached;
-    if ((depth || 0) > 32) return { x: 0, y: 0, sx: 1, sy: 1, ang: 0, alpha: 1, vis: true };
+    if ((depth || 0) > 32) return { x: 0, y: 0, z: 0, sx: 1, sy: 1, sz: 1, ax: 0, ay: 0, ang: 0, alpha: 1, vis: true };
     const n = nodeMap.get(nodeId);
-    if (!n) return { x: 0, y: 0, sx: 1, sy: 1, ang: 0, alpha: 1, vis: true };
+    if (!n) return { x: 0, y: 0, z: 0, sx: 1, sy: 1, sz: 1, ax: 0, ay: 0, ang: 0, alpha: 1, vis: true };
 
     const lo = n._layerObj;
-    // Falls ein externes Skript (z. B. via thisScene.getLayer) das Layer-Objekt verändert hat, übernehmen!
     const vecDiff = (v, b) => !!v && typeof v === 'object' &&
       (Math.abs((+v.x || 0) - b.x) > 1e-5 || Math.abs((+v.y || 0) - b.y) > 1e-5 || Math.abs((+v.z || 0) - b.z) > 1e-5);
     const originChanged = vecDiff(lo.origin, n._baseOrigin);
@@ -2893,30 +3259,35 @@ public static partial class SceneWallpaper
     const angChanged = vecDiff(lo.angles, n._baseAngles);
     const baseOx = originChanged ? (+lo.origin.x || 0) : n.x;
     const baseOy = originChanged ? (+lo.origin.y || 0) : n.y;
+    const baseOz = originChanged ? (+lo.origin.z || 0) : (n.z || 0);
     const baseSx = scaleChanged ? (+lo.scale.x || 1) : n.scaleX;
     const baseSy = scaleChanged ? (+lo.scale.y || 1) : n.scaleY;
-    const baseAng = angChanged ? (+lo.angles.z || 0) : n.angleRad;
+    const baseSz = scaleChanged ? (+lo.scale.z || 1) : (n.scaleZ ?? 1);
+    const baseAx = angChanged ? (+lo.angles.x || 0) : (n.angleX || 0);
+    const baseAy = angChanged ? (+lo.angles.y || 0) : (n.angleY || 0);
+    const baseAng = angChanged ? (+lo.angles.z || 0) : (n.angleRad || 0);
     const baseAl = lo.alpha !== n._baseAlpha ? Math.max(0, Math.min(1, +lo.alpha || 0)) : n.alpha;
     const baseVis = lo.visible !== n._baseVisible ? !!lo.visible : n.visible;
 
-    let [lx, ly] = evalTrack(n.originAnim, tSec, baseOx, baseOy, 0);
-    let [lsx, lsy] = evalTrack(n.scaleAnim, tSec, baseSx, baseSy, 1);
-    let [, , lang] = evalTrack(n.angleAnim, tSec, 0, 0, baseAng);
+    let [lx, ly, lz] = evalTrack(n.originAnim, tSec, baseOx, baseOy, baseOz);
+    let [lsx, lsy, lsz] = evalTrack(n.scaleAnim, tSec, baseSx, baseSy, baseSz);
+    let [lax, lay, lang] = evalTrack(n.angleAnim, tSec, baseAx, baseAy, baseAng);
     let [la] = evalTrack(n.alphaAnim, tSec, baseAl, 1, 1);
     let lvis = baseVis;
 
-    if (n._originSc) { const r = runSceneScript(n._originSc, new Vec3(lx, ly, 0)); if (r && typeof r === 'object') { lx = +r.x || 0; ly = +r.y || 0; } }
-    if (n._scaleSc) { const r = runSceneScript(n._scaleSc, new Vec3(lsx, lsy, 1)); if (r && typeof r === 'object') { lsx = +r.x || 1; lsy = +r.y || 1; } }
-    if (n._angleSc) { const r = runSceneScript(n._angleSc, new Vec3(0, 0, lang)); if (r && typeof r === 'object') lang = +r.z || 0; else if (typeof r === 'number') lang = r; }
+    if (n._originSc) { const r = runSceneScript(n._originSc, new Vec3(lx, ly, lz)); if (r && typeof r === 'object') { lx = +r.x || 0; ly = +r.y || 0; lz = +r.z || 0; } }
+    if (n._scaleSc) { const r = runSceneScript(n._scaleSc, new Vec3(lsx, lsy, lsz)); if (r && typeof r === 'object') { lsx = +r.x || 1; lsy = +r.y || 1; lsz = +r.z || 1; } }
+    if (n._angleSc) { const r = runSceneScript(n._angleSc, new Vec3(lax, lay, lang)); if (r && typeof r === 'object') { lax = +r.x || 0; lay = +r.y || 0; lang = +r.z || 0; } else if (typeof r === 'number') lang = r; }
     if (n._alphaSc) { const r = runSceneScript(n._alphaSc, la); if (typeof r === 'number' && isFinite(r)) la = Math.max(0, Math.min(1, r)); }
+    if (n._colorSc) { const r = runSceneScript(n._colorSc, lo.color); if (r && typeof r === 'object') lo.color = new Vec3(+r.x || 0, +r.y || 0, +r.z || 0); }
     if (n._visSc) { const r = runSceneScript(n._visSc, lvis); lvis = !!r; }
 
-    if (lo.origin instanceof Vec3) { lo.origin.x = lx; lo.origin.y = ly; } else lo.origin = new Vec3(lx, ly, 0);
-    n._baseOrigin.x = lx; n._baseOrigin.y = ly;
-    if (lo.scale instanceof Vec3) { lo.scale.x = lsx; lo.scale.y = lsy; } else lo.scale = new Vec3(lsx, lsy, 1);
-    n._baseScale.x = lsx; n._baseScale.y = lsy;
-    if (lo.angles instanceof Vec3) { lo.angles.z = lang; } else lo.angles = new Vec3(0, 0, lang);
-    n._baseAngles.z = lang;
+    if (lo.origin instanceof Vec3) { lo.origin.x = lx; lo.origin.y = ly; lo.origin.z = lz; } else lo.origin = new Vec3(lx, ly, lz);
+    n._baseOrigin.x = lx; n._baseOrigin.y = ly; n._baseOrigin.z = lz;
+    if (lo.scale instanceof Vec3) { lo.scale.x = lsx; lo.scale.y = lsy; lo.scale.z = lsz; } else lo.scale = new Vec3(lsx, lsy, lsz);
+    n._baseScale.x = lsx; n._baseScale.y = lsy; n._baseScale.z = lsz;
+    if (lo.angles instanceof Vec3) { lo.angles.x = lax; lo.angles.y = lay; lo.angles.z = lang; } else lo.angles = new Vec3(lax, lay, lang);
+    n._baseAngles.x = lax; n._baseAngles.y = lay; n._baseAngles.z = lang;
     lo.alpha = la; n._baseAlpha = la;
     lo.visible = lvis; n._baseVisible = lvis;
 
@@ -2928,18 +3299,29 @@ public static partial class SceneWallpaper
       res = {
         x: p.x + rx * ca - ry * sa,
         y: p.y + rx * sa + ry * ca,
+        z: p.z + lz * p.sz,
         sx: p.sx * lsx,
         sy: p.sy * lsy,
+        sz: p.sz * lsz,
+        ax: p.ax + lax,
+        ay: p.ay + lay,
         ang: p.ang + lang,
         alpha: p.alpha * la,
         vis: p.vis && lvis
       };
     } else {
-      res = { x: lx, y: ly, sx: lsx, sy: lsy, ang: lang, alpha: la, vis: lvis };
+      res = { x: lx, y: ly, z: lz, sx: lsx, sy: lsy, sz: lsz, ax: lax, ay: lay, ang: lang, alpha: la, vis: lvis };
     }
     worldCache.set(nodeId, res);
     return res;
   }
+
+  function getNodeTransform3D(nodeId, tSec) {
+    if (!nodeMap.has(nodeId)) return null;
+    const w = getWorldTransform(nodeId, tSec);
+    return { origin: [w.x, w.y, w.z], scale: [w.sx, w.sy, w.sz], angles: [w.ax, w.ay, w.ang], alpha: w.alpha, vis: w.vis };
+  }
+  try { if (scene.meshes && scene.meshes.length) drawModels = renderModels(scene, getNodeTransform3D); } catch (error) { console.warn(error); }
 
   // ---- 1:1 Wallpaper Engine Puppet (.mdl) Skelett-Animator & Matrix-Mathematik ----
   function mat4Mul(a, b, out) {
@@ -3077,11 +3459,17 @@ public static partial class SceneWallpaper
       pup, bones, invBind, layers, globalBlend: remBlend, vCount,
       idxCount: pup.idx.length, skinnedPos, posBuf, uvBuf, idxBuf,
       worldMats: bones.map(() => new Float32Array(16)),
-      skinMats: bones.map(() => new Float32Array(16))
+      skinMats: bones.map(() => new Float32Array(16)),
+      simState: bones.map(() => ({ ang: 0, vel: 0 })),
+      lastMx: 0.5, lastMy: 0.5
     };
   }
-  function updatePuppetSkin(pr, dt) {
+  function updatePuppetSkin(pr, dt, curMx, curMy, tNow) {
     const identQ = [0, 0, 0, 1];
+    const dmx = ((curMx ?? 0.5) - pr.lastMx) / Math.max(0.008, dt);
+    const dmy = ((curMy ?? 0.5) - pr.lastMy) / Math.max(0.008, dt);
+    pr.lastMx = curMx ?? 0.5; pr.lastMy = curMy ?? 0.5;
+    const mouseImpulse = Math.max(-2.5, Math.min(2.5, (dmx + dmy * 0.4) * 0.12));
     for (const l of pr.layers) {
       if (!l.anim) continue;
       const a = l.anim.spec;
@@ -3138,7 +3526,20 @@ public static partial class SceneWallpaper
         sy += lb * bf[b0+7] + ab * ((bf[a0+7] - bf[b0+7]) * omt + (bf[c0+7] - bf[b0+7]) * t);
         sz += lb * bf[b0+8] + ab * ((bf[a0+8] - bf[b0+8]) * omt + (bf[c0+8] - bf[b0+8]) * t);
       }
-      const localM = mat4FromTRS(tx, ty, tz, qSlerp(q, identQ, gb), sx, sy, sz);
+      let qFinal = qSlerp(q, identQ, gb);
+      // Bone Spring Physics (Haare / Kleidung / Bänder mit b.sim!)
+      if (b.sim) {
+        const st = pr.simState[i];
+        const stiff = b.sim.stiffness ?? 25;
+        const damp = Math.max(0.1, Math.min(0.99, b.sim.damping ?? 0.85));
+        const grav = (b.sim.gravity ?? 0) * 0.004;
+        const breeze = Math.sin((tNow || 0) * 1.7 + i * 0.65) * 0.04;
+        const force = -stiff * st.ang + mouseImpulse / Math.max(0.2, b.sim.mass ?? 1) + grav + breeze;
+        st.vel = (st.vel + force * dt) * Math.pow(damp, dt * 60);
+        st.ang = Math.max(b.sim.minAngle ?? -0.6, Math.min(b.sim.maxAngle ?? 0.6, st.ang + st.vel * dt));
+        qFinal = qMul(qFinal, eulerToQuat(0, 0, st.ang));
+      }
+      const localM = mat4FromTRS(tx, ty, tz, qFinal, sx, sy, sz);
       if (b.parent >= 0 && b.parent < i) mat4Mul(pr.worldMats[b.parent], localM, pr.worldMats[i]);
       else pr.worldMats[i].set(localM);
       mat4Mul(pr.worldMats[i], pr.invBind[i], pr.skinMats[i]);
@@ -3169,17 +3570,19 @@ public static partial class SceneWallpaper
 
   // ---- WebGL2 GPU Shader Engine ----
   const gl = glCanvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: true, powerPreference: 'high-performance' });
+  const weShaderRt = gl ? createWeShaderRuntime(gl) : null;
   let glProg = null, glUniforms = null, glQuadBuf = null, glUvBuf = null, whiteTex = null, neutralFlowTex = null;
 
-  function createGlTex(imgOrCanvas, wrapRepeat) {
+  function createGlTex(imgOrCanvas, wrapRepeat, nearest) {
     if (!gl) return null;
     const tex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, tex);
     const wrap = wrapRepeat ? gl.REPEAT : gl.CLAMP_TO_EDGE;
+    const filt = nearest ? gl.NEAREST : gl.LINEAR;
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filt);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filt);
     if (imgOrCanvas) {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, imgOrCanvas);
     } else {
@@ -3262,6 +3665,7 @@ public static partial class SceneWallpaper
       uniform vec4 uNewFx;        // x=depthParallax, y=edgeGlow, z=fisheye, w=swirl
       uniform vec4 uNewFx2;       // x=scanlines, y=filmGrain, z=pixelate, w=radialBlur
       uniform vec4 uGlint;        // x=glintStr, y=glintSpd, z=spinInsideMask, w=0
+      uniform vec4 uExtraFx2;     // x=colorMode(1=inv,2=gray,3=sepia,4=xray), y=posterize/emboss/sharpen, z=kaleidoscope/halftone, w=caustics/iris
       uniform vec3 uFxColor;
       uniform vec2 uRes;
       out vec4 outColor;
@@ -3362,6 +3766,22 @@ public static partial class SceneWallpaper
           vec2 tilt = (uMouseFx.xy - 0.5) * 2.0;
           vec2 dOff = tilt * (depthVal - 0.5) * uNewFx.x * 0.085 * mask;
           uv += vec2(-dOff.x, -dOff.y);
+        }
+
+        // 0c) Kaleidoscope / Iris
+        if (uExtraFx2.z > 1.5 && uExtraFx2.z < 50.0 && uIsSolid == 0) {
+          vec2 kRel = (uv - uUvMin) / max(uUvSize, vec2(0.0001)) - 0.5;
+          float kR = length(kRel);
+          float kSeg = max(2.0, floor(uExtraFx2.z));
+          float kAng = mod(atan(kRel.y, kRel.x) + 6.2831853, 6.2831853 / kSeg);
+          kAng = abs(kAng - 3.1415926 / kSeg);
+          vec2 kUv = uUvMin + clamp(vec2(cos(kAng), sin(kAng)) * kR + 0.5, 0.0, 1.0) * uUvSize;
+          uv = mix(uv, kUv, mask);
+        }
+        if (uExtraFx2.w < -0.001 && uIsSolid == 0) {
+          // Iris / Eye tracking towards cursor
+          vec2 look = (uMouseFx.xy - 0.5) * abs(uExtraFx2.w) * 0.06 * mask;
+          uv -= look;
         }
 
         // 1) Scroll (mask-blended ohne Scheren an weichen Maskenkanten!)
@@ -3642,6 +4062,44 @@ public static partial class SceneWallpaper
           float vd = length(vLocal - 0.5) * 1.414;
           col.rgb *= 1.0 - smoothstep(0.45, 1.15, vd) * uColorFx.w;
         }
+        // 15) Extended built-in effects: Invert, Grayscale, Sepia, X-Ray, Posterize, Emboss, Sharpen, Halftone, Caustics
+        if (uExtraFx2.x > 0.5) {
+          int cm = int(uExtraFx2.x + 0.5);
+          float lum = dot(col.rgb, vec3(0.299, 0.587, 0.114));
+          vec3 targetCol = col.rgb;
+          if (cm == 1) targetCol = 1.0 - col.rgb; // invert
+          else if (cm == 2) targetCol = vec3(lum); // grayscale
+          else if (cm == 3) targetCol = vec3(dot(col.rgb, vec3(0.393,0.769,0.189)), dot(col.rgb, vec3(0.349,0.686,0.168)), dot(col.rgb, vec3(0.272,0.534,0.131))); // sepia
+          else if (cm == 4) targetCol = mix(vec3(0.05, 0.25, 0.45), vec3(0.75, 0.95, 1.0), 1.0 - lum); // xray
+          col.rgb = mix(col.rgb, clamp(targetCol, 0.0, 1.0), mask);
+        }
+        if (uExtraFx2.y > 1.5) {
+          float lv = clamp(uExtraFx2.y, 2.0, 32.0);
+          col.rgb = mix(col.rgb, floor(col.rgb * lv + 0.5) / lv, mask);
+        } else if (uExtraFx2.y < -0.001 && uIsSolid == 0) {
+          // Sharpen / Emboss kernel
+          vec2 kOff = vec2(0.002 * (uRes.y / max(1.0, uRes.x)), 0.002);
+          vec3 kA = texture(uTex, clamp(uv - kOff, uvClampLo, uvClampHi)).rgb;
+          vec3 kB = texture(uTex, clamp(uv + kOff, uvClampLo, uvClampHi)).rgb;
+          float kStr = abs(uExtraFx2.y);
+          vec3 kOut = uExtraFx2.y < -2.0 ? vec3(0.5) + (kB - kA) * (kStr - 2.0) * 2.0 : col.rgb + (col.rgb * 2.0 - kA - kB) * kStr;
+          col.rgb = mix(col.rgb, clamp(kOut, 0.0, 1.0), mask);
+        }
+        if (uExtraFx2.z >= 50.0) {
+          // Halftone dot screen
+          float freq = uExtraFx2.z;
+          vec2 cell = fract(vLocal * freq) - 0.5;
+          float lum = dot(col.rgb, vec3(0.299, 0.587, 0.114));
+          float dotMask = smoothstep(0.52 * sqrt(lum), 0.48 * sqrt(lum), length(cell));
+          col.rgb = mix(col.rgb, col.rgb * (0.35 + 0.65 * dotMask), mask);
+        }
+        if (uExtraFx2.w > 0.001) {
+          // Water Caustics shimmer
+          float c1 = fbm(vLocal * 7.0 + vec2(uTime * 0.35, uTime * 0.22));
+          float c2 = fbm(vLocal * 7.0 - vec2(uTime * 0.28, -uTime * 0.31) + 4.2);
+          float caus = pow(clamp(1.0 - abs(c1 - c2) * 3.5, 0.0, 1.0), 3.0);
+          col.rgb += uFxColor * caus * uExtraFx2.w * 0.55 * mask;
+        }
 
         float aFinal = clamp(alphaOut, 0.0, 1.0);
         vec3 rgbOut = uPremul > 0 ? col.rgb * aFinal : col.rgb;
@@ -3691,7 +4149,7 @@ public static partial class SceneWallpaper
       'uTint','uAlpha','uTime','uAudio','uUvMin','uUvSize',
       'uWaterWaves','uWaterRipple','uWaterFlow','uShake','uSway','uSwayDir','uScroll',
       'uPulseGlow','uPulseExtra','uColorFx','uExtraFx','uOpacityFx','uBlendFx','uTintFx',
-      'uColorAdj','uColorKey','uReflRefr','uUvXform','uMouseFx','uBloomPass','uNewFx','uNewFx2','uGlint','uFxColor'
+      'uColorAdj','uColorKey','uReflRefr','uUvXform','uMouseFx','uBloomPass','uNewFx','uNewFx2','uGlint','uExtraFx2','uFxColor'
     ];
     glUniforms = {};
     for (const n of names) glUniforms[n] = gl.getUniformLocation(glProg, n);
@@ -3747,20 +4205,161 @@ public static partial class SceneWallpaper
     return sceneFbo;
   }
 
-  function loadTexObj(src, wrapRepeat) {
-    const obj = { img: null, glTex: null, ready: false, wrapRepeat: !!wrapRepeat };
+  function loadTexObj(src, wrapRepeat, nearest) {
+    const obj = { img: null, glTex: null, ready: false, wrapRepeat: !!wrapRepeat, nearest: !!nearest };
     if (!src) return obj;
     const img = new Image();
     img.onload = () => {
       obj.ready = true;
-      if (useGl) obj.glTex = createGlTex(img, obj.wrapRepeat);
+      if (useGl) obj.glTex = createGlTex(img, obj.wrapRepeat, obj.nearest);
     };
     img.src = src;
     obj.img = img;
     return obj;
   }
 
-  // ---- Ebenen laden (Bilder, Videos, Puppet-.mdl, Multi-Atlas-Spritesheets, Effekt-Masken/Flowmaps/Blend-Texturen) ----
+  // ---- 1:1 Custom WE Multi-Pass Shader Effect Compiler & Runner ----
+  let customQuadVao = null;
+  function ensureCustomQuadVao() {
+    if (!useGl || customQuadVao) return customQuadVao;
+    customQuadVao = gl.createVertexArray();
+    gl.bindVertexArray(customQuadVao);
+    const vb = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, vb);
+    // interleaved pos3 + uv2 fullscreen clip quad
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
+      -1, -1, 0,  0, 0,
+       1, -1, 0,  1, 0,
+      -1,  1, 0,  0, 1,
+       1,  1, 0,  1, 1
+    ]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 20, 0);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 20, 12);
+    gl.bindVertexArray(null);
+    return customQuadVao;
+  }
+
+  function compileCustomPipeline(cp) {
+    if (!useGl || !weShaderRt || !cp || !cp.passes || !cp.passes.length) return null;
+    try {
+      const compiledPasses = cp.passes.map(ps => {
+        const prog = weShaderRt.compileProgram(ps.vertex, ps.fragment, ps, false);
+        const cache = new Map();
+        const loc = k => { if (!cache.has(k)) cache.set(k, gl.getUniformLocation(prog, k)); return cache.get(k); };
+        gl.useProgram(prog);
+        for (let i = 0; i < 8; i++) gl.uniform1i(loc('g_Texture' + i), i);
+        weShaderRt.applyAnnotatedUniforms(prog, loc, ps.vertex, ps.fragment, ps.values, ps);
+        const textures = (ps.textures || []).map(src => (!src || src.startsWith('_rt_')) ? src : loadTexObj(src, false, false));
+        return { ps, prog, loc, textures };
+      });
+      return { spec: cp, passes: compiledPasses, namedFbos: new Map() };
+    } catch (e) {
+      console.warn('Custom WE effect shader fallback:', cp.name, e.message);
+      return null;
+    }
+  }
+
+  const identMat4 = new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
+  let lastMouseNx = 0.5, lastMouseNy = 0.5;
+  function runCustomPipeline(rt, inputTex, outFbo, outW, outH, t, dt, sceneBgTex) {
+    ensureCustomQuadVao();
+    const nowD = new Date();
+    const daytime = (nowD.getHours() * 3600 + nowD.getMinutes() * 60 + nowD.getSeconds()) / 86400;
+    // Ensure named FBOs
+    for (const fSpec of (rt.spec.fbos || [])) {
+      const fw = Math.max(16, Math.round(outW / Math.max(1, fSpec.scale || 1)));
+      const fh = Math.max(16, Math.round(outH / Math.max(1, fSpec.scale || 1)));
+      const cur = rt.namedFbos.get(fSpec.name);
+      if (!cur || cur.w !== fw || cur.h !== fh) {
+        if (cur) { gl.deleteFramebuffer(cur.fbo); gl.deleteTexture(cur.tex); }
+        const tex = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, fw, fh, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        const fbo = gl.createFramebuffer();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+        rt.namedFbos.set(fSpec.name, { fbo, tex, w: fw, h: fh });
+      }
+    }
+
+    let prevTex = inputTex;
+    let prevW = outW, prevH = outH;
+    gl.bindVertexArray(customQuadVao);
+    for (let pi = 0; pi < rt.passes.length; pi++) {
+      const cp = rt.passes[pi];
+      const ps = cp.ps;
+      const isLast = pi === rt.passes.length - 1;
+      const targetNamed = ps.target ? rt.namedFbos.get(ps.target) : null;
+      const dstFbo = targetNamed ? targetNamed.fbo : (isLast ? outFbo : outFbo);
+      const dstW = targetNamed ? targetNamed.w : outW;
+      const dstH = targetNamed ? targetNamed.h : outH;
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, dstFbo);
+      gl.viewport(0, 0, dstW, dstH);
+      gl.disable(gl.DEPTH_TEST);
+      gl.disable(gl.CULL_FACE);
+      setGlBlend(isLast ? 'opaque' : 'opaque');
+      gl.useProgram(cp.prog);
+
+      const bindSlot = (slot, texObj, tw, th) => {
+        gl.activeTexture(gl.TEXTURE0 + slot);
+        gl.bindTexture(gl.TEXTURE_2D, texObj || whiteTex);
+        gl.uniform4f(cp.loc('g_Texture' + slot + 'Resolution'), tw, th, tw, th);
+        gl.uniform4f(cp.loc('g_Texture' + slot + 'Rotation'), 1, 0, 0, 1);
+        gl.uniform2f(cp.loc('g_Texture' + slot + 'Translation'), 0, 0);
+      };
+
+      bindSlot(0, prevTex, prevW, prevH);
+      for (let slot = 1; slot < 8; slot++) {
+        const entry = cp.textures[slot];
+        if (typeof entry === 'string') {
+          if (entry === '_rt_FullFrameBuffer' || entry === '_rt_MipMappedFrameBuffer')
+            bindSlot(slot, sceneBgTex || prevTex, outW, outH);
+          else if (rt.namedFbos.has(entry)) {
+            const nf = rt.namedFbos.get(entry);
+            bindSlot(slot, nf.tex, nf.w, nf.h);
+          } else bindSlot(slot, whiteTex, 1, 1);
+        } else if (entry && entry.ready && entry.glTex) {
+          bindSlot(slot, entry.glTex, entry.img?.naturalWidth || 1, entry.img?.naturalHeight || 1);
+        } else {
+          bindSlot(slot, whiteTex, 1, 1);
+        }
+      }
+      for (const b of (ps.binds || [])) {
+        if (b.name === 'previous') bindSlot(b.index, prevTex, prevW, prevH);
+        else if (b.name === '_rt_FullFrameBuffer') bindSlot(b.index, sceneBgTex || prevTex, outW, outH);
+        else if (rt.namedFbos.has(b.name)) {
+          const nf = rt.namedFbos.get(b.name);
+          bindSlot(b.index, nf.tex, nf.w, nf.h);
+        }
+      }
+
+      gl.uniformMatrix4fv(cp.loc('g_ModelViewProjectionMatrix'), false, identMat4);
+      gl.uniformMatrix4fv(cp.loc('g_EffectTextureProjectionMatrix'), false, identMat4);
+      gl.uniformMatrix4fv(cp.loc('g_EffectTextureProjectionMatrixInverse'), false, identMat4);
+      gl.uniformMatrix4fv(cp.loc('g_EffectModelViewProjectionMatrix'), false, identMat4);
+      gl.uniform1f(cp.loc('g_Time'), t);
+      gl.uniform1f(cp.loc('g_Frametime'), dt);
+      gl.uniform1f(cp.loc('g_Daytime'), daytime);
+      gl.uniform3f(cp.loc('g_Screen'), dstW, dstH, dstW / Math.max(1, dstH));
+      gl.uniform2f(cp.loc('g_PointerPosition'), mouseNx, 1 - mouseNy);
+      gl.uniform2f(cp.loc('g_PointerPositionLast'), lastMouseNx, 1 - lastMouseNy);
+      gl.uniform2f(cp.loc('g_ParallaxPosition'), cx * 0.5 + 0.5, cy * 0.5 + 0.5);
+      weShaderRt.bindAudioUniforms(cp.loc, audioSpectrum128);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+      if (targetNamed) { prevTex = targetNamed.tex; prevW = targetNamed.w; prevH = targetNamed.h; }
+    }
+    gl.bindVertexArray(null);
+  }
+
+  // ---- Ebenen laden (Bilder, Videos, Puppet-.mdl, Custom-Shader, Multi-Atlas-Spritesheets, Effekt-Masken/Flowmaps/Blend-Texturen) ----
   const runtimeLayers = (scene.layers || []).map((l, idx) => {
     const effects = l.effects || [];
     const hasScroll = effects.some(e => e.kind === 'scroll');
@@ -3769,9 +4368,10 @@ public static partial class SceneWallpaper
     const fxPasses = effects.map(ef => ({
       spec: ef,
       pack: packEffects([ef], isBaseLayer),
-      maskTex: ef.maskSrc ? loadTexObj(ef.maskSrc, false) : null,
-      flowTex: ef.flowSrc ? loadTexObj(ef.flowSrc, false) : null,
-      blendTex: ef.blendSrc ? loadTexObj(ef.blendSrc, false) : null
+      customRt: ef.customPipeline ? compileCustomPipeline(ef.customPipeline) : null,
+      maskTex: ef.maskSrc ? loadTexObj(ef.maskSrc, false, false) : null,
+      flowTex: ef.flowSrc ? loadTexObj(ef.flowSrc, false, false) : null,
+      blendTex: ef.blendSrc ? loadTexObj(ef.blendSrc, false, false) : null
     }));
     const puppetRt = l.puppet ? initPuppetRuntime(l.puppet) : null;
     const item = {
@@ -3816,11 +4416,25 @@ public static partial class SceneWallpaper
       }
       v.play().catch(() => { v.muted = true; v.play().catch(() => {}); });
     } else if (!l.isSolid && !l.isEffectLayer) {
+      const wrapRep = hasScroll && !l.clampUVs;
       if (l.atlasFiles && l.atlasFiles.length > 1) {
-        item.atlases = l.atlasFiles.map(src => loadTexObj(src, false));
+        item.atlases = l.atlasFiles.map(src => loadTexObj(src, false, l.nearest));
         item.tex = item.atlases[0];
       } else if (l.src) {
-        item.tex = loadTexObj(l.src, hasScroll);
+        item.tex = loadTexObj(l.src, wrapRep, l.nearest);
+      }
+    }
+    const lo = nodeIdLayerMap.get(l.id);
+    if (lo) {
+      lo.size = new Vec2(l.width || 0, l.height || 0);
+      lo.getEffectCount = () => fxPasses.length;
+      lo.getEffect = k => typeof k === 'number' ? fxPasses[k]?.spec : fxPasses.find(p => p.spec.kind === k)?.spec || null;
+      if (item.video || item.domVideo) {
+        const vid = item.video || item.domVideo;
+        lo.play = () => vid.play().catch(() => {});
+        lo.pause = () => vid.pause();
+        lo.stop = () => { vid.pause(); vid.currentTime = 0; };
+        lo.isPlaying = () => !vid.paused && !vid.ended;
       }
     }
     return item;
@@ -3866,6 +4480,7 @@ public static partial class SceneWallpaper
       newFx: [0, 0, 0, 0],
       newFx2: [0, 0, 0, 0],
       glint: [0, 0.65, 0, 0],
+      extraFx2: [0, 0, 0, 0],
       fxColor: [1, 1, 1],
       spinSpeed: 0,
       audioScale: 0
@@ -3906,9 +4521,21 @@ public static partial class SceneWallpaper
           p.uvRot = e.angle ?? 0;
           break;
         case 'cursorripple':
-          p.mouseFx[2] = Math.max(p.mouseFx[2], Math.abs(e.strength ?? 0.06));
-          p.mouseFx[3] = e.speed ?? 2.0;
+        case 'fluidsimulation':
+          p.mouseFx[2] = Math.max(p.mouseFx[2], Math.abs(e.strength ?? 0.08));
+          p.mouseFx[3] = e.speed ?? 2.2;
           break;
+        case 'invert': p.extraFx2[0] = 1; break;
+        case 'grayscale': p.extraFx2[0] = 2; break;
+        case 'sepia': p.extraFx2[0] = 3; break;
+        case 'xray': p.extraFx2[0] = 4; break;
+        case 'posterize': p.extraFx2[1] = Math.max(2, e.scale ?? 6); break;
+        case 'sharpen': p.extraFx2[1] = -Math.max(0.2, Math.min(1.8, e.strength ?? 0.6)); break;
+        case 'emboss': p.extraFx2[1] = -(2.0 + Math.max(0.2, Math.min(2.0, e.strength ?? 0.8))); break;
+        case 'kaleidoscope': p.extraFx2[2] = Math.max(3, Math.min(24, e.scale ?? 6)); break;
+        case 'halftone': p.extraFx2[2] = Math.max(50, Math.min(240, e.scale ?? 90)); break;
+        case 'caustics': p.extraFx2[3] = Math.max(p.extraFx2[3], Math.abs(e.strength ?? 0.45)); break;
+        case 'iris': p.extraFx2[3] = -Math.max(0.2, Math.abs(e.strength ?? 0.6)); break;
         case 'waterwaves':
           p.waterWaves = [Math.max(p.waterWaves[0], Math.abs(e.strength ?? 0.04)), e.speed ?? 3, e.scale ?? 20, e.angle ?? Math.atan2(e.dirY ?? 1, e.dirX ?? 0)];
           break;
@@ -4011,23 +4638,24 @@ public static partial class SceneWallpaper
   function lerpColor(c0, c1, t) {
     return [c0[0] + (c1[0] - c0[0]) * t, c0[1] + (c1[1] - c0[1]) * t, c0[2] + (c1[2] - c0[2]) * t];
   }
-  const emitters = (scene.particles || []).map((p, idx) => {
+  function createParticleEmitter(p, idx) {
     let tex = null, atlases = null;
     if (p.atlasFiles && p.atlasFiles.length > 1) {
-      atlases = p.atlasFiles.map(src => loadTexObj(src, false));
+      atlases = p.atlasFiles.map(src => loadTexObj(src, false, false));
       tex = atlases[0];
     } else if (p.src) {
-      tex = loadTexObj(p.src, false);
+      tex = loadTexObj(p.src, false, false);
     }
     const c0 = parseHexRgb(p.colorMin), c1 = parseHexRgb(p.colorMax);
+    const palette = p.colorList && p.colorList.length ? p.colorList.map(parseHexRgb) : null;
     const colStart = p.colorStart ? parseHexRgb(p.colorStart) : null;
     const colEnd = p.colorEnd ? parseHexRgb(p.colorEnd) : null;
-    const maxCount = Math.min(p.count ?? 48, 1024);
+    const maxCount = Math.min(p.count ?? 48, 4096);
     const speedMul = p.speedMult ?? 1;
     const frameCount = p.frames ? p.frames.length : 0;
     const avgLife = ((p.lifeMin ?? 2) + (p.lifeMax ?? 6)) * 0.5;
     const rate = p.rate ?? 12;
-    const targetInitial = Math.min(maxCount, Math.max(p.instantaneous || 0, rate > 0 ? Math.ceil(rate * avgLife) : maxCount));
+    const targetInitial = p.emitFollowMouse ? 0 : Math.min(maxCount, Math.max(p.instantaneous || 0, rate > 0 ? Math.ceil(rate * avgLife) : maxCount));
     const emitZones = (p.emitZones && p.emitZones.length)
       ? p.emitZones
       : [{ originX: p.emitOriginX ?? 0, originY: p.emitOriginY ?? 0, emitW: p.emitW ?? 0, emitH: p.emitH ?? 0, distMinX: p.distMinX ?? 0, distMinY: p.distMinY ?? 0, sphere: !!p.sphereEmitter, weight: 1 }];
@@ -4039,16 +4667,19 @@ public static partial class SceneWallpaper
       return emitZones[0];
     }
 
-    function spawnDot(prewarm) {
+    function spawnDot(prewarm, overrideX, overrideY) {
       const z = pickZone();
-      let sx, sy;
-      if (z.sphere) {
+      let sx, sy, radDirX = 0, radDirY = 0;
+      if (overrideX != null && overrideY != null) {
+        sx = overrideX; sy = overrideY;
+      } else if (z.sphere) {
         const a = Math.random() * Math.PI * 2;
+        radDirX = Math.cos(a); radDirY = Math.sin(a);
         const rxMax = (z.emitW ?? 0) * 0.5, ryMax = (z.emitH ?? 0) * 0.5;
         const rxMin = Math.min(rxMax, z.distMinX ?? 0), ryMin = Math.min(ryMax, z.distMinY ?? 0);
         const rf = Math.sqrt(Math.random());
-        sx = (z.originX ?? 0) + Math.cos(a) * (rxMin + rf * (rxMax - rxMin));
-        sy = (z.originY ?? 0) + Math.sin(a) * (ryMin + rf * (ryMax - ryMin));
+        sx = (z.originX ?? 0) + radDirX * (rxMin + rf * (rxMax - rxMin));
+        sy = (z.originY ?? 0) + radDirY * (ryMin + rf * (ryMax - ryMin));
       } else {
         let bx = (Math.random() - 0.5) * (z.emitW ?? 0);
         let by = (Math.random() - 0.5) * (z.emitH ?? 0);
@@ -4062,9 +4693,15 @@ public static partial class SceneWallpaper
       const life = lifeMin + Math.random() * (lifeMax - lifeMin);
       const age = prewarm ? Math.random() * life : 0;
 
-      // Lokale Geschwindigkeit (Rotation/Skalierung erfolgt genau 1x beim Transformieren in frame())
-      const vx = ((p.vxMin ?? 0) + Math.random() * ((p.vxMax ?? 0) - (p.vxMin ?? 0))) * speedMul;
-      const vy = ((p.vyMin ?? 0) + Math.random() * ((p.vyMax ?? 0) - (p.vyMin ?? 0))) * speedMul;
+      // Lokale Geschwindigkeit (+ optional Radial-Geschwindigkeit für Sphere-Emitter!)
+      let vx = ((p.vxMin ?? 0) + Math.random() * ((p.vxMax ?? 0) - (p.vxMin ?? 0))) * speedMul;
+      let vy = ((p.vyMin ?? 0) + Math.random() * ((p.vyMax ?? 0) - (p.vyMin ?? 0))) * speedMul;
+      if (Math.abs(p.radialSpeedMax ?? 0) > 0.01 || Math.abs(p.radialSpeedMin ?? 0) > 0.01) {
+        const ra = (radDirX === 0 && radDirY === 0) ? Math.random() * Math.PI * 2 : Math.atan2(radDirY, radDirX);
+        const rs = ((p.radialSpeedMin ?? 0) + Math.random() * ((p.radialSpeedMax ?? 0) - (p.radialSpeedMin ?? 0))) * speedMul;
+        vx += Math.cos(ra) * rs;
+        vy += Math.sin(ra) * rs;
+      }
       const gxW = (p.gravityX ?? 0) * speedMul, gyW = (p.gravityY ?? 0) * speedMul;
       const ca0 = Math.cos(p.angleRad ?? 0), sa0 = Math.sin(p.angleRad ?? 0);
       const sx0 = Math.abs(p.scaleX ?? 1) > 1e-4 ? (p.scaleX ?? 1) : 1;
@@ -4082,6 +4719,7 @@ public static partial class SceneWallpaper
       const alphaMax = Math.max(alphaMin, p.alphaMax ?? 0.9);
       const rotMin = p.rotMin ?? 0, rotMax = p.rotMax ?? 0;
       const angMin = p.angVelMin ?? 0, angMax = p.angVelMax ?? 0;
+      const col = palette ? palette[Math.floor(Math.random() * palette.length)] : lerpColor(c0, c1, Math.random());
 
       return {
         x: sx + vx * effT + 0.5 * gx * effT * effT,
@@ -4097,14 +4735,23 @@ public static partial class SceneWallpaper
         angVel: (angMin + Math.random() * (angMax - angMin)) * speedMul,
         angVelX: ((p.angVelXMin ?? 0) + Math.random() * ((p.angVelXMax ?? 0) - (p.angVelXMin ?? 0))) * speedMul,
         angVelY: ((p.angVelYMin ?? 0) + Math.random() * ((p.angVelYMax ?? 0) - (p.angVelYMin ?? 0))) * speedMul,
-        col: lerpColor(c0, c1, Math.random()),
+        col,
         framePick: frameCount > 1 ? Math.floor(Math.random() * frameCount) : 0,
         ph: Math.random() * Math.PI * 2
       };
     }
     const dots = Array.from({ length: targetInitial }, () => spawnDot(true));
-    return { kind: 'particle', zOrder: p.zOrder ?? (10000 + idx), spec: p, tex, atlases, colStart, colEnd, maxCount, rate, spawnAcc: 0, dots, spawnDot };
-  });
+    const childEmitters = (p.children || []).filter(c => c && c.particle).map((c, ci) => ({
+      type: c.type || 'static',
+      probability: c.probability ?? 1,
+      emitter: createParticleEmitter(c.particle, idx * 10 + ci + 1)
+    }));
+    for (const ce of childEmitters) {
+      if (ce.type !== 'static') ce.emitter.dots.length = 0;
+    }
+    return { kind: 'particle', zOrder: p.zOrder ?? (10000 + idx), spec: p, tex, atlases, colStart, colEnd, maxCount, rate, spawnAcc: 0, dots, spawnDot, childEmitters };
+  }
+  const emitters = (scene.particles || []).map((p, idx) => createParticleEmitter(p, idx));
 
   // Text-Objekte (mit SceneScript & exakter Z-Reihenfolge!)
   const runtimeTexts = (scene.texts || []).map((txt, idx) => {
@@ -4122,16 +4769,54 @@ public static partial class SceneWallpaper
   const renderQueue = [...runtimeLayers, ...emitters, ...runtimeTexts].sort((a, b) => a.zOrder - b.zOrder);
   const needsSceneFbo = useGl && (runtimeLayers.some(l => l.spec.isEffectLayer) || !!scene.bloom);
 
-  // Maus-Parallax
+  // Maus-Parallax & SceneScript Interaktive Cursor-Events (Hit-Testing auf Ebenen!)
   let tx = 0, ty = 0, cx = 0, cy = 0, mouseNx = 0.5, mouseNy = 0.5;
+  const hoveredLayers = new Set();
+  function hitTestScriptLayers(sx, sy) {
+    const hits = new Set();
+    for (const item of runtimeLayers) {
+      const b = item._lastBounds;
+      if (!b) continue;
+      if (sx >= b.x - b.w * 0.5 && sx <= b.x + b.w * 0.5 && sy >= b.y - b.h * 0.5 && sy <= b.y + b.h * 0.5)
+        hits.add(item.spec.id);
+    }
+    return hits;
+  }
+  function dispatchLayerCursor(hook, sx, sy, hits) {
+    const ev = { screenPosition: new Vec2(sx / Math.max(1, cw), 1 - sy / Math.max(1, ch)), worldPosition: scriptInput.cursorWorldPosition.copy() };
+    for (const sc of allCompiledScripts) {
+      if (sc.dead || !sc[hook]) continue;
+      if (!hits || !sc.layerObj || sc.layerObj.id == null || hits.has(sc.layerObj.id)) {
+        try { sc[hook](ev); } catch {}
+      }
+    }
+  }
   window.addEventListener('mousemove', e => {
     mouseNx = e.clientX / Math.max(1, cw);
     mouseNy = e.clientY / Math.max(1, ch);
     tx = (mouseNx - 0.5) * 2;
     ty = (mouseNy - 0.5) * 2;
+    if (allCompiledScripts.length > 0) {
+      const hits = hitTestScriptLayers(e.clientX, e.clientY);
+      const enterSet = new Set(), leaveSet = new Set();
+      for (const id of hits) if (!hoveredLayers.has(id)) { hoveredLayers.add(id); enterSet.add(id); }
+      for (const id of hoveredLayers) if (!hits.has(id)) { hoveredLayers.delete(id); leaveSet.add(id); }
+      if (enterSet.size) dispatchLayerCursor('cursorEnter', e.clientX, e.clientY, enterSet);
+      if (leaveSet.size) dispatchLayerCursor('cursorLeave', e.clientX, e.clientY, leaveSet);
+      dispatchLayerCursor('cursorMove', e.clientX, e.clientY, hits);
+    }
   });
-  window.addEventListener('mousedown', e => { if (e.button === 0) scriptInput.cursorLeftDown = true; });
-  window.addEventListener('mouseup', e => { if (e.button === 0) scriptInput.cursorLeftDown = false; });
+  window.addEventListener('mousedown', e => {
+    if (e.button === 0) scriptInput.cursorLeftDown = true;
+    if (allCompiledScripts.length > 0) dispatchLayerCursor('cursorDown', e.clientX, e.clientY, hitTestScriptLayers(e.clientX, e.clientY));
+  });
+  window.addEventListener('mouseup', e => {
+    if (e.button === 0) scriptInput.cursorLeftDown = false;
+    if (allCompiledScripts.length > 0) dispatchLayerCursor('cursorUp', e.clientX, e.clientY, hitTestScriptLayers(e.clientX, e.clientY));
+  });
+  window.addEventListener('click', e => {
+    if (allCompiledScripts.length > 0) dispatchLayerCursor('cursorClick', e.clientX, e.clientY, hitTestScriptLayers(e.clientX, e.clientY));
+  });
 
   function setGlBlend(mode) {
     gl.enable(gl.BLEND);
@@ -4256,6 +4941,7 @@ public static partial class SceneWallpaper
       gl.uniform4fv(glUniforms.uNewFx, fxPack.newFx);
       gl.uniform4fv(glUniforms.uNewFx2, fxPack.newFx2);
       gl.uniform4fv(glUniforms.uGlint, fxPack.glint);
+      gl.uniform4fv(glUniforms.uExtraFx2, fxPack.extraFx2 || [0,0,0,0]);
       gl.uniform3fv(glUniforms.uFxColor, fxPack.fxColor);
     } else {
       gl.uniform4f(glUniforms.uWaterWaves, 0,0,1,0);
@@ -4281,6 +4967,7 @@ public static partial class SceneWallpaper
       gl.uniform4f(glUniforms.uNewFx, 0,0,0,0);
       gl.uniform4f(glUniforms.uNewFx2, 0,0,0,0);
       gl.uniform4f(glUniforms.uGlint, 0,0.65,0,0);
+      gl.uniform4f(glUniforms.uExtraFx2, 0,0,0,0);
       gl.uniform3f(glUniforms.uFxColor, 1,1,1);
     }
 
@@ -4291,11 +4978,12 @@ public static partial class SceneWallpaper
     }
   }
 
-  function renderLayerGl(item, activeTex, uvInfo, screenX, screenY, drawW, drawH, rot, alpha, t, targetFbo, targetW, targetH, targetFlipY) {
+  function renderLayerGl(item, activeTex, uvInfo, screenX, screenY, drawW, drawH, rot, alpha, t, dt, targetFbo, targetW, targetH, targetFlipY, sceneBgTex) {
     const l = item.spec;
     const passes = item.fxPasses || [];
     const baseW = l.width || 1920, baseH = l.height || 1080;
     const pup = item.puppetRt;
+    const hasAnyCustom = passes.some(p => !!p.customRt);
     const bindTarget = () => {
       gl.bindFramebuffer(gl.FRAMEBUFFER, targetFbo);
       gl.viewport(0, 0, targetW, targetH);
@@ -4306,14 +4994,14 @@ public static partial class SceneWallpaper
       drawGlGeom(activeTex, null, null, null, l.isSolid, screenX, screenY, drawW, drawH, rot, item.tint, alpha, l.blend, uvInfo, null, t, cw, ch, targetFlipY, pup, baseW, baseH, null);
       return;
     }
-    if (passes.length === 1 && !pup) {
+    if (passes.length === 1 && !pup && !hasAnyCustom) {
       const p0 = passes[0];
       bindTarget();
       drawGlGeom(activeTex, p0.maskTex, p0.flowTex, p0.blendTex, l.isSolid, screenX, screenY, drawW, drawH, rot, item.tint, alpha, l.blend, uvInfo, p0.pack, t, cw, ch, targetFlipY, null, baseW, baseH, null);
       return;
     }
 
-    // Multi-Pass Ping-Pong FBO (bei Puppet zuerst geskinntes Mesh in FBO rendern, dann alle Effekt-Passes nacheinander!)
+    // Multi-Pass Ping-Pong FBO (unterstützt Puppet-Skinning, 1:1 Custom WE Shader Pipelines UND Built-in Fallback Passes!)
     const fbos = ensureFbos(Math.abs(drawW) * dpr, Math.abs(drawH) * dpr);
     let curTex = activeTex;
     let curUv = uvInfo;
@@ -4321,34 +5009,48 @@ public static partial class SceneWallpaper
     const unitUv = { arr: [0, 0, 1, 0, 0, 1, 1, 1], min: [0, 0], size: [1, 1] };
     let slotIdx = 0;
 
-    if (pup) {
+    if (pup || (hasAnyCustom && (curSolid || curUv !== unitUvFull))) {
       const dst = fbos.slots[slotIdx++ % 2];
       gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fbo);
       gl.viewport(0, 0, fbos.w, fbos.h);
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
-      drawGlGeom(curTex, null, null, null, false, fbos.w * 0.5, fbos.h * 0.5, fbos.w, fbos.h, 0, [1, 1, 1], 1.0, 'opaque', curUv, null, t, fbos.w, fbos.h, true, pup, baseW, baseH, null);
+      drawGlGeom(curTex, null, null, null, curSolid, fbos.w * 0.5, fbos.h * 0.5, fbos.w, fbos.h, 0, [1, 1, 1], 1.0, 'opaque', curUv, null, t, fbos.w, fbos.h, true, pup, baseW, baseH, null);
       curTex = dst.tex;
       curUv = unitUv;
       curSolid = false;
     }
 
-    for (let pi = 0; pi < passes.length - 1; pi++) {
+    for (let pi = 0; pi < passes.length; pi++) {
       const pass = passes[pi];
-      const dst = fbos.slots[slotIdx++ % 2];
-      gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fbo);
-      gl.viewport(0, 0, fbos.w, fbos.h);
-      gl.clearColor(0, 0, 0, 0);
-      gl.clear(gl.COLOR_BUFFER_BIT);
-      drawGlGeom(curTex, pass.maskTex, pass.flowTex, pass.blendTex, curSolid, fbos.w * 0.5, fbos.h * 0.5, fbos.w, fbos.h, 0, [1, 1, 1], 1.0, 'opaque', curUv, pass.pack, t, fbos.w, fbos.h, true, null, baseW, baseH, null);
-      curTex = dst.tex;
-      curUv = unitUv;
-      curSolid = false;
+      const isLast = pi === passes.length - 1;
+      if (pass.customRt) {
+        const dst = fbos.slots[slotIdx++ % 2];
+        runCustomPipeline(pass.customRt, curTex, dst.fbo, fbos.w, fbos.h, t, dt, sceneBgTex);
+        curTex = dst.tex;
+        curUv = unitUv;
+        curSolid = false;
+        if (isLast) {
+          bindTarget();
+          drawGlGeom(curTex, null, null, null, false, screenX, screenY, drawW, drawH, rot, item.tint, alpha, l.blend, unitUv, null, t, cw, ch, targetFlipY, null, baseW, baseH, null);
+        }
+        continue;
+      }
+      if (!isLast) {
+        const dst = fbos.slots[slotIdx++ % 2];
+        gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fbo);
+        gl.viewport(0, 0, fbos.w, fbos.h);
+        gl.clearColor(0, 0, 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        drawGlGeom(curTex, pass.maskTex, pass.flowTex, pass.blendTex, curSolid, fbos.w * 0.5, fbos.h * 0.5, fbos.w, fbos.h, 0, [1, 1, 1], 1.0, 'opaque', curUv, pass.pack, t, fbos.w, fbos.h, true, null, baseW, baseH, null);
+        curTex = dst.tex;
+        curUv = unitUv;
+        curSolid = false;
+      } else {
+        bindTarget();
+        drawGlGeom(curTex, pass.maskTex, pass.flowTex, pass.blendTex, curSolid, screenX, screenY, drawW, drawH, rot, item.tint, alpha, l.blend, curUv, pass.pack, t, cw, ch, targetFlipY, null, baseW, baseH, null);
+      }
     }
-
-    bindTarget();
-    const last = passes[passes.length - 1];
-    drawGlGeom(curTex, last.maskTex, last.flowTex, last.blendTex, curSolid, screenX, screenY, drawW, drawH, rot, item.tint, alpha, l.blend, curUv, last.pack, t, cw, ch, targetFlipY, null, baseW, baseH, null);
   }
 
   let lastTs = performance.now();
@@ -4358,8 +5060,8 @@ public static partial class SceneWallpaper
     const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
     lastTs = ts;
     const t = ts * 0.001;
-    if (drawModels) { try { drawModels(t); } catch (error) { console.warn(error); drawModels = null; } }
     worldCache.clear();
+    if (drawModels) { try { drawModels(t, mouseNx, mouseNy, audioSpectrum128); } catch (error) { console.warn(error); drawModels = null; } }
 
     const nowDate = new Date();
     scriptEngine.frametime = dt;
@@ -4445,13 +5147,13 @@ public static partial class SceneWallpaper
           gl.clear(gl.COLOR_BUFFER_BIT);
           // Erst bisherigen Hintergrund übernehmen, dann Effekt-Passes drauf anwenden
           drawGlGeom(srcTex, null, null, null, false, cw * 0.5, ch * 0.5, cw, ch, 0, [1, 1, 1], 1.0, 'opaque', unitUvFull, null, t, cw, ch, true, null, cw, ch, null);
-          renderLayerGl(item, srcTex, unitUvFull, cw * 0.5, ch * 0.5, cw, ch, 0, wt.alpha, t, dstFbo, curSceneFbo.w, curSceneFbo.h, true);
+          renderLayerGl(item, srcTex, unitUvFull, cw * 0.5, ch * 0.5, cw, ch, 0, wt.alpha, t, dt, dstFbo, curSceneFbo.w, curSceneFbo.h, true, srcTex);
           sceneSlot = nextSlot;
           curTargetFbo = curSceneFbo.slots[sceneSlot].fbo;
           continue;
         }
 
-        if (item.puppetRt) updatePuppetSkin(item.puppetRt, dt);
+        if (item.puppetRt) updatePuppetSkin(item.puppetRt, dt, mouseNx, mouseNy, t);
 
         let activeTex = null;
         let activeImg = null;
@@ -4504,9 +5206,13 @@ public static partial class SceneWallpaper
         const alignY = ax * rsin + ay * rcos;
         const screenX = offX + wt.x * coverScale + dx + alignX;
         const screenY = offY + (oh - wt.y) * coverScale + dy + alignY;
+        item._lastBounds = { x: screenX, y: screenY, w: Math.abs(drawW), h: Math.abs(drawH) };
+        const loRef = nodeIdLayerMap.get(l.id);
+        if (loRef && loRef.color) item.tint = [loRef.color.x, loRef.color.y, loRef.color.z];
 
         if (useGl) {
-          renderLayerGl(item, activeTex, uvInfo, screenX, screenY, drawW, drawH, rot, wt.alpha, t, curTargetFbo, curTargetW, curTargetH, curFlipY);
+          const bgTex = curSceneFbo ? curSceneFbo.slots[sceneSlot].tex : null;
+          renderLayerGl(item, activeTex, uvInfo, screenX, screenY, drawW, drawH, rot, wt.alpha, t, dt, curTargetFbo, curTargetW, curTargetH, curFlipY, bgTex);
         } else if (activeImg) {
           uiCtx.save();
           uiCtx.globalAlpha = Math.max(0, Math.min(1, wt.alpha));
@@ -4517,12 +5223,12 @@ public static partial class SceneWallpaper
           uiCtx.restore();
         }
       } else if (node.kind === 'particle') {
-        const em = node;
+        function updateAndDrawParticleEmitter(em, isChildEvent) {
         const p = em.spec;
         const pw = (p.id != null && nodeMap.has(p.id))
           ? getWorldTransform(p.id, t)
           : (p.parentId != null ? getWorldTransform(p.parentId, t) : { x: p.x, y: p.y, sx: 1, sy: 1, ang: 0, alpha: 1, vis: true });
-        if (!pw.vis || pw.alpha <= 0.005) continue;
+        if (!pw.vis || pw.alpha <= 0.005) return;
         const parAlpha = p.parentId != null ? getWorldTransform(p.parentId, t).alpha : 1;
         const baseX = (p.id != null && nodeMap.has(p.id)) ? pw.x : (p.parentId != null ? pw.x + p.x : p.x);
         const baseY = (p.id != null && nodeMap.has(p.id)) ? pw.y : (p.parentId != null ? pw.y + p.y : p.y);
@@ -4535,13 +5241,21 @@ public static partial class SceneWallpaper
         const gyW = (p.gravityY ?? 0) * speedMul;
         const gx = (gxW * pCa + gyW * pSa) / psx;
         const gy = (-gxW * pSa + gyW * pCa) / psy;
+        const mouseWorldX = mouseNx * ow - baseX;
+        const mouseWorldY = (1 - mouseNy) * oh - baseY;
 
-        // Rate-gesteuertes Nachspawnen bis maxCount
-        if (em.rate > 0 && em.dots.length < em.maxCount) {
-          em.spawnAcc += em.rate * dt;
+        // Rate-gesteuertes Nachspawnen bis maxCount (+ Audio-Emission & Maus-ControlPoint!)
+        if (!isChildEvent && em.rate > 0 && em.dots.length < em.maxCount) {
+          const audioMul = (p.audioEmitMult ?? 0) > 0 ? (0.15 + Math.pow(audioBass, p.audioEmitMult) * 4.0) : 1.0;
+          em.spawnAcc += em.rate * audioMul * dt;
           while (em.spawnAcc >= 1 && em.dots.length < em.maxCount) {
             em.spawnAcc -= 1;
-            em.dots.push(em.spawnDot(false));
+            const dot = p.emitFollowMouse ? em.spawnDot(false, mouseWorldX, mouseWorldY) : em.spawnDot(false);
+            em.dots.push(dot);
+            for (const ce of (em.childEmitters || [])) {
+              if (ce.type === 'eventspawn' && Math.random() <= ce.probability && ce.emitter.dots.length < ce.emitter.maxCount)
+                ce.emitter.dots.push(ce.emitter.spawnDot(false, dot.x, dot.y));
+            }
           }
         }
 
@@ -4550,18 +5264,19 @@ public static partial class SceneWallpaper
           gl.viewport(0, 0, curTargetW, curTargetH);
         }
 
-        const mouseWorldX = mouseNx * ow - baseX;
-        const mouseWorldY = (1 - mouseNy) * oh - baseY;
-
+        const ropePts = p.ropeMode ? [] : null;
         for (let i = em.dots.length - 1; i >= 0; i--) {
           const d = em.dots[i];
           d.age += dt;
           if (d.age >= d.life) {
-            if (em.rate > 0) {
-              em.dots.splice(i, 1);
-            } else {
-              em.dots[i] = em.spawnDot(false);
+            for (const ce of (em.childEmitters || [])) {
+              if (ce.type === 'eventdeath' && Math.random() <= ce.probability) {
+                for (let k = 0; k < Math.min(8, Math.max(1, ce.emitter.spec.instantaneous || 3)); k++)
+                  if (ce.emitter.dots.length < ce.emitter.maxCount) ce.emitter.dots.push(ce.emitter.spawnDot(false, d.x, d.y));
+              }
             }
+            if (isChildEvent || em.rate > 0) em.dots.splice(i, 1);
+            else em.dots[i] = p.emitFollowMouse ? em.spawnDot(false, mouseWorldX, mouseWorldY) : em.spawnDot(false);
             continue;
           }
           const dragMul = (p.drag ?? 0) > 0 ? Math.max(0.05, 1 - p.drag * dt) : 1;
@@ -4595,8 +5310,44 @@ public static partial class SceneWallpaper
               d.vy += (ady / ad) * p.attractStrength * af * dt;
             }
           }
+          if (Math.abs(p.forceStrength ?? 0) > 0.1) {
+            if (p.forceMouse) {
+              const fdx = d.x - mouseWorldX, fdy = d.y - mouseWorldY, fd = Math.hypot(fdx, fdy) || 1;
+              if (fd < 380) { d.vx += (fdx / fd) * p.forceStrength * (1 - fd / 380) * dt; d.vy += (fdy / fd) * p.forceStrength * (1 - fd / 380) * dt; }
+            } else {
+              d.vx += (p.forceDirX ?? 0) * p.forceStrength * dt;
+              d.vy += (p.forceDirY ?? 1) * p.forceStrength * dt;
+            }
+          }
+          if ((p.boidsStrength ?? 0) > 0 && em.dots.length < 180) {
+            const br2 = (p.boidsRadius ?? 60) ** 2;
+            for (let j = Math.max(0, i - 12); j < Math.min(em.dots.length, i + 12); j++) {
+              if (j === i) continue;
+              const o = em.dots[j], bdx = d.x - o.x, bdy = d.y - o.y, d2 = bdx * bdx + bdy * bdy;
+              if (d2 > 1 && d2 < br2) { const inv = 1 / Math.sqrt(d2); d.vx += bdx * inv * p.boidsStrength * dt; d.vy += bdy * inv * p.boidsStrength * dt; }
+            }
+          }
+          if ((p.capVelocity ?? 0) > 0) {
+            const sp = Math.hypot(d.vx, d.vy);
+            if (sp > p.capVelocity) { const s = p.capVelocity / sp; d.vx *= s; d.vy *= s; }
+          }
           d.x += d.vx * dt;
           d.y += d.vy * dt;
+          if (p.collisionPlaneY != null && baseY + d.y < p.collisionPlaneY) {
+            d.y = p.collisionPlaneY - baseY;
+            d.vy = Math.abs(d.vy) * (p.collisionBounce ?? 0.6);
+          }
+          if (p.collisionBounds) {
+            const bnc = p.collisionBounce ?? 0.6;
+            if (baseX + d.x < 0) { d.x = -baseX; d.vx = Math.abs(d.vx) * bnc; }
+            else if (baseX + d.x > ow) { d.x = ow - baseX; d.vx = -Math.abs(d.vx) * bnc; }
+            if (baseY + d.y < 0) { d.y = -baseY; d.vy = Math.abs(d.vy) * bnc; }
+            else if (baseY + d.y > oh) { d.y = oh - baseY; d.vy = -Math.abs(d.vy) * bnc; }
+          }
+          for (const ce of (em.childEmitters || [])) {
+            if (ce.type === 'eventfollow' && Math.random() < Math.min(1, (ce.emitter.rate || 8) * dt * ce.probability) && ce.emitter.dots.length < ce.emitter.maxCount)
+              ce.emitter.dots.push(ce.emitter.spawnDot(false, d.x, d.y));
+          }
           const angDragMul = (p.angDrag ?? 0) > 0 ? Math.max(0.05, 1 - p.angDrag * dt) : 1;
           d.angVel *= angDragMul; d.angVelX *= angDragMul; d.angVelY *= angDragMul;
           d.rot += d.angVel * dt;
@@ -4640,9 +5391,6 @@ public static partial class SceneWallpaper
           const wyPos = baseY + (pxLoc * pSa + pyLoc * pCa);
           const sxPos = offX + wxPos * coverScale - cx * pAmt * (p.parallaxX ?? 0.8);
           const syPos = offY + (oh - wyPos) * coverScale - cy * pAmt * (p.parallaxY ?? 0.8);
-          const bound = Math.max(drawW, drawH) * 2;
-          if (sxPos < -bound || sxPos > cw + bound || syPos < -bound || syPos > ch + bound) continue;
-
           const a = Math.max(0, Math.min(1, d.alpha * fade * (p.layerAlpha ?? 1) * parAlpha));
           if (a <= 0.005) continue;
 
@@ -4653,6 +5401,14 @@ public static partial class SceneWallpaper
           }
           const br = p.brightness ?? 1;
           const tintCol = br !== 1 ? [col[0] * br, col[1] * br, col[2] * br] : col;
+
+          if (ropePts) {
+            ropePts.push({ x: sxPos, y: syPos, w: drawW, a, col: tintCol });
+            continue;
+          }
+
+          const bound = Math.max(drawW, drawH) * 2;
+          if (sxPos < -bound || sxPos > cw + bound || syPos < -bound || syPos > ch + bound) continue;
 
           let pTex = em.tex;
           let pUv = unitUvFull;
@@ -4686,6 +5442,24 @@ public static partial class SceneWallpaper
             uiCtx.restore();
           }
         }
+        if (ropePts && ropePts.length >= 2) {
+          uiCtx.save();
+          uiCtx.globalCompositeOperation = p.blend === 'normal' ? 'source-over' : 'lighter';
+          uiCtx.lineCap = 'round'; uiCtx.lineJoin = 'round';
+          for (let ri = 1; ri < ropePts.length; ri++) {
+            const r0 = ropePts[ri - 1], r1 = ropePts[ri];
+            uiCtx.globalAlpha = (r0.a + r1.a) * 0.5;
+            uiCtx.lineWidth = Math.max(1, (r0.w + r1.w) * 0.25);
+            uiCtx.strokeStyle = `rgb(${Math.min(255, Math.round(r1.col[0]*255))},${Math.min(255, Math.round(r1.col[1]*255))},${Math.min(255, Math.round(r1.col[2]*255))})`;
+            uiCtx.beginPath(); uiCtx.moveTo(r0.x, r0.y); uiCtx.lineTo(r1.x, r1.y); uiCtx.stroke();
+          }
+          uiCtx.restore();
+        }
+        for (const ce of (em.childEmitters || [])) {
+          updateAndDrawParticleEmitter(ce.emitter, ce.type !== 'static');
+        }
+        }
+        updateAndDrawParticleEmitter(node, false);
       } else if (node.kind === 'text') {
         const txt = node.spec;
         const wt = nodeMap.has(txt.id) ? getWorldTransform(txt.id, t) : { x: txt.x, y: txt.y, sx: 1, sy: 1, ang: 0, alpha: txt.alpha ?? 1, vis: true };
@@ -4699,7 +5473,8 @@ public static partial class SceneWallpaper
         uiCtx.globalAlpha = Math.max(0, Math.min(1, wt.alpha));
         const pxScale = Math.max(0.1, (Math.abs(wt.sx || 1) + Math.abs(wt.sy || 1)) * 0.5);
         const fz = Math.round((txt.fontSize || 42) * pxScale * coverScale);
-        uiCtx.font = `600 ${fz}px "Segoe UI", sans-serif`;
+        const fam = txt.fontFamily ? `'${txt.fontFamily}', "Segoe UI", sans-serif` : '"Segoe UI", sans-serif';
+        uiCtx.font = `600 ${fz}px ${fam}`;
         uiCtx.textAlign = txt.alignment === 'left' ? 'left' : (txt.alignment === 'right' ? 'right' : 'center');
         uiCtx.textBaseline = 'middle';
         const dx = -cx * pAmt * (txt.parallaxX ?? 1.0);
@@ -4736,12 +5511,27 @@ public static partial class SceneWallpaper
           uiCtx.fillStyle = txt.backgroundColor;
           uiCtx.fillRect(bx, vOff - boxH * 0.5, boxW, boxH);
         }
+        if (txt.dropShadow) {
+          uiCtx.shadowColor = 'rgba(0,0,0,0.65)';
+          uiCtx.shadowBlur = Math.max(3, fz * 0.12);
+          uiCtx.shadowOffsetX = Math.max(1, fz * 0.04);
+          uiCtx.shadowOffsetY = Math.max(1, fz * 0.06);
+        }
         uiCtx.fillStyle = txt.color || '#ffffff';
         const yStart = vOff - ((lines.length - 1) * lh) * 0.5;
-        for (let li = 0; li < lines.length; li++) uiCtx.fillText(lines[li], 0, yStart + li * lh);
+        for (let li = 0; li < lines.length; li++) {
+          if (txt.outlineColor && (txt.outlineSize || 0) > 0) {
+            uiCtx.strokeStyle = txt.outlineColor;
+            uiCtx.lineWidth = txt.outlineSize * coverScale * 2;
+            uiCtx.lineJoin = 'round';
+            uiCtx.strokeText(lines[li], 0, yStart + li * lh);
+          }
+          uiCtx.fillText(lines[li], 0, yStart + li * lh);
+        }
         uiCtx.restore();
       }
     }
+    lastMouseNx = mouseNx; lastMouseNy = mouseNy;
 
     // Scene-FBO final auf den Bildschirm blitten (inkl. optionalem globalem Bloom!)
     if (useGl && curSceneFbo) {
@@ -4765,6 +5555,8 @@ public static partial class SceneWallpaper
 </html>
 """;
         return template
+            .Replace("__FONT_FACES__", fontCss.ToString())
+            .Replace("__WE_SHADER_TRANSPILER__", WeShaderTranspilerJs)
             .Replace("__MODEL_RENDERER__", ModelRenderer)
             .Replace("__TITLE__", safeTitle)
             .Replace("__CLEAR__", data.ClearColor)
@@ -5233,7 +6025,9 @@ public static partial class SceneWallpaper
             int finalW = hasSprites ? (outW > 0 ? outW : atlasW) : (imgWidth > 0 && imgWidth <= atlasW ? imgWidth : atlasW);
             int finalH = hasSprites ? (outH > 0 ? outH : atlasH) : (imgHeight > 0 && imgHeight <= atlasH ? imgHeight : atlasH);
 
-            return new DecodedTex(atlasFiles[0], finalW, finalH, atlasW, atlasH, IsVideo: false, frames, atlasFiles.Count > 1 ? atlasFiles : null);
+            bool clampUvs = (flags & TexFlagClampUVs) != 0;
+            bool nearest = (flags & TexFlagNoInterpolation) != 0;
+            return new DecodedTex(atlasFiles[0], finalW, finalH, atlasW, atlasH, IsVideo: false, frames, atlasFiles.Count > 1 ? atlasFiles : null, clampUvs, nearest);
         }
         catch
         {
@@ -5336,6 +6130,12 @@ public static partial class SceneWallpaper
             8 => DecodeRg88(payload, mipW, mipH, rg88Mode),
             9 => DecodeR8(payload, mipW, mipH),
             10 => DecodeRgba16F(payload, mipW, mipH),
+            11 => DecodeR16F(payload, mipW, mipH),
+            12 => DecodeRg16F(payload, mipW, mipH, rg88Mode),
+            13 => DecodeRgba32F(payload, mipW, mipH),
+            14 => DecodeBc7(payload, mipW, mipH),
+            15 => DecodeBc4(payload, mipW, mipH),
+            16 => DecodeBc5(payload, mipW, mipH, rg88Mode),
             _ => null
         };
         if (rgba == null) return null;
@@ -5444,13 +6244,21 @@ public static partial class SceneWallpaper
                 Buffer.BlockCopy(dds, 148, body, 0, body.Length);
                 rgba = dxgi switch
                 {
+                    2 or 3 => DecodeRgba32F(body, w, h),
+                    10 => DecodeRgba16F(body, w, h),
+                    34 => DecodeRg16F(body, w, h, rg88Mode),
+                    49 or 50 => DecodeRg88(body, w, h, rg88Mode),
+                    54 => DecodeR16F(body, w, h),
+                    61 or 62 => DecodeR8(body, w, h),
                     70 or 71 or 72 => DecodeDxt1(body, w, h),
                     73 or 74 or 75 => DecodeDxt3(body, w, h),
                     76 or 77 or 78 => DecodeDxt5(body, w, h),
-                    49 or 50 => DecodeRg88(body, w, h, rg88Mode),
-                    61 or 62 => DecodeR8(body, w, h),
-                    10 => DecodeRgba16F(body, w, h),
+                    79 or 80 or 81 => DecodeBc4(body, w, h),
+                    82 or 83 or 84 => DecodeBc5(body, w, h, rg88Mode),
                     87 or 88 => SwapBgraToRgba(body, w, h),
+                    94 or 95 => DecodeBc6h(body, w, h, signed: false),
+                    96 => DecodeBc6h(body, w, h, signed: true),
+                    97 or 98 or 99 => DecodeBc7(body, w, h),
                     27 or 28 or 29 when body.Length >= w * h * 4 => body,
                     _ => null
                 };
@@ -5464,6 +6272,8 @@ public static partial class SceneWallpaper
                     "DXT1" => DecodeDxt1(body, w, h),
                     "DXT3" => DecodeDxt3(body, w, h),
                     "DXT5" => DecodeDxt5(body, w, h),
+                    "ATI1" or "BC4U" or "BC4S" => DecodeBc4(body, w, h),
+                    "ATI2" or "BC5U" or "BC5S" => DecodeBc5(body, w, h, rg88Mode),
                     _ when rgbBits == 24 && body.Length >= w * h * 3 => DecodeRgb24(body, w, h, bgr: rMask == 0x00FF0000 || rMask == 0),
                     _ when body.Length >= w * h * 4 => rMask == 0x00FF0000 ? SwapBgraToRgba(body, w, h) : body,
                     _ => null

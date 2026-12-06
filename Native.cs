@@ -13,7 +13,7 @@ internal static class Native
     public static readonly IntPtr HWND_BOTTOM = new(1);
     public const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOZORDER = 0x4, SWP_NOACTIVATE = 0x10, SWP_NOOWNERZORDER = 0x200, SWP_NOSENDCHANGING = 0x0400, SWP_ASYNCWINDOWPOS = 0x4000;
     public const int GWL_EXSTYLE = -20, GWL_STYLE = -16;
-    public const int WS_EX_TOOLWINDOW = 0x80, WS_EX_NOACTIVATE = 0x08000000, WS_EX_LAYERED = 0x80000, WS_EX_TRANSPARENT = 0x20, WS_EX_TOPMOST = 0x08;
+    public const int WS_EX_TOOLWINDOW = 0x80, WS_EX_NOACTIVATE = 0x08000000, WS_EX_LAYERED = 0x80000, WS_EX_TRANSPARENT = 0x20, WS_EX_TOPMOST = 0x08, WS_EX_APPWINDOW = 0x00040000;
     public const int WS_CHILD = 0x40000000, WS_POPUP = unchecked((int)0x80000000);
     public const int WS_CAPTION = 0x00C00000, WS_SYSMENU = 0x00080000, WS_THICKFRAME = 0x00040000, WS_MINIMIZEBOX = 0x00020000, WS_MAXIMIZEBOX = 0x00010000;
     public const int SW_SHOW = 5, SW_RESTORE = 9;
@@ -183,6 +183,87 @@ internal static class Native
 
     [DllImport("user32.dll", SetLastError = true)]
     public static extern uint SendInput(uint count, INPUT[] inputs, int size);
+
+    // ---------- Maus-Hook & Desktop-Hit-Test (für interaktive Web-/Scene-/App-Games) ----------
+    public const int WH_MOUSE_LL = 14, WH_KEYBOARD_LL = 13;
+    public const int WM_KEYDOWN = 0x0100, WM_KEYUP = 0x0101;
+    public const int WM_MOUSEMOVE = 0x0200, WM_LBUTTONDOWN = 0x0201, WM_LBUTTONUP = 0x0202,
+        WM_RBUTTONDOWN = 0x0204, WM_RBUTTONUP = 0x0205, WM_MBUTTONDOWN = 0x0207, WM_MBUTTONUP = 0x0208,
+        WM_MOUSEWHEEL = 0x020A, WM_ACTIVATEAPP = 0x001C;
+
+    /// <summary>True, wenn aktuell der leere Windows-Desktop (Progman/WorkerW) oder unser Wallpaper-Fenster im Vordergrund ist (keine App aktiv).</summary>
+    public static bool IsDesktopForeground(IntPtr ownWallpaperHwnd)
+    {
+        try
+        {
+            var fg = GetForegroundWindow();
+            if (fg == IntPtr.Zero) return true;
+            if (ownWallpaperHwnd != IntPtr.Zero && fg == ownWallpaperHwnd) return true;
+            var sb = new System.Text.StringBuilder(64);
+            GetClassName(fg, sb, sb.Capacity);
+            return sb.ToString() is "Progman" or "WorkerW" or "SHELLDLL_DefView" or "SysListView32";
+        }
+        catch { return false; }
+    }
+
+    public delegate IntPtr LowLevelMouseProc(int nCode, IntPtr wParam, IntPtr lParam);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MSLLHOOKSTRUCT { public POINT pt; public uint mouseData, flags, time; public IntPtr dwExtraInfo; }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern IntPtr SetWindowsHookEx(int idHook, LowLevelMouseProc proc, IntPtr hMod, uint threadId);
+    [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT pt);
+    [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr hWnd, uint gaFlags);
+
+    /// <summary>True, wenn der Punkt (x,y) direkt über dem Windows-Desktop oder unserem eigenen Wallpaper-Fenster liegt (kein App-Fenster/Widget darüber).</summary>
+    public static bool IsPointOverDesktop(int x, int y, IntPtr ownWallpaperHwnd)
+    {
+        try
+        {
+            var h = WindowFromPoint(new POINT { x = x, y = y });
+            if (h == IntPtr.Zero) return false;
+            if (ownWallpaperHwnd != IntPtr.Zero && (h == ownWallpaperHwnd || GetAncestor(h, 2 /* GA_ROOT */) == ownWallpaperHwnd))
+                return true;
+            var root = GetAncestor(h, 2 /* GA_ROOT */);
+            var sb = new System.Text.StringBuilder(64);
+            GetClassName(h, sb, sb.Capacity);
+            string cls = sb.ToString();
+            if (cls is "Progman" or "WorkerW" or "SHELLDLL_DefView" or "SysListView32") return true;
+            if (root != IntPtr.Zero && root != h)
+            {
+                sb.Clear();
+                GetClassName(root, sb, sb.Capacity);
+                string rcls = sb.ToString();
+                if (rcls is "Progman" or "WorkerW") return true;
+            }
+            return false;
+        }
+        catch { return false; }
+    }
+
+    // ---------- Prozess-Suspend/Resume (echte GPU/CPU-Pause für App-/Game-Wallpaper) ----------
+    [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+    [DllImport("ntdll.dll")] static extern int NtSuspendProcess(IntPtr handle);
+    [DllImport("ntdll.dll")] static extern int NtResumeProcess(IntPtr handle);
+
+    public static void SetProcessTreeSuspended(uint rootPid, bool suspend)
+    {
+        if (rootPid == 0 || rootPid == (uint)Environment.ProcessId) return;
+        foreach (var pid in GetProcessTreePids(rootPid))
+        {
+            if (pid == 0 || pid == (uint)Environment.ProcessId) continue;
+            var h = OpenProcess(0x0800 /* PROCESS_SUSPEND_RESUME */, false, pid);
+            if (h == IntPtr.Zero) continue;
+            try
+            {
+                if (suspend) NtSuspendProcess(h);
+                else NtResumeProcess(h);
+            }
+            catch { }
+            finally { CloseHandle(h); }
+        }
+    }
 
     // ---------- Desktop-Ebene ----------
     [StructLayout(LayoutKind.Sequential)]

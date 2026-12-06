@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -66,6 +67,11 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
     string? _loadedTarget;
     DateTime _loadedWriteUtc;
     uint _browserPid;
+    IntPtr _mouseHook;
+    Native.LowLevelMouseProc? _mouseProc;
+    IntPtr _keyHook;
+    Native.LowLevelKeyboardProc? _keyProc;
+    DateTime _lastLeftClickUtc = DateTime.MinValue;
     GlobalSystemMediaTransportControlsSessionManager? _mediaMgr;
     GlobalSystemMediaTransportControlsSession? _mediaSession;
     string _lastMediaTrackKey = "";
@@ -101,6 +107,7 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
             Native.PlaceOn(this, Native.PrimaryScreenBounds(), topmost: false);
             DesktopLayer.LockZOrder(this, noActivate: true);
             DesktopLayer.Attach(this, bottom: true, embed: DesktopLayer.CanEmbed);
+            InstallMouseHook();
         };
         Loaded += (_, _) =>
         {
@@ -113,6 +120,7 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
         Microsoft.Win32.SystemEvents.PowerModeChanged += OnPower;
         Closed += (_, _) =>
         {
+            UninstallMouseHook();
             _bridgeTimer.Stop();
             if (_audioStartedByMe)
             {
@@ -325,11 +333,42 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
                   window.__feCursor = { nx, ny, x, y };
                   try {
                     const ev = new MouseEvent('mousemove', { clientX: x, clientY: y, screenX: x, screenY: y, bubbles: true });
+                    const pev = typeof PointerEvent === 'function'
+                      ? new PointerEvent('pointermove', { clientX: x, clientY: y, screenX: x, screenY: y, bubbles: true, pointerId: 1, pointerType: 'mouse' })
+                      : null;
                     const el = document.elementFromPoint ? document.elementFromPoint(x, y) : null;
-                    if (el && el.dispatchEvent) el.dispatchEvent(ev);
-                    else document.dispatchEvent(ev);
+                    if (el && el.dispatchEvent) { el.dispatchEvent(ev); if (pev) el.dispatchEvent(pev); }
+                    else { document.dispatchEvent(ev); if (pev) document.dispatchEvent(pev); }
                     window.dispatchEvent(ev);
                   } catch (e) {}
+                };
+                window.__feMouseEvent = function(type, btn, x, y, deltaY) {
+                  try {
+                    const el = (document.elementFromPoint && document.elementFromPoint(x, y)) || document.body || document;
+                    if (type === 'wheel') {
+                      const wev = new WheelEvent('wheel', { clientX: x, clientY: y, deltaY: deltaY || 0, bubbles: true, cancelable: true });
+                      el.dispatchEvent(wev);
+                      window.dispatchEvent(wev);
+                      return;
+                    }
+                    const init = { clientX: x, clientY: y, screenX: x, screenY: y, button: btn || 0, buttons: type === 'mousedown' ? (btn === 2 ? 2 : 1) : 0, bubbles: true, cancelable: true };
+                    if (typeof PointerEvent === 'function' && (type === 'mousedown' || type === 'mouseup')) {
+                      el.dispatchEvent(new PointerEvent(type === 'mousedown' ? 'pointerdown' : 'pointerup', Object.assign({ pointerId: 1, pointerType: 'mouse' }, init)));
+                    }
+                    const ev = new MouseEvent(type, init);
+                    el.dispatchEvent(ev);
+                    window.dispatchEvent(ev);
+                  } catch (e) {}
+                };
+                window.__feKeyEvent = function(type, key, code, keyCode) {
+                  try {
+                    const ev = new KeyboardEvent(type, { key, code, keyCode, which: keyCode, bubbles: true, cancelable: true });
+                    document.dispatchEvent(ev);
+                    window.dispatchEvent(ev);
+                  } catch (e) {}
+                };
+                window.wallpaperPluginListener = {
+                  onPluginLoaded() {}
                 };
                 window.__fePushAudio = function(arr) {
                   for (const cb of window.__feAudioCbs) {
@@ -439,6 +478,132 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
             _web.CoreWebView2.IsMuted = _muted;
             _ = ApplyAudioJsAsync();
         }
+    }
+
+    /// <summary>Überträgt geänderte Wallpaper-Engine-Benutzereigenschaften live an das laufende Web-/Scene-Wallpaper.</summary>
+    public void ApplyUserPropertiesOverride(string? target)
+    {
+        if (!_ready || _web.CoreWebView2 == null) return;
+        _ = PushProjectPropertiesAsync(target ?? _loadedTarget);
+    }
+
+    void InstallMouseHook()
+    {
+        if (_mouseHook == IntPtr.Zero)
+        {
+            _mouseProc = OnLowLevelMouse;
+            _mouseHook = Native.SetWindowsHookEx(Native.WH_MOUSE_LL, _mouseProc, Native.GetModuleHandle(null), 0);
+        }
+        if (_keyHook == IntPtr.Zero)
+        {
+            _keyProc = OnLowLevelKey;
+            _keyHook = Native.SetWindowsHookEx(Native.WH_KEYBOARD_LL, _keyProc, Native.GetModuleHandle(null), 0);
+        }
+    }
+
+    void UninstallMouseHook()
+    {
+        if (_mouseHook != IntPtr.Zero)
+        {
+            Native.UnhookWindowsHookEx(_mouseHook);
+            _mouseHook = IntPtr.Zero;
+        }
+        _mouseProc = null;
+        if (_keyHook != IntPtr.Zero)
+        {
+            Native.UnhookWindowsHookEx(_keyHook);
+            _keyHook = IntPtr.Zero;
+        }
+        _keyProc = null;
+    }
+
+    IntPtr OnLowLevelKey(int nCode, IntPtr wParam, IntPtr lParam)
+    {
+        if (nCode >= 0 && _ready && !_suspended && !DesktopLayer.Covered && _web.CoreWebView2 != null)
+        {
+            int msg = wParam.ToInt32();
+            if (msg is Native.WM_KEYDOWN or Native.WM_KEYUP)
+            {
+                try
+                {
+                    var hostHwnd = Native.Handle(this);
+                    if (Native.IsDesktopForeground(hostHwnd))
+                    {
+                        var kb = Marshal.PtrToStructure<Native.KBDLLHOOKSTRUCT>(lParam);
+                        (string Key, string Code, int Vk) mapped = kb.vkCode switch
+                        {
+                            0x20 => (" ", "Space", 32),
+                            0x26 => ("ArrowUp", "ArrowUp", 38),
+                            0x28 => ("ArrowDown", "ArrowDown", 40),
+                            0x25 => ("ArrowLeft", "ArrowLeft", 37),
+                            0x27 => ("ArrowRight", "ArrowRight", 39),
+                            0x57 => ("w", "KeyW", 87),
+                            0x41 => ("a", "KeyA", 65),
+                            0x53 => ("s", "KeyS", 83),
+                            0x44 => ("d", "KeyD", 68),
+                            0x0D => ("Enter", "Enter", 13),
+                            0x52 => ("r", "KeyR", 82),
+                            _ => default((string Key, string Code, int Vk))
+                        };
+                        if (!string.IsNullOrEmpty(mapped.Code))
+                        {
+                            string evType = msg == Native.WM_KEYDOWN ? "keydown" : "keyup";
+                            string js = $"window.__feKeyEvent&&window.__feKeyEvent('{evType}',{JsonSerializer.Serialize(mapped.Key)},'{mapped.Code}',{mapped.Vk});";
+                            Dispatcher.BeginInvoke(() => { try { _ = _web.CoreWebView2?.ExecuteScriptAsync(js); } catch { } });
+                        }
+                    }
+                }
+                catch { }
+            }
+        }
+        return Native.CallNextHookEx(_keyHook, nCode, wParam, lParam);
+    }
+
+    IntPtr OnLowLevelMouse(int nCode, IntPtr wParam, IntPtr lParam)
+    {
+        if (nCode >= 0 && _ready && !_suspended && !DesktopLayer.Covered && _web.CoreWebView2 != null)
+        {
+            int msg = wParam.ToInt32();
+            if (msg is Native.WM_LBUTTONDOWN or Native.WM_LBUTTONUP or Native.WM_RBUTTONDOWN or Native.WM_RBUTTONUP
+                or Native.WM_MBUTTONDOWN or Native.WM_MBUTTONUP or Native.WM_MOUSEWHEEL)
+            {
+                try
+                {
+                    var info = Marshal.PtrToStructure<Native.MSLLHOOKSTRUCT>(lParam);
+                    var hostHwnd = Native.Handle(this);
+                    if (Native.IsPointOverDesktop(info.pt.x, info.pt.y, hostHwnd))
+                    {
+                        var scr = Native.PrimaryScreenBounds();
+                        int lx = Math.Clamp(info.pt.x - scr.Left, 0, scr.Width);
+                        int ly = Math.Clamp(info.pt.y - scr.Top, 0, scr.Height);
+                        string? js = null;
+                        if (msg == Native.WM_LBUTTONDOWN) js = $"window.__feMouseEvent&&window.__feMouseEvent('mousedown',0,{lx},{ly},0);";
+                        else if (msg == Native.WM_LBUTTONUP)
+                        {
+                            var now = DateTime.UtcNow;
+                            bool dbl = (now - _lastLeftClickUtc).TotalMilliseconds < 360;
+                            _lastLeftClickUtc = now;
+                            js = $"window.__feMouseEvent&&(window.__feMouseEvent('mouseup',0,{lx},{ly},0),window.__feMouseEvent('click',0,{lx},{ly},0)"
+                                 + (dbl ? $",window.__feMouseEvent('dblclick',0,{lx},{ly},0)" : "") + ");";
+                        }
+                        else if (msg == Native.WM_RBUTTONDOWN) js = $"window.__feMouseEvent&&window.__feMouseEvent('mousedown',2,{lx},{ly},0);";
+                        else if (msg == Native.WM_RBUTTONUP) js = $"window.__feMouseEvent&&window.__feMouseEvent('mouseup',2,{lx},{ly},0);";
+                        else if (msg == Native.WM_MBUTTONDOWN) js = $"window.__feMouseEvent&&window.__feMouseEvent('mousedown',1,{lx},{ly},0);";
+                        else if (msg == Native.WM_MBUTTONUP) js = $"window.__feMouseEvent&&window.__feMouseEvent('mouseup',1,{lx},{ly},0);";
+                        else if (msg == Native.WM_MOUSEWHEEL)
+                        {
+                            short wheelDelta = unchecked((short)((info.mouseData >> 16) & 0xFFFF));
+                            int dy = wheelDelta > 0 ? -120 : 120;
+                            js = $"window.__feMouseEvent&&window.__feMouseEvent('wheel',0,{lx},{ly},{dy});";
+                        }
+                        if (js != null)
+                            Dispatcher.BeginInvoke(() => { try { _ = _web.CoreWebView2?.ExecuteScriptAsync(js); } catch { } });
+                    }
+                }
+                catch { }
+            }
+        }
+        return Native.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
     }
 
     static string VirtualHostForDir(string dir)

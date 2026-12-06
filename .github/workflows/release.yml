@@ -60,15 +60,16 @@ jobs:
         run: |
           SETUP_EXE="setup-out/FancyEngine-Setup-${VER}.exe"
           cat <<'EOF' > release-notes.md
-          ## FancyEngine v0.6.11
+          ## FancyEngine v0.6.12
 
-          ### Neu: 3D-Wallpapers mit Projekt-Shadern, Licht, Kamerafahrten & Audioreaktion (PR #3, `ConverterVersion = 11`)
-          - **Projekt-Shader für 3D-Modelle:** Lädt `.vert`/`.frag`-Materialshader mit bis zu 8 Texturslots und `usershadervalues`-Uniforms über die neue Shader-Brücke in `ModelEnvironment.cs` und `SceneModels.cs`.
-          - **Licht & Kamerafahrten:** Unterstützt `ambientcolor`, `skylightcolor`, bis zu 4 Punktlichter (`point`) sowie animierte Kamerapfade (`camera.paths`) direkt im 3D-Renderer.
-          - **Audioreaktive 3D-Uniforms & Auto-Reimport:** Übergibt 16-Band-Audio-Spektrum (`g_AudioSpectrum16Left`/`Right`) aus der WebView2-Audiobrücke an 3D-Shader und aktualisiert bestehende Scene-Wallpapers automatisch über `HasModelRendererUpdate`.
+          ### Neu: Vollständige 1:1 Wallpaper-Engine-Parität (`ConverterVersion = 12`) & Standard-Beispiel-Wallpaper
+          - **Alle WE-Typen & 1:1-Shader:** Einheitlicher WE-GLSL → WebGL2 Transpiler mit `#include`-Präprozessor (alle 32 `ApplyBlending`-Modi & PBR-Helfer), Multi-Pass-FBO-Effekte (`fbos`/`target`/`bind`), BC7/BC4/BC5/BC6H/HDR-Texturdecoder, Custom-Fonts und Standalone-Konvertierung (auch für Apps/Games bis 4 GB).
+          - **3D, Partikel, Puppet-Physik & SceneScript:** `MDLV0004`–`MDLV0027` inkl. 3D-Skelett-Animation (`g_Bones[64]`), 3D-Hierarchie, Punkt-/Richtungs-/Spot-Lichter, Kamera-FOV & Catmull-Rom-Pfade, Knochen-Federphysik, Child-Partikel (`eventfollow`/`eventspawn`/`eventdeath`), `rope`/Collision/Boids und interaktive SceneScript-Events (`cursorClick`, `media*`, `applyUserProperties`).
+          - **Interaktive Desktop-Games & Apps:** Maus-Klick-, Mausrad- und Tastatur-Weiterleitung auf dem freien Desktop für Web-/Scene-/App-Games, Prozessbaum-Einbettung & echte GPU/CPU-Pause (`NtSuspendProcess`) sowie Live-UI für Wallpaper-Eigenschaften (Slider, Farben, Toggles, Dropdowns).
+          - **3 integrierte Beispiel-Wallpaper:** **Dino Jump (Desktop-Game)** (spielbar per Klick & Leertaste/Pfeiltasten), **Cyber Monolith 3D** (WebGL2-3D-Welt) und **Aurora Fluid Lab** (interaktiver GPU-Shader) direkt ab Start in der Galerie.
 
           ### Download
-          - **`FancyEngine-Setup-0.6.11.exe`** – Empfohlener 1-Klick-Installer
+          - **`FancyEngine-Setup-0.6.12.exe`** – Empfohlener 1-Klick-Installer
           - **`FancyEngine-win-x64.zip`** – Portable / Auto-Updater-Archiv
           EOF
 

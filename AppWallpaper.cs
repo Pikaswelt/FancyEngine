@@ -13,9 +13,9 @@ using System.Windows.Threading;
 namespace FancyEngine;
 
 /// <summary>
-/// Führt Wallpaper-Engine-Anwendungs-Wallpaper (type="application", z. B. Unity/Godot/Unreal/.exe)
-/// rahmenlos in der Desktop-Ebene aus – inklusive Vorschau-Fallback, sauberem Pausieren bei Vollbild
-/// und garantiertem Prozess-Stopp beim Wechseln oder Beenden.
+/// Führt Wallpaper-Engine-Anwendungs- &amp; Game-Wallpaper (type="application", z. B. Unity/Godot/Unreal/DirectX/.exe)
+/// rahmenlos in der Desktop-Ebene aus – inklusive Prozessbaum-Fenstererkennung, interaktiver Maus-Weiterleitung,
+/// echter Prozess-Pause (NtSuspendProcess) bei Vollbild/Spielen und garantiertem Prozessbaum-Stopp.
 /// </summary>
 public sealed class AppWallpaperWindow : Window, IVideoSurface
 {
@@ -38,6 +38,8 @@ public sealed class AppWallpaperWindow : Window, IVideoSurface
 
     Process? _childProc;
     IntPtr _childHwnd;
+    IntPtr _mouseHook;
+    Native.LowLevelMouseProc? _mouseProc;
     CancellationTokenSource? _launchCts;
     string? _loadedManifest;
     bool _paused;
@@ -62,6 +64,7 @@ public sealed class AppWallpaperWindow : Window, IVideoSurface
             Native.PlaceOn(this, Native.PrimaryScreenBounds(), topmost: false);
             DesktopLayer.LockZOrder(this, noActivate: true);
             DesktopLayer.Attach(this, bottom: true, embed: DesktopLayer.CanEmbed);
+            InstallMouseHook();
         };
         Loaded += (_, _) =>
         {
@@ -71,13 +74,74 @@ public sealed class AppWallpaperWindow : Window, IVideoSurface
         };
         DesktopLayer.CoveredChanged += OnCovered;
         Microsoft.Win32.SystemEvents.PowerModeChanged += OnPower;
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
         Closed += (_, _) =>
         {
+            UninstallMouseHook();
             DesktopLayer.CoveredChanged -= OnCovered;
             Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPower;
+            Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
             DesktopLayer.Detach(this);
             StopChildProcess();
         };
+    }
+
+    void InstallMouseHook()
+    {
+        if (_mouseHook != IntPtr.Zero) return;
+        _mouseProc = OnLowLevelMouse;
+        _mouseHook = Native.SetWindowsHookEx(Native.WH_MOUSE_LL, _mouseProc, Native.GetModuleHandle(null), 0);
+    }
+
+    void UninstallMouseHook()
+    {
+        if (_mouseHook != IntPtr.Zero)
+        {
+            Native.UnhookWindowsHookEx(_mouseHook);
+            _mouseHook = IntPtr.Zero;
+        }
+        _mouseProc = null;
+    }
+
+    IntPtr OnLowLevelMouse(int nCode, IntPtr wParam, IntPtr lParam)
+    {
+        if (nCode >= 0 && !_paused && _childHwnd != IntPtr.Zero && !DesktopLayer.Covered)
+        {
+            int msg = wParam.ToInt32();
+            if (msg is Native.WM_MOUSEMOVE or Native.WM_LBUTTONDOWN or Native.WM_LBUTTONUP
+                or Native.WM_RBUTTONDOWN or Native.WM_RBUTTONUP or Native.WM_MBUTTONDOWN or Native.WM_MBUTTONUP
+                or Native.WM_MOUSEWHEEL)
+            {
+                try
+                {
+                    var info = Marshal.PtrToStructure<Native.MSLLHOOKSTRUCT>(lParam);
+                    var hostHwnd = Native.Handle(this);
+                    if (Native.IsPointOverDesktop(info.pt.x, info.pt.y, hostHwnd))
+                    {
+                        var pt = info.pt;
+                        Native.ScreenToClient(_childHwnd, ref pt);
+                        IntPtr lp = new((pt.y << 16) | (pt.x & 0xFFFF));
+                        IntPtr wp = msg == Native.WM_MOUSEWHEEL
+                            ? new((int)(info.mouseData & 0xFFFF0000))
+                            : (msg == Native.WM_LBUTTONDOWN ? new IntPtr(1) : IntPtr.Zero);
+                        Native.PostMessage(_childHwnd, msg, wp, lp);
+                    }
+                }
+                catch { }
+            }
+        }
+        return Native.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+    }
+
+    void OnDisplayChanged(object? sender, EventArgs e)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            var scr = Native.PrimaryScreenBounds();
+            if (!DesktopLayer.IsEmbedded) Native.PlaceOn(this, scr, topmost: false);
+            if (_childHwnd != IntPtr.Zero && Native.IsWindow(_childHwnd))
+                Native.MoveWindow(_childHwnd, 0, 0, scr.Width, scr.Height, true);
+        });
     }
 
     public void Play(string manifestPath, bool muted, double volume)
@@ -151,28 +215,35 @@ public sealed class AppWallpaperWindow : Window, IVideoSurface
             _childProc = proc;
             WallpaperAudioDucking.RegisterOwnPid((uint)proc.Id);
 
-            // Bis zu 15 Sekunden auf das Hauptfenster warten (auch Launcher/Splash-Apps)
+            // Bis zu 20 Sekunden auf das Hauptfenster im gesamten Prozessbaum warten (Unity/Unreal/Godot/Launcher!)
             IntPtr found = IntPtr.Zero;
-            for (int i = 0; i < 150 && !ct.IsCancellationRequested; i++)
+            for (int i = 0; i < 200 && !ct.IsCancellationRequested; i++)
             {
-                if (proc.HasExited) return;
-                found = FindMainWindowForProcess(proc.Id);
+                var treePids = Native.GetProcessTreePids((uint)proc.Id);
+                if (proc.HasExited && treePids.Count <= 1) return;
+                found = FindMainWindowForProcessTree(treePids);
                 if (found != IntPtr.Zero) break;
                 await Task.Delay(100, ct);
             }
 
-            if (ct.IsCancellationRequested || proc.HasExited || found == IntPtr.Zero) return;
+            if (ct.IsCancellationRequested || found == IntPtr.Zero) return;
 
             await Dispatcher.InvokeAsync(() =>
             {
-                if (ct.IsCancellationRequested || proc.HasExited) return;
+                if (ct.IsCancellationRequested || !Native.IsWindow(found)) return;
                 _childHwnd = found;
 
-                // Rahmen entfernen und sauber als Kindfenster in unser Desktop-Wallpaper-Fenster einbetten
+                // Rahmen & Alt+Tab/Taskbar-Eintrag entfernen und sauber als Kindfenster in unsere Desktop-Ebene einbetten
                 int style = Native.GetWindowLong(found, GWL_STYLE);
                 style &= ~(WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU | WS_POPUP);
                 style |= WS_CHILD;
                 Native.SetWindowLong(found, GWL_STYLE, style);
+
+                int exStyle = Native.GetWindowLong(found, Native.GWL_EXSTYLE);
+                exStyle &= ~Native.WS_EX_APPWINDOW;
+                exStyle |= Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE;
+                Native.SetWindowLong(found, Native.GWL_EXSTYLE, exStyle);
+
                 Native.SetParent(found, hostHwnd);
                 Native.MoveWindow(found, 0, 0, scr.Width, scr.Height, true);
                 Native.ShowWindow(found, 4 /* SW_SHOWNOACTIVATE */);
@@ -188,18 +259,23 @@ public sealed class AppWallpaperWindow : Window, IVideoSurface
         }
     }
 
-    static IntPtr FindMainWindowForProcess(int pid)
+    static IntPtr FindMainWindowForProcessTree(System.Collections.Generic.HashSet<uint> pids)
     {
         IntPtr best = IntPtr.Zero;
+        long bestArea = 0;
         Native.EnumWindows((h, _) =>
         {
             if (!Native.IsWindowVisible(h)) return true;
             Native.GetWindowThreadProcessId(h, out var wpid);
-            if ((int)wpid != pid) return true;
-            if (Native.GetWindowRect(h, out var r) && (r.right - r.left) >= 64 && (r.bottom - r.top) >= 64)
+            if (!pids.Contains(wpid)) return true;
+            if (Native.GetWindowRect(h, out var r))
             {
-                best = h;
-                return false;
+                long w = r.right - r.left, ht = r.bottom - r.top;
+                if (w >= 64 && ht >= 64 && w * ht > bestArea)
+                {
+                    bestArea = w * ht;
+                    best = h;
+                }
             }
             return true;
         }, IntPtr.Zero);
@@ -239,7 +315,20 @@ public sealed class AppWallpaperWindow : Window, IVideoSurface
         bool pause = ShouldPause();
         if (pause == _paused) return;
         _paused = pause;
-        Native.ShowWindow(_childHwnd, pause ? 0 /* SW_HIDE */ : 4 /* SW_SHOWNOACTIVATE */);
+        if (pause)
+        {
+            Native.PostMessage(_childHwnd, Native.WM_ACTIVATEAPP, IntPtr.Zero, IntPtr.Zero);
+            Native.ShowWindow(_childHwnd, 0 /* SW_HIDE */);
+            if (_childProc is { HasExited: false })
+                Native.SetProcessTreeSuspended((uint)_childProc.Id, true);
+        }
+        else
+        {
+            if (_childProc is { HasExited: false })
+                Native.SetProcessTreeSuspended((uint)_childProc.Id, false);
+            Native.ShowWindow(_childHwnd, 4 /* SW_SHOWNOACTIVATE */);
+            Native.PostMessage(_childHwnd, Native.WM_ACTIVATEAPP, new IntPtr(1), IntPtr.Zero);
+        }
     }
 
     void StopChildProcess()
@@ -253,6 +342,7 @@ public sealed class AppWallpaperWindow : Window, IVideoSurface
         try { WallpaperAudioDucking.UnregisterOwnPid((uint)p.Id); } catch { }
         try
         {
+            if (_paused) { Native.SetProcessTreeSuspended((uint)p.Id, false); _paused = false; }
             if (!p.HasExited) p.Kill(entireProcessTree: true);
         }
         catch { }

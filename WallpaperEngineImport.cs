@@ -412,33 +412,48 @@ public static class WallpaperEngineImporter
             case WallpaperEngineItemKind.Preset:
             {
                 progress?.Report((pct, $"Löse Preset auf {idx}/{total}: {item.Title} …"));
-                var baseFolder = ResolvePresetBaseFolder(item, steamLibraries);
-                if (baseFolder != null)
+                // Tiefe verkettete Preset-Auflösung (Preset -> Preset -> Basisprojekt, bis 4 Ebenen)
+                var curPreset = item;
+                string? mergedProps = effectivePropsJson;
+                WallpaperEngineItem? resolvedBase = null;
+                for (int hop = 0; hop < 4; hop++)
                 {
+                    var baseFolder = ResolvePresetBaseFolder(curPreset, steamLibraries);
+                    if (baseFolder == null) break;
                     var baseItem = TryParseProjectFolder(baseFolder, item.SourceLabel, new ExistingLookup());
-                    if (baseItem != null && baseItem.Kind != WallpaperEngineItemKind.Preset)
+                    if (baseItem == null) break;
+                    if (baseItem.Kind != WallpaperEngineItemKind.Preset)
                     {
-                        var mergedItem = new WallpaperEngineItem
-                        {
-                            Id = item.Id,
-                            Title = item.Title,
-                            FolderPath = baseItem.FolderPath,
-                            MediaPath = baseItem.MediaPath,
-                            RelativeFile = baseItem.RelativeFile,
-                            PreviewPath = item.PreviewPath ?? baseItem.PreviewPath,
-                            PresetPropertiesJson = effectivePropsJson,
-                            Kind = baseItem.Kind,
-                            SourceLabel = item.SourceLabel,
-                            FileSizeBytes = baseItem.FileSizeBytes
-                        };
-                        return await ImportSingleItemAsync(mergedItem, false, ffmpegExe, steamLibraries, configSnapshot, pct, idx, total, progress, result, ct);
+                        resolvedBase = baseItem;
+                        break;
                     }
+                    curPreset = baseItem;
+                    if (string.IsNullOrWhiteSpace(mergedProps)) mergedProps = baseItem.PresetPropertiesJson;
+                }
+                if (resolvedBase != null)
+                {
+                    var mergedItem = new WallpaperEngineItem
+                    {
+                        Id = item.Id,
+                        Title = item.Title,
+                        FolderPath = resolvedBase.FolderPath,
+                        MediaPath = resolvedBase.MediaPath,
+                        RelativeFile = resolvedBase.RelativeFile,
+                        PreviewPath = item.PreviewPath ?? resolvedBase.PreviewPath,
+                        PresetPropertiesJson = mergedProps,
+                        AppArguments = resolvedBase.AppArguments,
+                        Kind = resolvedBase.Kind,
+                        SourceLabel = item.SourceLabel,
+                        FileSizeBytes = resolvedBase.FileSizeBytes
+                    };
+                    return await ImportSingleItemAsync(mergedItem, false, ffmpegExe, steamLibraries, configSnapshot, pct, idx, total, progress, result, ct);
                 }
                 // Fallback falls Basisprojekt nicht lokal installiert: Szene/Preview aus dem Preset-Ordner
                 if (File.Exists(Path.Combine(item.FolderPath, "scene.json")) ||
                     Directory.EnumerateFiles(item.FolderPath, "*.pkg").Any() ||
-                    Directory.EnumerateFiles(item.FolderPath, "*.mpkg").Any())
-                    return await SceneWallpaper.ImportSceneAsync(item.FolderPath, item.Title, item.RelativeFile, item.PreviewPath, ct, item.Id, effectivePropsJson, steamLibraries);
+                    Directory.EnumerateFiles(item.FolderPath, "*.mpkg").Any() ||
+                    Directory.EnumerateFiles(item.FolderPath, "*.wepkg").Any())
+                    return await SceneWallpaper.ImportSceneAsync(item.FolderPath, item.Title, item.RelativeFile, item.PreviewPath, ct, item.Id, mergedProps, steamLibraries);
                 if (!string.IsNullOrEmpty(item.PreviewPath) && File.Exists(item.PreviewPath))
                     return await ImportSingleItemAsync(item, true, ffmpegExe, steamLibraries, configSnapshot, pct, idx, total, progress, result, ct);
                 return null;
@@ -870,7 +885,7 @@ public static class WallpaperEngineImporter
         if (WallpaperEngine.IsVideo(path)) return WallpaperEngineItemKind.Video;
         if (WallpaperEngine.IsImage(path)) return WallpaperEngineItemKind.Image;
         if (ext is ".html" or ".htm") return WallpaperEngineItemKind.Web;
-        if (ext is ".pkg" or ".mpkg") return WallpaperEngineItemKind.Scene;
+        if (ext is ".pkg" or ".mpkg" or ".wepkg") return WallpaperEngineItemKind.Scene;
         if (ext == ".exe") return WallpaperEngineItemKind.Application;
         return WallpaperEngineItemKind.Unsupported;
     }
@@ -1332,7 +1347,7 @@ public static class WallpaperEngineImporter
                         finally { try { Directory.Delete(tempDir, true); } catch { } }
                         continue;
                     }
-                    if (ext is ".pkg" or ".mpkg")
+                    if (ext is ".pkg" or ".mpkg" or ".wepkg")
                     {
                         var mf = await SceneWallpaper.ImportSceneAsync(Path.GetDirectoryName(token)!, title, Path.GetFileName(token), null, ct);
                         result.ImportedCount++;
