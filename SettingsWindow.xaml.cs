@@ -3118,7 +3118,16 @@ public partial class SettingsWindow : Window
         void SyncUpd()
         {
             updStatus.Text = $"Installiert: v{AutoUpdater.CurrentVersionText} · {AutoUpdater.Status}";
-            if (updBtn != null) updBtn.IsEnabled = !AutoUpdater.IsBusy;
+            updStatus.Foreground = AutoUpdater.LastCheckFailed
+                ? new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x6B))
+                : (AutoUpdater.Status.StartsWith("✓")
+                    ? new SolidColorBrush(Color.FromRgb(0x63, 0xE6, 0x8C))
+                    : Subtle);
+            if (updBtn != null)
+            {
+                updBtn.IsEnabled = !AutoUpdater.IsBusy;
+                updBtn.Content = AutoUpdater.IsBusy ? "Prüft …" : "Jetzt prüfen & updaten";
+            }
         }
         updBtn = Btn("Jetzt prüfen & updaten", () => { _ = AutoUpdater.CheckAndUpdateAsync(autoInstall: true); SyncUpd(); }, accent: true);
         SyncUpd();

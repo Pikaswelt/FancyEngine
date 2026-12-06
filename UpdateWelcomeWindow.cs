@@ -10,7 +10,7 @@ public sealed record AppBackdropPreset(string Id, string Title, string Category,
 /// <summary>Verwaltet den Standard-App-Hintergrund (Porsche 911 GT3 RS) sowie eigene App-Hintergrundbilder.</summary>
 public static class AppBackdrops
 {
-    public const string CurrentUpdateTag = "0.5.3";
+    public const string CurrentUpdateTag = "0.5.4";
     public const string DefaultFileName = "02_Porsche_911_GT3RS_Alpine.png";
 
     public static readonly AppBackdropPreset[] All =
