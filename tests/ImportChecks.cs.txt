@@ -12,7 +12,18 @@ File.WriteAllText(Path.Combine(f,"poster.gif"),"");
 if(!Scan("""{"type":"video","preview":"poster.gif"}""").HasPreviewFallback) throw new Exception("Preview");
 File.WriteAllText(Path.Combine(f,"movie.webm"),"");
 if(Scan("""{"type":"video","preview":"poster.gif"}""").Kind!=WallpaperEngineItemKind.WebmVideo) throw new Exception("WebM");
-File.WriteAllText(Path.Combine(f,"custom.json"),"""{"objects":[],"general":{"orthogonalprojection":{"width":731,"height":419}}}""");
+File.WriteAllText(Path.Combine(f,"custom.json"),"""{"objects":[{"model":"triangle.mdl"}],"general":{"orthogonalprojection":{"width":731,"height":419}}}""");
+Directory.CreateDirectory(Path.Combine(f,"materials"));
+File.WriteAllText(Path.Combine(f,"materials/test.json"),"""{"passes":[{"textures":["test.png"]}]}""");
+File.WriteAllBytes(Path.Combine(f,"materials/test.png"),Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="));
+using(var w=new BinaryWriter(File.Create(Path.Combine(f,"triangle.mdl")))){
+ w.Write("MDLV0014\0"u8);
+ w.Write(9); w.Write(1); w.Write(1);
+ w.Write("materials/test.json\0"u8); w.Write(0);
+ w.Write(60);
+ foreach(float v in new float[]{0,0,0,0,0, 1,0,0,1,0, 0,1,0,0,1}) w.Write(v);
+ w.Write(6); w.Write((ushort)0); w.Write((ushort)1); w.Write((ushort)2);
+}
 var fixture=Scan("""{"file":"custom.json"}""");
 foreach(var i in new[]{fixture}.Concat(args.SelectMany(a=>WallpaperEngineImporter.Scan(a,false).Items))){
  try{
@@ -22,6 +33,7 @@ foreach(var i in new[]{fixture}.Concat(args.SelectMany(a=>WallpaperEngineImporte
  _=>throw new Exception(i.Kind.ToString())};
  Console.WriteLine(i.Title+" "+p);
  if(!File.Exists(p))throw new Exception("Missing output");
+ if(i==fixture && System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(Path.GetDirectoryName(p),"scene-debug.json"))).RootElement.GetProperty("meshes").GetArrayLength()!=1) throw new Exception("Missing triangle");
  if(i==fixture&&System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(Path.GetDirectoryName(p),"scene-debug.json"))).RootElement.GetProperty("orthoW").GetDouble()!=731)throw new Exception("Wrong scene");
  }catch(Exception e){Console.WriteLine(i.Title+" ERROR "+e.Message);Environment.ExitCode=1;}
 }
