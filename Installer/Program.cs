@@ -30,7 +30,7 @@ sealed class SetupWindow : Window
 {
     static readonly string VersionText = typeof(SetupWindow).Assembly.GetName().Version is { } v
         ? $"{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}"
-        : "0.6.8";
+        : "0.6.9";
     readonly string _installDir = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "FancyEngine");
 

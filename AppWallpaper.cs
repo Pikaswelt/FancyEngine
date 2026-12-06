@@ -149,6 +149,7 @@ public sealed class AppWallpaperWindow : Window, IVideoSurface
             var proc = Process.Start(psi);
             if (proc == null) return;
             _childProc = proc;
+            WallpaperAudioDucking.RegisterOwnPid((uint)proc.Id);
 
             // Bis zu 15 Sekunden auf das Hauptfenster warten (auch Launcher/Splash-Apps)
             IntPtr found = IntPtr.Zero;
@@ -210,7 +211,9 @@ public sealed class AppWallpaperWindow : Window, IVideoSurface
         if (_childProc is not { HasExited: false }) return;
         try
         {
-            VolumeEngine.SetApp(_childProc.Id, muted ? 0f : (float)Math.Clamp(volume, 0, 1));
+            float target = muted ? 0f : (float)Math.Clamp(volume, 0, 1);
+            foreach (var pid in Native.GetProcessTreePids((uint)_childProc.Id))
+                VolumeEngine.SetApp((int)pid, target);
         }
         catch { }
     }
@@ -247,6 +250,7 @@ public sealed class AppWallpaperWindow : Window, IVideoSurface
         var p = _childProc;
         _childProc = null;
         if (p == null) return;
+        try { WallpaperAudioDucking.UnregisterOwnPid((uint)p.Id); } catch { }
         try
         {
             if (!p.HasExited) p.Kill(entireProcessTree: true);

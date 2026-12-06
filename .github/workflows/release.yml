@@ -60,15 +60,23 @@ jobs:
         run: |
           SETUP_EXE="setup-out/FancyEngine-Setup-${VER}.exe"
           cat <<'EOF' > release-notes.md
-          ## FancyEngine v0.6.8
+          ## FancyEngine v0.6.9
 
-          ### Gefixt: Wallpaper-Engine-Szenen (`ConverterVersion = 8`)
-          - **RG88-Rauch-/Partikel-Sprites statt Grün/Lila:** `DecodeRg88` unterscheidet jetzt zwischen `Sprite` (Graustufe + Alpha `c0/c0/c0/c1` – Auspuffrauch/Nebel wieder grau mit weichem Alpha), `Mask` (`c0/c0/c0/255`) und `FlowMap` (`c0/c1/128/255`).
-          - **`waterflow`-Slots & Shader-Parameter:** `textures[1]` (`waterflow_opacity`) überschreibt nicht mehr die Flowmap auf `textures[2]` (`waterflow_flowmask`); Uniforms wie `g_FlowSpeed` und `g_FlowAmount`/`g_FlowStrength` werden übernommen und optionale fehlende Masken deaktivieren den Bewegungseffekt nicht mehr.
-          - **Stabile Animations-Loop & Partikel:** `frame()` fängt Fehler pro Frame im `try/finally` ab, `getWorldTransform` prüft modifizierte SceneScript-Vektoren typsicher und weitere `velocity`-Initializer werden erkannt.
+          ### Gefixt: YouTube-Video-Import (`YouTubeWallpaper`)
+          - **Automatischer `yt-dlp`-Download & Tool-Suche:** Fehlt `yt-dlp.exe`, lädt FancyEngine ihn einmalig automatisch nach `%LOCALAPPDATA%\FancyEngine\tools\yt-dlp.exe` herunter (plus Suche in WinGet-Packages, Scoop & Chocolatey).
+          - **Kein Absturz ohne `ffmpeg`:** Ohne installiertes `ffmpeg` wird direkt ein einzelner MP4/Video-Stream statt `bestvideo+bestaudio` gewählt, sodass der Merge nicht mehr fehlschlägt.
+          - **YouTube-Client- & Update-Fallback:** URLs ohne `https://` werden normalisiert, Titel schnell per oEmbed geladen und fehlgeschlagene Downloads automatisch mit alternativem `player_client` (`android_vr,android,tv,web`) sowie ggf. aktualisiertem `yt-dlp` wiederholt.
+
+          ### Gefixt: Ton bei Website-Hintergründen, Web/Szenen & App-Wallpapern
+          - **Kein Selbst-Stummschalten durch Auto-Ducking:** `WallpaperAudioDucking` schließt jetzt `CoreWebView2.BrowserProcessId` (`msedgewebview2.exe` Audio-Service) sowie `AppWallpaperWindow`-Kindprozesse explizit aus – laufender Web-/Szenen-/Website-Ton schaltet sich nicht mehr selbst aus.
+          - **Website-Ton & dynamische Player:** Website-Hintergründe starten automatisch mit aktivem Ton (`WallpaperMuted = false`), neue `<video>`/`<audio>`-Elemente, `AudioContext` und `<iframe>`-Inhalte werden per `MutationObserver`/`play`-Hook sowie `DOMContentLoaded` + `postMessage` zuverlässig synchronisiert.
+          - **Multi-Prozess-App-Wallpaper:** `AppWallpaperWindow.SetAudio` regelt jetzt alle Kindprozesse des App-Wallpapers.
+
+          ### Neu: Experimentelle 3D-Wiedergabe für Wallpaper-Engine-Szenen (PR #2, `ConverterVersion = 9`)
+          - **Statische MDLV-3D-Geometrie:** `SceneModels.cs` bettet `MDLV0004`/`0014`/`0023`/`0026`-Meshes mit UVs & lokalen Texturen ein und rendert sie über WebGL2.
 
           ### Download
-          - **`FancyEngine-Setup-0.6.8.exe`** – Empfohlener 1-Klick-Installer
+          - **`FancyEngine-Setup-0.6.9.exe`** – Empfohlener 1-Klick-Installer
           - **`FancyEngine-win-x64.zip`** – Portable / Auto-Updater-Archiv
           EOF
 

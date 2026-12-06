@@ -332,11 +332,16 @@ internal static class Native
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool Process32NextW(IntPtr snap, ref PROCESSENTRY32W pe);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
 
-    /// <summary>Liefert die PID von FancyEngine sowie alle Kind-/Enkelprozesse (z. B. WebView2 Audio-Service &amp; App-Wallpaper).</summary>
-    public static System.Collections.Generic.HashSet<uint> GetOwnProcessTreePids()
+    /// <summary>Liefert alle Prozess-IDs ausgehend von den angegebenen Wurzel-PIDs inkl. Kind-/Enkelprozesse.</summary>
+    public static System.Collections.Generic.HashSet<uint> GetProcessTreePids(params uint[] roots)
     {
-        uint root = (uint)Environment.ProcessId;
-        var owned = new System.Collections.Generic.HashSet<uint> { root };
+        var owned = new System.Collections.Generic.HashSet<uint>();
+        var queue = new System.Collections.Generic.Queue<uint>();
+        foreach (var r in roots)
+        {
+            if (r != 0 && owned.Add(r)) queue.Enqueue(r);
+        }
+        if (queue.Count == 0) return owned;
         var snap = CreateToolhelp32Snapshot(0x00000002 /* TH32CS_SNAPPROCESS */, 0);
         if (snap == IntPtr.Zero || snap == new IntPtr(-1)) return owned;
         try
@@ -352,8 +357,6 @@ internal static class Native
                     list.Add(pe.th32ProcessID);
                 } while (Process32NextW(snap, ref pe));
             }
-            var queue = new System.Collections.Generic.Queue<uint>();
-            queue.Enqueue(root);
             while (queue.Count > 0)
             {
                 var cur = queue.Dequeue();
@@ -364,5 +367,14 @@ internal static class Native
         }
         finally { CloseHandle(snap); }
         return owned;
+    }
+
+    /// <summary>Liefert die PID von FancyEngine sowie alle Kind-/Enkelprozesse (z. B. WebView2 Audio-Service &amp; App-Wallpaper).</summary>
+    public static System.Collections.Generic.HashSet<uint> GetOwnProcessTreePids(params uint[] extraRoots)
+    {
+        var roots = new uint[1 + extraRoots.Length];
+        roots[0] = (uint)Environment.ProcessId;
+        Array.Copy(extraRoots, 0, roots, 1, extraRoots.Length);
+        return GetProcessTreePids(roots);
     }
 }

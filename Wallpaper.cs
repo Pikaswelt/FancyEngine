@@ -790,11 +790,25 @@ public interface IVideoSurface
 /// </summary>
 internal static class WallpaperAudioDucking
 {
+    static readonly object PidLock = new();
+    static readonly System.Collections.Generic.HashSet<uint> ExtraOwnRoots = new();
     static DispatcherTimer? _timer;
     static MMDeviceEnumerator? _enum;
     static long _lastOtherAudioTick;
 
     public static bool OtherAudioActive { get; private set; }
+
+    public static void RegisterOwnPid(uint pid)
+    {
+        if (pid == 0) return;
+        lock (PidLock) ExtraOwnRoots.Add(pid);
+    }
+
+    public static void UnregisterOwnPid(uint pid)
+    {
+        if (pid == 0) return;
+        lock (PidLock) ExtraOwnRoots.Remove(pid);
+    }
 
     public static void Sync(bool hasVideo)
     {
@@ -845,12 +859,15 @@ internal static class WallpaperAudioDucking
             _enum ??= new MMDeviceEnumerator();
             using var dev = _enum.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
             var sessions = dev.AudioSessionManager.Sessions;
-            // Eigene Prozess-Hierarchie ausschließen (inkl. msedgewebview2.exe Audio-Service für Web-/Szenen-/WebM-Wallpaper!)
-            var ownPids = Native.GetOwnProcessTreePids();
+            uint[] extra;
+            lock (PidLock) extra = ExtraOwnRoots.ToArray();
+            // Eigene Prozess-Hierarchie inkl. WebView2-BrowserProcessId & App-Wallpaper-Child ausschließen!
+            var ownPids = Native.GetOwnProcessTreePids(extra);
             for (int i = 0; i < sessions.Count; i++)
             {
                 var ses = sessions[i];
                 if (ses.State != AudioSessionState.AudioSessionStateActive) continue;
+                if (ses.IsSystemSoundsSession) continue;
                 uint pid = ses.GetProcessID;
                 if (pid == 0 || ownPids.Contains(pid)) continue;
                 if (ses.SimpleAudioVolume.Mute) continue;

@@ -1398,6 +1398,8 @@ public partial class SettingsWindow : Window
             var manifest = SceneWallpaper.CreateWebUrlEntry(raw);
             webWallUrl.Text = "";
             webWallMsg.Visibility = Visibility.Collapsed;
+            s.WallpaperMuted = false;
+            if (s.WallpaperVolume < 0.1) s.WallpaperVolume = 0.65;
             Use(manifest);
         }
 
@@ -1715,7 +1717,7 @@ public partial class SettingsWindow : Window
         // ---- Wiedergabe ----
         p.Children.Add(Section("Video-Wiedergabe & Ton"));
         p.Children.Add(Card(
-            Row("Ton aus", "Video-Hintergründe laufen komplett stumm",
+            Row("Ton aus", "Videos, Web- & Szenen-Hintergründe laufen komplett stumm",
                 Toggle(s.WallpaperMuted, v => { s.WallpaperMuted = v; WallpaperEngine.UpdateAudio(); }), ""),
             Row("Video-Lautstärke", "Lautstärke für Videos & YouTube-Hintergründe mit Sound",
                 SliderBox(0, 1, s.WallpaperVolume, v => $"{v * 100:0} %", v => { s.WallpaperVolume = v; WallpaperEngine.UpdateAudio(); }), ""),

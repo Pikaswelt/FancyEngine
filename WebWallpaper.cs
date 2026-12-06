@@ -64,6 +64,7 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
     double _volume = 0.65;
     string? _loadedTarget;
     DateTime _loadedWriteUtc;
+    uint _browserPid;
     GlobalSystemMediaTransportControlsSessionManager? _mediaMgr;
     GlobalSystemMediaTransportControlsSession? _mediaSession;
     string _lastMediaTrackKey = "";
@@ -119,6 +120,8 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
             }
             DesktopLayer.CoveredChanged -= OnCovered;
             Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPower;
+            WallpaperAudioDucking.UnregisterOwnPid(_browserPid);
+            _browserPid = 0;
             DetachMediaBridge();
             DesktopLayer.Detach(this);
             try { _web.Dispose(); } catch { }
@@ -138,6 +141,8 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
             await _web.EnsureCoreWebView2Async(env);
 
             var core = _web.CoreWebView2;
+            _browserPid = core.BrowserProcessId;
+            WallpaperAudioDucking.RegisterOwnPid(_browserPid);
             core.Settings.AreDefaultContextMenusEnabled = false;
             core.Settings.AreDevToolsEnabled = false;
             core.Settings.IsStatusBarEnabled = false;
@@ -227,24 +232,82 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
                     if (window.__fePropsDelivered || tries > 120) clearInterval(iv);
                   }, 150);
                 })();
+                window.__feAudioContexts = [];
+                try {
+                  ['AudioContext', 'webkitAudioContext'].forEach(k => {
+                    const Orig = window[k];
+                    if (typeof Orig !== 'function') return;
+                    window[k] = new Proxy(Orig, {
+                      construct(target, args, newTarget) {
+                        const ctx = Reflect.construct(target, args, newTarget);
+                        try { window.__feAudioContexts.push(ctx); if (!window.__feMuted && ctx.state === 'suspended') ctx.resume().catch(() => {}); } catch (e) {}
+                        return ctx;
+                      }
+                    });
+                  });
+                } catch (e) {}
+                function applyMediaEl(el) {
+                  if (!el) return;
+                  try {
+                    const base = Number(el.dataset.baseVolume ?? 1);
+                    el.muted = window.__feMuted;
+                    el.volume = Math.max(0, Math.min(1, window.__feVolume * (isFinite(base) ? base : 1)));
+                    el.dataset.feApplied = '1';
+                    if (!window.__feMuted && el.paused && !el.ended && el.dataset.feManual !== '1') {
+                      el.play().catch(() => {});
+                    }
+                  } catch (e) {}
+                }
                 window.__feApplyVolume = function(muted, vol) {
                   window.__feMuted = !!muted;
                   window.__feVolume = Math.max(0, Math.min(1, Number(vol) || 0));
+                  try { document.querySelectorAll('audio, video').forEach(applyMediaEl); } catch (e) {}
                   try {
-                    document.querySelectorAll('audio, video').forEach(el => {
-                      const base = Number(el.dataset.baseVolume ?? 1);
-                      el.muted = window.__feMuted;
-                      el.volume = Math.max(0, Math.min(1, window.__feVolume * (isFinite(base) ? base : 1)));
-                      if (!window.__feMuted && el.paused && !el.ended && el.dataset.feManual !== '1') {
-                        el.play().catch(() => {});
+                    if (!window.__feMuted) {
+                      for (const ctx of window.__feAudioContexts) {
+                        if (ctx && ctx.state === 'suspended') ctx.resume().catch(() => {});
                       }
-                    });
+                    }
+                  } catch (e) {}
+                  try {
+                    for (let i = 0; i < window.frames.length; i++) {
+                      try { window.frames[i].postMessage({ __feAudio: 1, muted: window.__feMuted, vol: window.__feVolume }, '*'); } catch (e) {}
+                    }
                   } catch (e) {}
                   try {
                     if (typeof window.__feOnVolumeChange === 'function')
                       window.__feOnVolumeChange(window.__feMuted, window.__feVolume);
                   } catch (e) {}
                 };
+                window.addEventListener('message', e => {
+                  try {
+                    if (e.data && e.data.__feAudio === 1)
+                      window.__feApplyVolume(e.data.muted, e.data.vol);
+                  } catch (err) {}
+                });
+                try {
+                  const origPlay = HTMLMediaElement.prototype.play;
+                  HTMLMediaElement.prototype.play = function() {
+                    if (this.dataset.feManual !== '1' && this.dataset.feApplied !== '1') applyMediaEl(this);
+                    return origPlay.apply(this, arguments);
+                  };
+                } catch (e) {}
+                try {
+                  const mo = new MutationObserver(muts => {
+                    for (const m of muts) {
+                      for (const node of m.addedNodes) {
+                        if (!node || node.nodeType !== 1) continue;
+                        if (node.matches && node.matches('audio, video')) applyMediaEl(node);
+                        if (node.querySelectorAll) node.querySelectorAll('audio, video').forEach(applyMediaEl);
+                      }
+                    }
+                  });
+                  const startObs = () => {
+                    if (document.documentElement) mo.observe(document.documentElement, { childList: true, subtree: true });
+                  };
+                  if (document.documentElement) startObs();
+                  else document.addEventListener('DOMContentLoaded', startObs, { once: true });
+                } catch (e) {}
                 window.__feResumeMedia = function() {
                   try {
                     document.querySelectorAll('video, audio').forEach(el => {
@@ -308,6 +371,12 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
                   if (typeof cb === 'function') try { cb(prop, picked); } catch (e) {}
                 };
                 """);
+
+            core.DOMContentLoaded += async (_, _) =>
+            {
+                core.IsMuted = _muted;
+                await ApplyAudioJsAsync();
+            };
 
             core.NavigationCompleted += async (_, _) =>
             {
@@ -437,9 +506,10 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
                 core.SetVirtualHostNameToFolderMapping(host, dir, CoreWebView2HostResourceAccessKind.Allow);
                 var mediaUrl = $"https://{host}/{Uri.EscapeDataString(fileName)}";
                 bool isGif = fileName.EndsWith(".gif", StringComparison.OrdinalIgnoreCase);
+                string muteAttr = _muted ? " muted" : "";
                 string html = isGif
                     ? $"<!DOCTYPE html><html><head><style>*{{margin:0;padding:0}}html,body{{width:100%;height:100%;overflow:hidden;background:#000}}img{{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}}</style></head><body><img src=\"{mediaUrl}\"/></body></html>"
-                    : $"<!DOCTYPE html><html><head><style>*{{margin:0;padding:0}}html,body{{width:100%;height:100%;overflow:hidden;background:#000}}video{{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}}</style></head><body><video id=\"v\" src=\"{mediaUrl}\" autoplay loop playsinline muted></video><script>const v=document.getElementById('v');v.muted=window.__feMuted??true;v.volume=window.__feVolume??0.65;v.play().catch(()=>{{v.muted=true;v.play().catch(()=>{{}});}});</script></body></html>";
+                    : $"<!DOCTYPE html><html><head><style>*{{margin:0;padding:0}}html,body{{width:100%;height:100%;overflow:hidden;background:#000}}video{{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}}</style></head><body><video id=\"v\" src=\"{mediaUrl}\" autoplay loop playsinline{muteAttr}></video><script>const v=document.getElementById('v');v.muted=!!window.__feMuted;v.volume=window.__feVolume??0.65;v.play().catch(()=>{{if(window.__feMuted){{v.muted=true;v.play().catch(()=>{{}});}}}});</script></body></html>";
                 core.NavigateToString(html);
                 return;
             }
@@ -795,6 +865,12 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
         if (!_ready || _web.CoreWebView2 == null) return;
         try
         {
+            if (_browserPid != 0)
+            {
+                float mixerVol = _muted ? 0f : 1f;
+                foreach (var pid in Native.GetProcessTreePids(_browserPid))
+                    VolumeEngine.SetApp((int)pid, mixerVol);
+            }
             string m = _muted ? "true" : "false";
             string v = _volume.ToString("0.###", CultureInfo.InvariantCulture);
             await _web.CoreWebView2.ExecuteScriptAsync($"window.__feApplyVolume && window.__feApplyVolume({m}, {v});");
