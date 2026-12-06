@@ -284,6 +284,7 @@ public partial class App : Application
 
         VolumeEngine.Apply();
         RgbEngine.Apply();
+        CursorEngine.Apply();
 
         if (s.AutoLockMinutes > 0 && Config.HasPin) _idleTimer.Start();
         else _idleTimer.Stop();
@@ -670,6 +671,7 @@ public partial class App : Application
         AudioMonitor.Instance.Stop();
         VolumeEngine.Shutdown();
         RgbEngine.Shutdown();
+        CursorEngine.Shutdown();
         NotificationCenter.Stop();
         TaskbarHider.Stop();          // Taskleiste wieder einblenden
         TitlebarEngine.Stop();        // Titelleisten wieder normal

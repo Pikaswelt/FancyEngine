@@ -27,6 +27,7 @@ public partial class SettingsWindow : Window
         ("wallpaper", "",      "Hintergrund",      "MEDIEN & OPTIK"),
         ("weimport",  "\uE896", "Wallpaper Engine", null),
         ("look",      "",      "Aussehen",         null),
+        ("cursor",    "\uE962", "Mauszeiger",       null),
         ("rgb",       "\uE790", "PC-Beleuchtung",   null),
         ("taskbar",   "",      "Taskleiste",       "SYSTEM & AUDIO"),
         ("volume",    "",      "Lautstärke",       null),
@@ -118,6 +119,7 @@ public partial class SettingsWindow : Window
             "notify" => NotifyPage(),
             "volume" => VolumePage(),
             "look" => LookPage(),
+            "cursor" => CursorPage(),
             "lock" => LockPage(),
             "boot" => BootPage(),
             "system" => SystemPage(),
@@ -319,6 +321,7 @@ public partial class SettingsWindow : Window
         }
         AddQuickBtn("Wallpaper Engine 1-Klick-Sync", () => ShowPage("weimport"), accent: true);
         AddQuickBtn("Startmenü anpassen", () => ShowPage("startmenu"));
+        AddQuickBtn("Mauszeiger", () => ShowPage("cursor"));
         AddQuickBtn("Discord-Widget", () => { s.Widget("discord").Enabled = !s.Widget("discord").Enabled; Changed(); RefreshPage("home"); });
         AddQuickBtn(App.Current.EditMode ? "Anordnen beenden" : "Widgets anordnen", () => { App.Current.SetEditMode(!App.Current.EditMode); RefreshPage("home"); });
         AddQuickBtn("Homescreens", () => ShowPage("presets"));
@@ -892,8 +895,8 @@ public partial class SettingsWindow : Window
         p.Children.Add(Section("Layout & Position"));
         var layoutRows = new List<UIElement>
         {
-            Row("Menü-Stil", "Vollbild, schwebendes Win11-Panel, klassisch unten links, Seitenleiste oder kompaktes Spotlight",
-                Segmented([("fullscreen", "Vollbild"), ("center", "Mitte"), ("left", "Links"), ("sidebar", "Sidebar"), ("spotlight", "Spotlight")],
+            Row("Menü-Stil", "Vollbild, echte Windows-Startmenü-Größe (im Custom-Style), schwebendes Panel, Links, Sidebar oder Spotlight",
+                Segmented([("fullscreen", "Vollbild"), ("windows", "Win-Größe"), ("center", "Mitte"), ("left", "Links"), ("sidebar", "Sidebar"), ("spotlight", "Spotlight")],
                     cfg.LayoutMode, v => cfg.LayoutMode = v, "startmenu"), "\uE8A9"),
             Row("Animation", "Öffnungs-Animation beim Drücken der Windows-/Menü-Taste",
                 Segmented([("zoom", "Zoom"), ("slide-up", "Hoch"), ("slide-left", "Links"), ("fade", "Sanft"), ("none", "Aus")],
@@ -905,7 +908,15 @@ public partial class SettingsWindow : Window
                 Segmented([("small", "Klein"), ("medium", "Mittel"), ("large", "Groß")],
                     cfg.TileSize, v => cfg.TileSize = v, "startmenu"), "\uE740")
         };
-        if (cfg.LayoutMode != "fullscreen")
+        if (cfg.LayoutMode == "windows")
+        {
+            var (winW, winH, alignLeft, isWin11) = LauncherWindow.GetWindowsStartMenuMetrics();
+            layoutRows.Add(Row("Windows-Menü-Größe",
+                $"Übernimmt automatisch Größe & Position des {(isWin11 ? "Windows 11" : "Windows 10")}-Startmenüs ({winW:0} × {winH:0} px, {(alignLeft ? "unten links" : "unten mittig")}) – Custom-Style bleibt aktiv",
+                null, "\uE740"));
+            layoutRows.Add(Row("Eckenradius", null, SliderBox(0, 36, cfg.CornerRadius, v => $"{v:0} px", v => cfg.CornerRadius = v, snap: 2)));
+        }
+        else if (cfg.LayoutMode != "fullscreen")
         {
             layoutRows.Add(Row("Breite", null, SliderBox(360, 1360, cfg.Width, v => $"{v:0} px", v => cfg.Width = v, snap: 10)));
             if (cfg.LayoutMode != "sidebar")
@@ -3118,6 +3129,232 @@ public partial class SettingsWindow : Window
         return p;
     }
 
+    FrameworkElement CursorPage()
+    {
+        var p = Page("Mauszeiger",
+            "Systemweiter Custom-Mauszeiger – wähle einen der eingebauten Stile oder lade eigene .cur-, .ani-, .png- oder .ico-Dateien. Beim Deaktivieren oder Beenden stellt FancyEngine den Windows-Standard wieder her.");
+        var s = Config.Current;
+        string style = (s.CustomCursorStyle ?? "neon-arrow").ToLowerInvariant();
+
+        // ---- Live-Vorschau (Dunkel + Hell + optional Hand-Cursor) ----
+        var prevDarkImg = new Image { Width = 44, Height = 44, Stretch = Stretch.Uniform };
+        var prevLightImg = new Image { Width = 44, Height = 44, Stretch = Stretch.Uniform };
+        var prevHandImg = new Image { Width = 44, Height = 44, Stretch = Stretch.Uniform };
+        RenderOptions.SetBitmapScalingMode(prevDarkImg, BitmapScalingMode.HighQuality);
+        RenderOptions.SetBitmapScalingMode(prevLightImg, BitmapScalingMode.HighQuality);
+        RenderOptions.SetBitmapScalingMode(prevHandImg, BitmapScalingMode.HighQuality);
+
+        void UpdatePreview()
+        {
+            int pvSize = Math.Clamp(s.CustomCursorSize, 24, 64);
+            var normalSrc = CursorEngine.RenderPreview(s, hand: false, previewSize: pvSize);
+            prevDarkImg.Source = normalSrc;
+            prevLightImg.Source = normalSrc;
+            prevHandImg.Source = CursorEngine.RenderPreview(s, hand: true, previewSize: pvSize) ?? normalSrc;
+            prevDarkImg.Width = prevDarkImg.Height = pvSize;
+            prevLightImg.Width = prevLightImg.Height = pvSize;
+            prevHandImg.Width = prevHandImg.Height = pvSize;
+        }
+        UpdatePreview();
+
+        Border PreviewBox(string label, Brush bg, Brush fg, Image img)
+        {
+            var g = new Grid();
+            g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            img.HorizontalAlignment = HorizontalAlignment.Center;
+            img.VerticalAlignment = VerticalAlignment.Center;
+            g.Children.Add(img);
+            var lbl = new TextBlock
+            {
+                Text = label, FontSize = 10, Foreground = fg,
+                HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 5)
+            };
+            Grid.SetRow(lbl, 1);
+            g.Children.Add(lbl);
+            return new Border
+            {
+                Width = 108, Height = 88, CornerRadius = new CornerRadius(11), Margin = new Thickness(0, 0, 10, 0),
+                Background = bg, BorderBrush = new SolidColorBrush(Color.FromArgb(0x28, 255, 255, 255)), BorderThickness = new Thickness(1),
+                Child = g
+            };
+        }
+
+        var previewStrip = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Margin = new Thickness(0, 8, 0, 4),
+            Children =
+            {
+                PreviewBox("Dunkel", new SolidColorBrush(Color.FromRgb(0x10, 0x10, 0x18)), Subtle, prevDarkImg),
+                PreviewBox("Hell", new SolidColorBrush(Color.FromRgb(0xEC, 0xEE, 0xF4)), new SolidColorBrush(Color.FromRgb(0x38, 0x3D, 0x4A)), prevLightImg),
+                PreviewBox("Link / Hand", new SolidColorBrush(Color.FromRgb(0x16, 0x14, 0x24)), Subtle, prevHandImg),
+            }
+        };
+
+        p.Children.Add(Card(
+            Row("Custom-Mauszeiger aktivieren",
+                "Ersetzt den Windows-Mauszeiger systemweit (Desktop, Apps & FancyEngine)",
+                Toggle(s.CustomCursorEnabled, v => { s.CustomCursorEnabled = v; RefreshPage("cursor"); }), "\uE962", previewStrip),
+            Row("Auch für Link-/Hand-Cursor verwenden",
+                "Ersetzt zusätzlich den Zeigefinger über Buttons und Links",
+                Toggle(s.CustomCursorApplyToHand, v => { s.CustomCursorApplyToHand = v; UpdatePreview(); })),
+            Row("Auch Text-Cursor (I-Beam) anpassen",
+                "Färbt den Texteingabe-Cursor in deiner Cursor-Farbe ein",
+                Toggle(s.CustomCursorApplyToText, v => s.CustomCursorApplyToText = v))));
+
+        // ---- Stil-Auswahl ----
+        p.Children.Add(Section("Cursor-Stil"));
+        var presetWrap = new WrapPanel { Margin = new Thickness(0, 6, 0, 6) };
+        foreach (var (key, name, desc) in CursorEngine.Presets)
+        {
+            bool sel = string.Equals(style, key, StringComparison.OrdinalIgnoreCase);
+            var previewSnapshot = new ShellSettings
+            {
+                CustomCursorStyle = key,
+                CustomCursorPath = s.CustomCursorPath,
+                CustomCursorHandPath = s.CustomCursorHandPath,
+                CustomCursorColor = s.CustomCursorColor,
+                Accent = s.Accent,
+                CustomCursorSize = 44
+            };
+            var iconSrc = CursorEngine.RenderPreview(previewSnapshot, hand: false, previewSize: 44);
+            FrameworkElement iconVisual = iconSrc != null
+                ? new Image { Source = iconSrc, Width = 36, Height = 36, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
+                : new TextBlock { Text = "\uE8E5", FontFamily = (FontFamily)FindResource("IconFont"), FontSize = 20, Foreground = Subtle, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+
+            var tile = new Border
+            {
+                Width = 196, Margin = new Thickness(0, 0, 10, 10), Padding = new Thickness(12, 10, 12, 10),
+                CornerRadius = new CornerRadius(12), Cursor = Cursors.Hand, BorderThickness = new Thickness(sel ? 2 : 1),
+                Background = new SolidColorBrush(Color.FromArgb(sel ? (byte)0x26 : (byte)0x14, 255, 255, 255)),
+                Child = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Children =
+                    {
+                        new Border
+                        {
+                            Width = 44, Height = 44, CornerRadius = new CornerRadius(10), Margin = new Thickness(0, 0, 10, 0),
+                            Background = new SolidColorBrush(Color.FromRgb(0x10, 0x10, 0x18)),
+                            Child = iconVisual
+                        },
+                        new StackPanel
+                        {
+                            Width = 114, VerticalAlignment = VerticalAlignment.Center,
+                            Children =
+                            {
+                                new TextBlock { Text = name, FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, TextTrimming = TextTrimming.CharacterEllipsis },
+                                new TextBlock { Text = desc, FontSize = 10.5, Foreground = Subtle, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) }
+                            }
+                        }
+                    }
+                }
+            };
+            if (sel) tile.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
+            else tile.BorderBrush = new SolidColorBrush(Color.FromArgb(0x22, 255, 255, 255));
+            string capturedKey = key;
+            tile.MouseLeftButtonUp += (_, _) =>
+            {
+                s.CustomCursorStyle = capturedKey;
+                Changed();
+                RefreshPage("cursor");
+            };
+            presetWrap.Children.Add(tile);
+        }
+        p.Children.Add(Card(presetWrap));
+
+        // ---- Größe, Farbe & Eigene Dateien ----
+        p.Children.Add(Section("Anpassung & Dateien"));
+        var sizeSlider = new Slider { Minimum = 24, Maximum = 96, Value = Math.Clamp(s.CustomCursorSize, 24, 96), Width = 220, TickFrequency = 2, IsSnapToTickEnabled = true };
+        var sizeLbl = new TextBlock { Text = $"{sizeSlider.Value:0} px", Width = 58, TextAlignment = TextAlignment.Right, Foreground = Subtle, FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+        sizeSlider.ValueChanged += (_, e) =>
+        {
+            int val = (int)Math.Round(e.NewValue);
+            sizeLbl.Text = $"{val} px";
+            s.CustomCursorSize = val;
+            UpdatePreview();
+            Changed();
+        };
+        var cfgRows = new List<UIElement>
+        {
+            Row("Cursor-Größe", "Größe in Pixeln (für eingebaute Stile, .cur und Bild-Dateien)",
+                new StackPanel { Orientation = Orientation.Horizontal, Children = { sizeSlider, sizeLbl } }, "\uE740")
+        };
+
+        if (style != "custom")
+        {
+            var colInput = Input(s.CustomCursorColor, v =>
+            {
+                var trimmed = v.Trim();
+                if (trimmed.Length == 0 || Theme.TryParse(trimmed, out _))
+                {
+                    s.CustomCursorColor = trimmed;
+                    UpdatePreview();
+                }
+            }, 130);
+            var colSwatches = new WrapPanel { Margin = new Thickness(0, 4, 0, 6) };
+            var resetAccBtn = Btn("Akzentfarbe", () => { s.CustomCursorColor = ""; Changed(); RefreshPage("cursor"); },
+                accent: string.IsNullOrWhiteSpace(s.CustomCursorColor));
+            resetAccBtn.Padding = new Thickness(10, 4, 10, 4);
+            resetAccBtn.FontSize = 11.5;
+            resetAccBtn.Margin = new Thickness(0, 0, 8, 6);
+            colSwatches.Children.Add(resetAccBtn);
+            foreach (var c in Swatches)
+            {
+                Theme.TryParse(c, out var col);
+                bool cSel = string.Equals(c, s.CustomCursorColor, StringComparison.OrdinalIgnoreCase);
+                var dot = new Grid { Width = 28, Height = 28, Margin = new Thickness(0, 0, 7, 6), Cursor = Cursors.Hand, ToolTip = c };
+                dot.Children.Add(new Ellipse { Stroke = cSel ? Brushes.White : Brushes.Transparent, StrokeThickness = 2 });
+                dot.Children.Add(new Ellipse { Margin = new Thickness(4), Fill = new SolidColorBrush(col) });
+                dot.MouseLeftButtonUp += (_, _) => { s.CustomCursorColor = c; Changed(); RefreshPage("cursor"); };
+                colSwatches.Children.Add(dot);
+            }
+            cfgRows.Add(Row("Cursor-Farbe", "Leer = übernimmt automatisch deine FancyEngine-Akzentfarbe", colInput, "\uE790", colSwatches));
+        }
+        else
+        {
+            const string filter = "Cursor & Bilder|*.cur;*.ani;*.png;*.ico;*.bmp;*.jpg;*.jpeg;*.webp|Alle Dateien|*.*";
+            cfgRows.Add(Row("Standard-Cursor",
+                string.IsNullOrWhiteSpace(s.CustomCursorPath) ? "Noch keine Datei gewählt (Fallback: Neon-Pfeil)" : System.IO.Path.GetFileName(s.CustomCursorPath),
+                Buttons(
+                    Btn("Datei wählen …", () =>
+                    {
+                        var d = new OpenFileDialog { Filter = filter };
+                        if (d.ShowDialog(this) == true) { s.CustomCursorPath = d.FileName; Changed(); RefreshPage("cursor"); }
+                    }, accent: true),
+                    Btn("Entfernen", () => { s.CustomCursorPath = null; Changed(); RefreshPage("cursor"); })), "\uE8E5"));
+            cfgRows.Add(Row("Hand-/Link-Cursor (optional)",
+                string.IsNullOrWhiteSpace(s.CustomCursorHandPath) ? "Nutzt Standard-Cursor-Datei" : System.IO.Path.GetFileName(s.CustomCursorHandPath),
+                Buttons(
+                    Btn("Datei wählen …", () =>
+                    {
+                        var d = new OpenFileDialog { Filter = filter };
+                        if (d.ShowDialog(this) == true) { s.CustomCursorHandPath = d.FileName; Changed(); RefreshPage("cursor"); }
+                    }),
+                    Btn("Zurücksetzen", () => { s.CustomCursorHandPath = null; Changed(); RefreshPage("cursor"); }))));
+            cfgRows.Add(Row("Klickpunkt (Hotspot für Bilder)",
+                "Wo bei .png/.ico-Bildern geklickt wird (.cur/.ani bringen ihren eigenen Klickpunkt mit)",
+                Segmented([("topleft", "Oben links"), ("topcenter", "Oben mittig"), ("center", "Mitte")],
+                    (s.CustomCursorHotspot ?? "topleft").ToLowerInvariant(), v => s.CustomCursorHotspot = v, "cursor")));
+        }
+
+        p.Children.Add(Card(cfgRows.ToArray()));
+
+        p.Children.Add(Section("Wartung"));
+        p.Children.Add(Card(
+            Row("Windows-Standard wiederherstellen", "Schaltet den Custom-Mauszeiger aus und lädt sofort die Windows-Cursor neu",
+                Btn("Standard wiederherstellen", () =>
+                {
+                    s.CustomCursorEnabled = false;
+                    CursorEngine.Restore();
+                    Changed();
+                    RefreshPage("cursor");
+                }), "\uE777")));
+
+        return p;
+    }
+
     FrameworkElement LockPage()
     {
         var p = Page("Sperrbildschirm", "Eigener Sperrbildschirm mit PIN. Er ist ein Komfort-Schutz und ersetzt nicht die Windows-Anmeldung.");
@@ -3871,13 +4108,13 @@ public partial class SettingsWindow : Window
     /// <summary>Knopfleiste zur Auswahl genau einer Möglichkeit.</summary>
     FrameworkElement Segmented((string Key, string Label)[] options, string current, Action<string> set, string page)
     {
-        var sp = new StackPanel { Orientation = Orientation.Horizontal };
+        var sp = new WrapPanel { MaxWidth = 440 };
         for (int i = 0; i < options.Length; i++)
         {
             var (key, label) = options[i];
             var b = Btn(label, () => { set(key); Changed(); RefreshPage(page); }, accent: key == current);
             b.Padding = new Thickness(14, 6, 14, 6);
-            b.Margin = new Thickness(i == 0 ? 0 : 4, 0, 0, 0);
+            b.Margin = new Thickness(0, 2, 4, 2);
             sp.Children.Add(b);
         }
         return sp;

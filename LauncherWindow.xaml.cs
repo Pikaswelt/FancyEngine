@@ -20,7 +20,7 @@ namespace FancyEngine;
 
 /// <summary>
 /// 100 % konfigurierbares Custom-Startmenü (Windows-Taste, Extra-Menü-Taste oder Strg+Alt+Leertaste):
-/// 5 Layout-Modi (Vollbild, Win11-Mitte, Klassisch-Links, Seitenleiste, Spotlight), eigene Farben/Bilder/Acryl,
+/// 6 Layout-Modi (Vollbild, Windows-Größe, Win11-Mitte, Klassisch-Links, Seitenleiste, Spotlight), eigene Farben/Bilder/Acryl,
 /// Live-Rechner, Websuche, Befehle, Schnellzugriff-Orte, CPU/RAM-Monitor, eigene angeheftete Apps &amp; Mitteilungen.
 /// </summary>
 public partial class LauncherWindow : Window
@@ -106,11 +106,65 @@ public partial class LauncherWindow : Window
         Hide();
     }
 
+    /// <summary>
+    /// Ermittelt die Größe und Ausrichtung des nativen Windows-Startmenüs (Windows 11 / 10) in WPF-DIPs.
+    /// </summary>
+    public static (double Width, double Height, bool AlignLeft, bool IsWin11) GetWindowsStartMenuMetrics()
+    {
+        var wa = SystemParameters.WorkArea;
+        bool isWin11 = Environment.OSVersion.Version.Build >= 22000;
+        bool alignLeft = !isWin11;
+        if (isWin11)
+        {
+            try
+            {
+                var val = Microsoft.Win32.Registry.GetValue(
+                    @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
+                    "TaskbarAl", 1);
+                if (val is int i) alignLeft = i == 0;
+            }
+            catch { }
+        }
+
+        double w = isWin11 ? 642 : 660;
+        double h = isWin11 ? 724 : 560;
+
+        // Falls das echte Startmenü gerade sichtbar ist, dessen reale Pixelgröße (in DIPs) übernehmen
+        try
+        {
+            var startHwnd = Native.FindWindow("Windows.UI.Core.CoreWindow", "Start");
+            if (startHwnd != IntPtr.Zero && Native.IsWindowVisible(startHwnd) && Native.GetWindowRect(startHwnd, out var r))
+            {
+                double dpiScale = Math.Max(1.0, System.Windows.Forms.Screen.PrimaryScreen is { } s && SystemParameters.PrimaryScreenWidth > 0
+                    ? s.Bounds.Width / SystemParameters.PrimaryScreenWidth
+                    : 1.0);
+                double rw = (r.right - r.left) / dpiScale;
+                double rh = (r.bottom - r.top) / dpiScale;
+                if (rw is >= 380 and <= 1100 && rh is >= 380 and <= 1050)
+                {
+                    w = Math.Round(rw);
+                    h = Math.Round(rh);
+                }
+            }
+        }
+        catch { }
+
+        w = Math.Clamp(w, 380, Math.Max(380, wa.Width - 24));
+        h = Math.Clamp(h, 380, Math.Max(380, wa.Height - 24));
+        return (w, h, alignLeft, isWin11);
+    }
+
     void ApplyCustomization(LauncherSettings cfg)
     {
         var wa = SystemParameters.WorkArea;
+        double leftInset = Math.Max(0, wa.Left);
+        double topInset = Math.Max(0, wa.Top);
+        double rightInset = Math.Max(0, SystemParameters.PrimaryScreenWidth - wa.Right);
+        double bottomInset = Math.Max(0, SystemParameters.PrimaryScreenHeight - wa.Bottom);
+
         var mode = (cfg.LayoutMode ?? "fullscreen").ToLowerInvariant();
         bool isFull = mode == "fullscreen";
+        bool isWindows = mode == "windows";
         bool isSpotlight = mode == "spotlight";
         bool isSidebar = mode == "sidebar";
 
@@ -128,13 +182,24 @@ public partial class LauncherWindow : Window
             Body.MaxWidth = 1240;
             Body.Margin = new Thickness(56, 40, 56, 30);
         }
+        else if (isWindows)
+        {
+            var (winW, winH, alignLeft, _) = GetWindowsStartMenuMetrics();
+            MenuCard.HorizontalAlignment = alignLeft ? HorizontalAlignment.Left : HorizontalAlignment.Center;
+            MenuCard.VerticalAlignment = VerticalAlignment.Bottom;
+            MenuCard.Width = winW;
+            MenuCard.Height = winH;
+            MenuCard.Margin = new Thickness(leftInset + 12, topInset + 12, rightInset + 12, bottomInset + 12);
+            Body.MaxWidth = double.PositiveInfinity;
+            Body.Margin = new Thickness(16, 14, 16, 12);
+        }
         else if (isSidebar)
         {
             MenuCard.HorizontalAlignment = HorizontalAlignment.Left;
             MenuCard.VerticalAlignment = VerticalAlignment.Stretch;
             MenuCard.Width = Math.Clamp(cfg.Width, 340, Math.Min(760, wa.Width - 24));
             MenuCard.Height = double.NaN;
-            MenuCard.Margin = new Thickness(12, 12, 0, 12);
+            MenuCard.Margin = new Thickness(leftInset + 12, topInset + 12, 0, bottomInset + 12);
             Body.MaxWidth = double.PositiveInfinity;
             Body.Margin = new Thickness(20, 20, 20, 18);
         }
@@ -144,7 +209,7 @@ public partial class LauncherWindow : Window
             MenuCard.VerticalAlignment = VerticalAlignment.Center;
             MenuCard.Width = Math.Clamp(cfg.Width, 480, Math.Min(980, wa.Width - 40));
             MenuCard.Height = Math.Clamp(cfg.Height, 360, Math.Min(740, wa.Height - 40));
-            MenuCard.Margin = new Thickness(0);
+            MenuCard.Margin = new Thickness(leftInset, topInset, rightInset, bottomInset);
             Body.MaxWidth = double.PositiveInfinity;
             Body.Margin = new Thickness(24, 20, 24, 18);
         }
@@ -154,10 +219,22 @@ public partial class LauncherWindow : Window
             MenuCard.VerticalAlignment = VerticalAlignment.Bottom;
             MenuCard.Width = Math.Clamp(cfg.Width, 520, Math.Min(1400, wa.Width - 28));
             MenuCard.Height = Math.Clamp(cfg.Height, 440, Math.Min(920, wa.Height - 28));
-            MenuCard.Margin = new Thickness(mode == "left" ? 14 : 0, 0, 0, 14);
+            MenuCard.Margin = new Thickness(leftInset + (mode == "left" ? 14 : 0), topInset + 14, rightInset, bottomInset + 14);
             Body.MaxWidth = double.PositiveInfinity;
             Body.Margin = new Thickness(24, 20, 24, 18);
         }
+
+        // Proportionale Abstände & Schriftgrößen für kompakte Windows-Menü-Größe
+        HeaderRow.Margin = isWindows ? new Thickness(0, 0, 0, 10) : new Thickness(0, 0, 0, 14);
+        Greeting.FontSize = isWindows ? 20 : 28;
+        DateText.FontSize = isWindows ? 11.5 : 13;
+        ClockText.FontSize = isWindows ? 34 : 52;
+        ClockText.Margin = isWindows ? new Thickness(0, -4, 0, 0) : new Thickness(0, -10, 0, 0);
+        SearchRow.Margin = isWindows ? new Thickness(0, 0, 0, 8) : new Thickness(0, 0, 0, 12);
+        AppsCard.Padding = isWindows ? new Thickness(10, 10, 6, 8) : new Thickness(14, 12, 8, 10);
+        Pinned.MaxHeight = isWindows ? 196 : 224;
+        RightPanel.Margin = new Thickness(isWindows ? 10 : 14, 0, 0, 0);
+        FooterRow.Margin = isWindows ? new Thickness(2, 10, 0, 0) : new Thickness(2, 14, 0, 0);
 
         // ---- Hintergrundfarbe, Deckkraft, Bild & Glow ----
         var bgCol = Theme.TryParse(cfg.BackgroundColor, out var parsed) ? parsed : Color.FromRgb(0x14, 0x0E, 0x1E);
@@ -213,7 +290,7 @@ public partial class LauncherWindow : Window
         bool showRight = cfg.ShowRightPanel && !isSidebar && !isSpotlight
                          && (cfg.ShowQuickActions || cfg.ShowSystemStats || cfg.ShowNotifications);
         RightPanel.Visibility = showRight ? Visibility.Visible : Visibility.Collapsed;
-        RightColDef.Width = showRight ? new GridLength(isFull ? 350 : 300) : new GridLength(0);
+        RightColDef.Width = showRight ? new GridLength(isFull ? 350 : isWindows ? 214 : 300) : new GridLength(0);
 
         QuickActionsCard.Visibility = cfg.ShowQuickActions ? Visibility.Visible : Visibility.Collapsed;
         SysStatsCard.Visibility = cfg.ShowSystemStats ? Visibility.Visible : Visibility.Collapsed;
@@ -319,7 +396,8 @@ public partial class LauncherWindow : Window
             {
                 double cpu = Math.Clamp(1 - (double)di / dt, 0, 1);
                 CpuValText.Text = $"{cpu * 100:0} %";
-                CpuBar.Width = 118 * cpu;
+                double cpuMaxW = CpuBar.Parent is FrameworkElement cp && cp.ActualWidth > 10 ? cp.ActualWidth : 118;
+                CpuBar.Width = cpuMaxW * cpu;
             }
             _cpuIdle = i; _cpuTotal = t;
         }
@@ -329,7 +407,8 @@ public partial class LauncherWindow : Window
             double used = (mem.ullTotalPhys - mem.ullAvailPhys) / 1073741824.0;
             double total = mem.ullTotalPhys / 1073741824.0;
             RamValText.Text = $"{used:0.0}/{total:0} GB";
-            RamBar.Width = 118 * Math.Clamp(used / total, 0, 1);
+            double ramMaxW = RamBar.Parent is FrameworkElement rp && rp.ActualWidth > 10 ? rp.ActualWidth : 118;
+            RamBar.Width = ramMaxW * Math.Clamp(used / total, 0, 1);
         }
     }
 
@@ -496,7 +575,9 @@ public partial class LauncherWindow : Window
     {
         int count = List.Items.Count;
         double tileW = Config.Current.Launcher.TileSize switch { "small" => 94, "large" => 138, _ => 116 };
-        bool listMode = string.Equals(Config.Current.Launcher.AppsViewMode, "list", StringComparison.OrdinalIgnoreCase);
+        var mode = (Config.Current.Launcher.LayoutMode ?? "").ToLowerInvariant();
+        bool listMode = string.Equals(Config.Current.Launcher.AppsViewMode, "list", StringComparison.OrdinalIgnoreCase)
+                        || mode is "sidebar" or "spotlight";
         int cols = listMode ? 1 : Math.Max(1, (int)(List.ActualWidth / tileW));
         int i = List.SelectedIndex;
         int Move(int d) => Math.Clamp(i < 0 ? 0 : i + d, 0, count - 1);

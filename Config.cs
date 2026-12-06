@@ -120,7 +120,7 @@ public sealed class LauncherSettings
     public string ExtraMenuKeyLabel { get; set; } = "Menü-Taste (Apps)";
 
     // Layout & Form
-    /// <summary>fullscreen, center, left, sidebar, spotlight</summary>
+    /// <summary>fullscreen, windows, center, left, sidebar, spotlight</summary>
     public string LayoutMode { get; set; } = "fullscreen";
     public double Width { get; set; } = 860;
     public double Height { get; set; } = 660;
@@ -373,6 +373,20 @@ public sealed class ShellSettings
 
     // 100 % konfigurierbares Custom-Startmenü (Windows-Taste & Extra-Menü-Taste)
     public LauncherSettings Launcher { get; set; } = new();
+
+    // Custom Mauszeiger (systemweit per Win32, beim Deaktivieren/Beenden wieder Windows-Standard)
+    public bool CustomCursorEnabled { get; set; }
+    /// <summary>neon-arrow, cyber-blade, minimal-dot, precision-cross, sakura, custom</summary>
+    public string CustomCursorStyle { get; set; } = "neon-arrow";
+    public string? CustomCursorPath { get; set; }
+    public string? CustomCursorHandPath { get; set; }
+    public bool CustomCursorApplyToHand { get; set; } = true;
+    public bool CustomCursorApplyToText { get; set; }
+    public int CustomCursorSize { get; set; } = 36;
+    /// <summary>Optionale Hex-Farbe für eingebaute Cursor-Stile (leer = FancyEngine-Akzentfarbe).</summary>
+    public string CustomCursorColor { get; set; } = "";
+    /// <summary>Klickpunkt für eigene Bild-Dateien: topleft, topcenter, center</summary>
+    public string CustomCursorHotspot { get; set; } = "topleft";
 
     // System
     public bool WinKeyOpensLauncher { get; set; }
