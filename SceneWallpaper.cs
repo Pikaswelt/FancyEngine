@@ -107,31 +107,6 @@ public static class SceneWallpaper
         };
         var manifestPath = Path.Combine(targetDir, ManifestFileName);
         await File.WriteAllTextAsync(manifestPath, JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }), ct);
-        try
-        {
-            var dbg = new
-            {
-                converterVersion = CurrentConverterVersion,
-                orthoW = sceneData.OrthoW,
-                orthoH = sceneData.OrthoH,
-                layers = sceneData.Layers.Select(l => new
-                {
-                    l.Id, l.ZOrder, l.Src, l.IsVideo, l.Width, l.Height, l.HasPuppetMdl,
-                    frames = l.Frames?.Count ?? 0,
-                    effects = l.Effects.Select(e => new { e.Kind, e.Strength, e.Speed, e.Scale, e.MaskSrc, e.FlowSrc })
-                }),
-                particles = sceneData.Particles.Select(p => new
-                {
-                    p.ZOrder, p.Src, p.Count, p.AnimationMode, p.X, p.Y, p.EmitW, p.EmitH,
-                    p.VxMin, p.VxMax, p.VyMin, p.VyMax, p.GravityX, p.GravityY, p.LifeMin, p.LifeMax,
-                    frames = p.Frames?.Count ?? 0
-                }),
-                soundGroups = sceneData.SoundGroups.Select(g => new { g.Mode, g.Volume, tracks = g.Tracks.Count })
-            };
-            await File.WriteAllTextAsync(Path.Combine(targetDir, "scene-debug.json"),
-                JsonSerializer.Serialize(dbg, new JsonSerializerOptions { WriteIndented = true }), ct);
-        }
-        catch { }
         return manifestPath;
     }
 
@@ -208,31 +183,6 @@ public static class SceneWallpaper
         };
         var manifestPath = Path.Combine(targetDir, ManifestFileName);
         await File.WriteAllTextAsync(manifestPath, JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }), ct);
-        try
-        {
-            var dbg = new
-            {
-                converterVersion = CurrentConverterVersion,
-                orthoW = sceneData.OrthoW,
-                orthoH = sceneData.OrthoH,
-                layers = sceneData.Layers.Select(l => new
-                {
-                    l.Id, l.ZOrder, l.Src, l.IsVideo, l.Width, l.Height, l.HasPuppetMdl,
-                    frames = l.Frames?.Count ?? 0,
-                    effects = l.Effects.Select(e => new { e.Kind, e.Strength, e.Speed, e.Scale, e.MaskSrc, e.FlowSrc })
-                }),
-                particles = sceneData.Particles.Select(p => new
-                {
-                    p.ZOrder, p.Src, p.Count, p.AnimationMode, p.X, p.Y, p.EmitW, p.EmitH,
-                    p.VxMin, p.VxMax, p.VyMin, p.VyMax, p.GravityX, p.GravityY, p.LifeMin, p.LifeMax,
-                    frames = p.Frames?.Count ?? 0
-                }),
-                soundGroups = sceneData.SoundGroups.Select(g => new { g.Mode, g.Volume, tracks = g.Tracks.Count })
-            };
-            await File.WriteAllTextAsync(Path.Combine(targetDir, "scene-debug.json"),
-                JsonSerializer.Serialize(dbg, new JsonSerializerOptions { WriteIndented = true }), ct);
-        }
-        catch { }
         return manifestPath;
     }
 
@@ -292,31 +242,6 @@ public static class SceneWallpaper
         };
         var manifestPath = Path.Combine(targetDir, ManifestFileName);
         await File.WriteAllTextAsync(manifestPath, JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }), ct);
-        try
-        {
-            var dbg = new
-            {
-                converterVersion = CurrentConverterVersion,
-                orthoW = sceneData.OrthoW,
-                orthoH = sceneData.OrthoH,
-                layers = sceneData.Layers.Select(l => new
-                {
-                    l.Id, l.ZOrder, l.Src, l.IsVideo, l.Width, l.Height, l.HasPuppetMdl,
-                    frames = l.Frames?.Count ?? 0,
-                    effects = l.Effects.Select(e => new { e.Kind, e.Strength, e.Speed, e.Scale, e.MaskSrc, e.FlowSrc })
-                }),
-                particles = sceneData.Particles.Select(p => new
-                {
-                    p.ZOrder, p.Src, p.Count, p.AnimationMode, p.X, p.Y, p.EmitW, p.EmitH,
-                    p.VxMin, p.VxMax, p.VyMin, p.VyMax, p.GravityX, p.GravityY, p.LifeMin, p.LifeMax,
-                    frames = p.Frames?.Count ?? 0
-                }),
-                soundGroups = sceneData.SoundGroups.Select(g => new { g.Mode, g.Volume, tracks = g.Tracks.Count })
-            };
-            await File.WriteAllTextAsync(Path.Combine(targetDir, "scene-debug.json"),
-                JsonSerializer.Serialize(dbg, new JsonSerializerOptions { WriteIndented = true }), ct);
-        }
-        catch { }
         return manifestPath;
     }
 
