@@ -27,7 +27,7 @@ namespace FancyEngine;
 public static partial class SceneWallpaper
 {
     public const string ManifestFileName = "fancy.wallpaper.json";
-    public const int CurrentConverterVersion = 9;
+    public const int CurrentConverterVersion = 10;
 
     enum Rg88Mode { Sprite, Mask, FlowMap }
 
@@ -717,6 +717,18 @@ public static partial class SceneWallpaper
         public AnimTrack? AlphaAnim { get; set; }
     }
 
+    sealed class ParticleEmitZone
+    {
+        public double OriginX { get; set; }
+        public double OriginY { get; set; }
+        public double EmitW { get; set; }
+        public double EmitH { get; set; }
+        public double DistMinX { get; set; }
+        public double DistMinY { get; set; }
+        public bool Sphere { get; set; }
+        public double Weight { get; set; } = 1.0;
+    }
+
     sealed class SceneParticleSpec
     {
         public int Id { get; set; }
@@ -742,6 +754,7 @@ public static partial class SceneWallpaper
         public double DistMinX { get; set; }
         public double DistMinY { get; set; }
         public bool SphereEmitter { get; set; }
+        public List<ParticleEmitZone>? EmitZones { get; set; }
         public int Count { get; set; } = 48;
         public double Rate { get; set; } = 12;
         public int Instantaneous { get; set; }
@@ -2116,8 +2129,9 @@ public static partial class SceneWallpaper
                 }
             }
 
-            // Control-Points (Maus-Verknüpfung erkennen)
+            // Control-Points (Maus-Verknüpfung & Offset erkennen)
             var mouseControlPoints = new HashSet<int>();
+            var cpOffsets = new Dictionary<int, (double X, double Y)>();
             if (root.TryGetProperty("controlpoint", out var cps) && cps.ValueKind == JsonValueKind.Array)
             {
                 foreach (var cp in cps.EnumerateArray())
@@ -2126,13 +2140,20 @@ public static partial class SceneWallpaper
                     int cpId = (int)Math.Round(ReadNumberProp(cp, "id", userProps, -1));
                     int cpFlags = (int)Math.Round(ReadNumberProp(cp, "flags", userProps, 0));
                     bool lockMouse = ReadBoolProp(cp, "locktomouse", userProps, false) || (cpFlags & 2) != 0;
-                    if (cpId >= 0 && lockMouse) mouseControlPoints.Add(cpId);
+                    if (cpId >= 0)
+                    {
+                        if (lockMouse) mouseControlPoints.Add(cpId);
+                        var (cpx, cpy, _) = ReadVec3Prop(cp, "offset", userProps, 0, 0, 0);
+                        if (Math.Abs(cpx) > 0.001 || Math.Abs(cpy) > 0.001)
+                            cpOffsets[cpId] = (cpx, cpy);
+                    }
                 }
             }
 
-            // Emitter-Bereich, DistMin, Instantaneous & Rate (auch Multi-Emitter!)
+            // Emitter-Bereich, DistMin, Instantaneous & Rate (lokale Koordinaten, ohne doppelte sx/sy-Skalierung!)
             if (root.TryGetProperty("emitter", out var emitters) && emitters.ValueKind == JsonValueKind.Array)
             {
+                var zones = new List<ParticleEmitZone>();
                 bool firstEmitter = true;
                 foreach (var em in emitters.EnumerateArray())
                 {
@@ -2143,44 +2164,49 @@ public static partial class SceneWallpaper
                     if (firstEmitter) { spec.Rate = emRate; spec.Instantaneous = emInst; }
                     else { spec.Rate = Math.Min(240, spec.Rate + emRate); spec.Instantaneous = Math.Min(1024, spec.Instantaneous + emInst); }
 
+                    int emCp = (int)Math.Round(ReadNumberProp(em, "controlpoint", userProps, 0));
+                    var (cpOffX, cpOffY) = cpOffsets.TryGetValue(emCp, out var cpo) ? cpo : (0.0, 0.0);
                     var (eox, eoy, _) = ReadVec3Prop(em, "origin", userProps, 0, 0, 0);
-                    if (firstEmitter) { spec.EmitOriginX = eox * sx; spec.EmitOriginY = eoy * sy; }
+                    eox += cpOffX;
+                    eoy += cpOffY;
                     bool hasDir = em.TryGetProperty("directions", out _);
                     var (dirX, dirY, _) = ReadVec3Prop(em, "directions", userProps, 1, 1, 0);
-                    double dirScaleX = Math.Abs(dirX) > 0.001 ? Math.Abs(dirX) : (hasDir ? 0.02 : 1.0);
-                    double dirScaleY = Math.Abs(dirY) > 0.001 ? Math.Abs(dirY) : (hasDir ? 0.02 : 1.0);
+                    double dirScaleX = hasDir ? Math.Abs(dirX) : 1.0;
+                    double dirScaleY = hasDir ? Math.Abs(dirY) : 1.0;
 
-                    if (en.Contains("sphere"))
+                    bool isSphere = en.Contains("sphere");
+                    double defMax = isSphere ? 250 : (en.Contains("box") ? 400 : 0);
+                    var (dmx, dmy, _) = ReadVec3Prop(em, "distancemax", userProps, defMax, defMax, 0);
+                    var (dnx, dny, _) = ReadVec3Prop(em, "distancemin", userProps, 0, 0, 0);
+                    double ew = Math.Max(0, Math.Abs(dmx) * 2 * dirScaleX);
+                    double eh = Math.Max(0, Math.Abs(dmy) * 2 * dirScaleY);
+                    double dminX = Math.Abs(dnx) * dirScaleX;
+                    double dminY = Math.Abs(dny) * dirScaleY;
+
+                    if (firstEmitter)
                     {
-                        spec.SphereEmitter = true;
-                        var (dmx, dmy, _) = ReadVec3Prop(em, "distancemax", userProps, 250, 250, 0);
-                        var (dnx, dny, _) = ReadVec3Prop(em, "distancemin", userProps, 0, 0, 0);
-                        double ew = Math.Max(16, Math.Abs(dmx) * 2 * dirScaleX * Math.Abs(sx));
-                        double eh = Math.Max(16, Math.Abs(dmy) * 2 * dirScaleY * Math.Abs(sy));
-                        spec.EmitW = firstEmitter ? ew : Math.Max(spec.EmitW, ew);
-                        spec.EmitH = firstEmitter ? eh : Math.Max(spec.EmitH, eh);
-                        if (firstEmitter)
-                        {
-                            spec.DistMinX = Math.Abs(dnx) * dirScaleX * Math.Abs(sx);
-                            spec.DistMinY = Math.Abs(dny) * dirScaleY * Math.Abs(sy);
-                        }
+                        spec.SphereEmitter = isSphere;
+                        spec.EmitOriginX = eox;
+                        spec.EmitOriginY = eoy;
+                        spec.EmitW = ew;
+                        spec.EmitH = eh;
+                        spec.DistMinX = dminX;
+                        spec.DistMinY = dminY;
                     }
-                    else if (en.Contains("box"))
+                    zones.Add(new ParticleEmitZone
                     {
-                        var (dx, dy, _) = ReadVec3Prop(em, "distancemax", userProps, 400, 400, 0);
-                        var (dnx, dny, _) = ReadVec3Prop(em, "distancemin", userProps, 0, 0, 0);
-                        double ew = Math.Max(16, Math.Abs(dx) * 2 * dirScaleX * Math.Abs(sx));
-                        double eh = Math.Max(16, Math.Abs(dy) * 2 * dirScaleY * Math.Abs(sy));
-                        spec.EmitW = firstEmitter ? ew : Math.Max(spec.EmitW, ew);
-                        spec.EmitH = firstEmitter ? eh : Math.Max(spec.EmitH, eh);
-                        if (firstEmitter)
-                        {
-                            spec.DistMinX = Math.Abs(dnx) * dirScaleX * Math.Abs(sx);
-                            spec.DistMinY = Math.Abs(dny) * dirScaleY * Math.Abs(sy);
-                        }
-                    }
+                        OriginX = eox,
+                        OriginY = eoy,
+                        EmitW = ew,
+                        EmitH = eh,
+                        DistMinX = dminX,
+                        DistMinY = dminY,
+                        Sphere = isSphere,
+                        Weight = Math.Max(0.1, emRate + emInst)
+                    });
                     firstEmitter = false;
                 }
+                if (zones.Count > 1) spec.EmitZones = zones;
             }
 
             bool hasVel = false;
@@ -2226,18 +2252,24 @@ public static partial class SceneWallpaper
                     {
                         double spdMin = ReadNumberProp(ini, "speedmin", userProps, 20);
                         double spdMax = ReadNumberProp(ini, "speedmax", userProps, 80);
-                        double scale = Math.Clamp(ReadNumberProp(ini, "scale", userProps, 1.0), 0.05, 4.0);
+                        if (spdMax < spdMin) (spdMin, spdMax) = (spdMax, spdMin);
+                        double scale = Math.Clamp(ReadNumberProp(ini, "scale", userProps, 1.0), 0.0, 4.0);
                         var (fx, fy, _) = ReadVec3Prop(ini, "forward", userProps, 0, 1, 0);
-                        var (rx, ry, _) = ReadVec3Prop(ini, "right", userProps, 1, 0, 0);
+                        var (rx, ry, _) = ReadVec3Prop(ini, "right", userProps, -fy, fx, 0);
                         double flen = Math.Sqrt(fx * fx + fy * fy);
                         if (flen > 0.001) { fx /= flen; fy /= flen; } else { fx = 0; fy = 1; }
+                        double rlen = Math.Sqrt(rx * rx + ry * ry);
+                        if (rlen > 0.001) { rx /= rlen; ry /= rlen; } else { rx = -fy; ry = fx; }
                         double avg = (spdMin + spdMax) * 0.5;
-                        double spread = avg * Math.Min(1.2, scale * 0.55);
+                        double halfFwd = (spdMax - spdMin) * 0.5;
+                        double spread = Math.Abs(avg) * Math.Min(1.0, scale * 0.45);
                         double cx = fx * avg, cy = fy * avg;
-                        spec.VxMin = cx - spread * Math.Max(0.25, Math.Abs(rx) + Math.Abs(fy));
-                        spec.VxMax = cx + spread * Math.Max(0.25, Math.Abs(rx) + Math.Abs(fy));
-                        spec.VyMin = cy - spread * Math.Max(0.25, Math.Abs(ry) + Math.Abs(fx));
-                        spec.VyMax = cy + spread * Math.Max(0.25, Math.Abs(ry) + Math.Abs(fx));
+                        double hwX = Math.Abs(fx) * halfFwd + Math.Abs(rx) * spread;
+                        double hwY = Math.Abs(fy) * halfFwd + Math.Abs(ry) * spread;
+                        spec.VxMin = cx - hwX;
+                        spec.VxMax = cx + hwX;
+                        spec.VyMin = cy - hwY;
+                        spec.VyMax = cy + hwY;
                         hasVel = true;
                     }
                     else if (name.Contains("colorrandom"))
@@ -3988,41 +4020,53 @@ public static partial class SceneWallpaper
     const colEnd = p.colorEnd ? parseHexRgb(p.colorEnd) : null;
     const maxCount = Math.min(p.count ?? 48, 1024);
     const speedMul = p.speedMult ?? 1;
-    const objScale = ((Math.abs(p.scaleX ?? 1) + Math.abs(p.scaleY ?? 1)) * 0.5) || 1;
-    const angCos = Math.cos(p.angleRad ?? 0), angSin = Math.sin(p.angleRad ?? 0);
     const frameCount = p.frames ? p.frames.length : 0;
     const avgLife = ((p.lifeMin ?? 2) + (p.lifeMax ?? 6)) * 0.5;
     const rate = p.rate ?? 12;
     const targetInitial = Math.min(maxCount, Math.max(p.instantaneous || 0, rate > 0 ? Math.ceil(rate * avgLife) : maxCount));
+    const emitZones = (p.emitZones && p.emitZones.length)
+      ? p.emitZones
+      : [{ originX: p.emitOriginX ?? 0, originY: p.emitOriginY ?? 0, emitW: p.emitW ?? 0, emitH: p.emitH ?? 0, distMinX: p.distMinX ?? 0, distMinY: p.distMinY ?? 0, sphere: !!p.sphereEmitter, weight: 1 }];
+    const totalZoneW = emitZones.reduce((a, z) => a + (z.weight || 1), 0) || 1;
+    function pickZone() {
+      if (emitZones.length === 1) return emitZones[0];
+      let r = Math.random() * totalZoneW;
+      for (const z of emitZones) { r -= (z.weight || 1); if (r <= 0) return z; }
+      return emitZones[0];
+    }
 
     function spawnDot(prewarm) {
+      const z = pickZone();
       let sx, sy;
-      if (p.sphereEmitter) {
+      if (z.sphere) {
         const a = Math.random() * Math.PI * 2;
-        const rxMax = (p.emitW ?? 400) * 0.5, ryMax = (p.emitH ?? 400) * 0.5;
-        const rxMin = Math.min(rxMax, p.distMinX ?? 0), ryMin = Math.min(ryMax, p.distMinY ?? 0);
+        const rxMax = (z.emitW ?? 0) * 0.5, ryMax = (z.emitH ?? 0) * 0.5;
+        const rxMin = Math.min(rxMax, z.distMinX ?? 0), ryMin = Math.min(ryMax, z.distMinY ?? 0);
         const rf = Math.sqrt(Math.random());
-        sx = (p.emitOriginX ?? 0) + Math.cos(a) * (rxMin + rf * (rxMax - rxMin));
-        sy = (p.emitOriginY ?? 0) + Math.sin(a) * (ryMin + rf * (ryMax - ryMin));
+        sx = (z.originX ?? 0) + Math.cos(a) * (rxMin + rf * (rxMax - rxMin));
+        sy = (z.originY ?? 0) + Math.sin(a) * (ryMin + rf * (ryMax - ryMin));
       } else {
-        let bx = (Math.random() - 0.5) * (p.emitW ?? 800);
-        let by = (Math.random() - 0.5) * (p.emitH ?? 400);
-        if ((p.distMinX ?? 0) > 0 && Math.abs(bx) < p.distMinX) bx = (bx < 0 ? -1 : 1) * (p.distMinX + Math.random() * Math.max(1, (p.emitW ?? 800) * 0.5 - p.distMinX));
-        if ((p.distMinY ?? 0) > 0 && Math.abs(by) < p.distMinY) by = (by < 0 ? -1 : 1) * (p.distMinY + Math.random() * Math.max(1, (p.emitH ?? 400) * 0.5 - p.distMinY));
-        sx = (p.emitOriginX ?? 0) + bx;
-        sy = (p.emitOriginY ?? 0) + by;
+        let bx = (Math.random() - 0.5) * (z.emitW ?? 0);
+        let by = (Math.random() - 0.5) * (z.emitH ?? 0);
+        if ((z.distMinX ?? 0) > 0 && Math.abs(bx) < z.distMinX) bx = (bx < 0 ? -1 : 1) * (z.distMinX + Math.random() * Math.max(0, (z.emitW ?? 0) * 0.5 - z.distMinX));
+        if ((z.distMinY ?? 0) > 0 && Math.abs(by) < z.distMinY) by = (by < 0 ? -1 : 1) * (z.distMinY + Math.random() * Math.max(0, (z.emitH ?? 0) * 0.5 - z.distMinY));
+        sx = (z.originX ?? 0) + bx;
+        sy = (z.originY ?? 0) + by;
       }
       const lifeMin = p.lifeMin ?? 2;
       const lifeMax = Math.max(lifeMin + 0.1, p.lifeMax ?? 6);
       const life = lifeMin + Math.random() * (lifeMax - lifeMin);
       const age = prewarm ? Math.random() * life : 0;
 
-      const vx0 = ((p.vxMin ?? 0) + Math.random() * ((p.vxMax ?? 0) - (p.vxMin ?? 0))) * speedMul;
-      const vy0 = ((p.vyMin ?? 0) + Math.random() * ((p.vyMax ?? 0) - (p.vyMin ?? 0))) * speedMul;
-      const vx = vx0 * angCos - vy0 * angSin;
-      const vy = vx0 * angSin + vy0 * angCos;
-      const gx = (p.gravityX ?? 0) * speedMul;
-      const gy = (p.gravityY ?? 0) * speedMul;
+      // Lokale Geschwindigkeit (Rotation/Skalierung erfolgt genau 1x beim Transformieren in frame())
+      const vx = ((p.vxMin ?? 0) + Math.random() * ((p.vxMax ?? 0) - (p.vxMin ?? 0))) * speedMul;
+      const vy = ((p.vyMin ?? 0) + Math.random() * ((p.vyMax ?? 0) - (p.vyMin ?? 0))) * speedMul;
+      const gxW = (p.gravityX ?? 0) * speedMul, gyW = (p.gravityY ?? 0) * speedMul;
+      const ca0 = Math.cos(p.angleRad ?? 0), sa0 = Math.sin(p.angleRad ?? 0);
+      const sx0 = Math.abs(p.scaleX ?? 1) > 1e-4 ? (p.scaleX ?? 1) : 1;
+      const sy0 = Math.abs(p.scaleY ?? 1) > 1e-4 ? (p.scaleY ?? 1) : 1;
+      const gx = (gxW * ca0 + gyW * sa0) / sx0;
+      const gy = (-gxW * sa0 + gyW * ca0) / sy0;
       const drag = p.drag ?? 0;
       const effT = drag > 0.05 ? (1 - Math.exp(-drag * age)) / drag : age;
       const curVx = vx + gx * effT;
@@ -4041,7 +4085,7 @@ public static partial class SceneWallpaper
         vx: curVx,
         vy: curVy,
         life, age,
-        sz: (sizeMin + Math.random() * (sizeMax - sizeMin)) * objScale,
+        sz: sizeMin + Math.random() * (sizeMax - sizeMin),
         alpha: alphaMin + Math.random() * (alphaMax - alphaMin),
         rot: rotMin + Math.random() * (rotMax - rotMin),
         rotX: (p.rotXMin ?? 0) + Math.random() * ((p.rotXMax ?? 0) - (p.rotXMin ?? 0)),
@@ -4478,8 +4522,14 @@ public static partial class SceneWallpaper
         const baseX = (p.id != null && nodeMap.has(p.id)) ? pw.x : (p.parentId != null ? pw.x + p.x : p.x);
         const baseY = (p.id != null && nodeMap.has(p.id)) ? pw.y : (p.parentId != null ? pw.y + p.y : p.y);
         const speedMul = p.speedMult ?? 1;
-        const gx = (p.gravityX ?? 0) * speedMul;
-        const gy = (p.gravityY ?? 0) * speedMul;
+        const pCa = Math.cos(pw.ang || 0), pSa = Math.sin(pw.ang || 0);
+        const psx = Math.abs(pw.sx ?? 1) > 1e-4 ? (pw.sx ?? 1) : 1;
+        const psy = Math.abs(pw.sy ?? 1) > 1e-4 ? (pw.sy ?? 1) : 1;
+        const pScale = ((Math.abs(psx) + Math.abs(psy)) * 0.5) || 1;
+        const gxW = (p.gravityX ?? 0) * speedMul;
+        const gyW = (p.gravityY ?? 0) * speedMul;
+        const gx = (gxW * pCa + gyW * pSa) / psx;
+        const gy = (-gxW * pSa + gyW * pCa) / psy;
 
         // Rate-gesteuertes Nachspawnen bis maxCount
         if (em.rate > 0 && em.dots.length < em.maxCount) {
@@ -4566,19 +4616,20 @@ public static partial class SceneWallpaper
             szScale *= 1 + p.oscSizeScale * Math.sin(t * (p.oscSizeFreq ?? 2) + d.ph);
           }
 
-          let drawW = d.sz * szScale * coverScale;
+          let drawW = d.sz * szScale * pScale * coverScale;
           let drawH = drawW;
           let drawRot = -d.rot;
           if (p.trailMode) {
-            const spd = Math.hypot(d.vx, d.vy);
+            const wvx = d.vx * psx * pCa - d.vy * psy * pSa;
+            const wvy = d.vx * psx * pSa + d.vy * psy * pCa;
+            const spd = Math.hypot(wvx, wvy);
             drawH = Math.max(drawW, spd * (p.trailLength ?? 0.08) * coverScale);
-            drawRot = Math.atan2(d.vx, d.vy);
+            drawRot = Math.atan2(wvx, wvy);
           } else if (Math.abs(d.rotX) > 0.001 || Math.abs(d.rotY) > 0.001) {
             drawW *= (0.25 + 0.75 * Math.abs(Math.cos(d.rotY)));
             drawH *= (0.25 + 0.75 * Math.abs(Math.cos(d.rotX)));
           }
 
-          const pCa = Math.cos(pw.ang || 0), pSa = Math.sin(pw.ang || 0);
           const pxLoc = d.x * (pw.sx ?? 1), pyLoc = d.y * (pw.sy ?? 1);
           const wxPos = baseX + (pxLoc * pCa - pyLoc * pSa);
           const wyPos = baseY + (pxLoc * pSa + pyLoc * pCa);
