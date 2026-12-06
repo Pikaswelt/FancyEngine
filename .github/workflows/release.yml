@@ -60,21 +60,16 @@ jobs:
         run: |
           SETUP_EXE="setup-out/FancyEngine-Setup-${VER}.exe"
           cat <<'EOF' > release-notes.md
-          ## FancyEngine v0.6.5
+          ## FancyEngine v0.6.6
 
-          ### Neu: Konfigurierbarer Fenster-Intro-Swipe
-          - **Intro-Swipe an-/ausschaltbar & global nutzbar (`Aussehen` → „Fenster-Intro-Swipe“):** Die Einblend-Swipe-Animation für FancyEngine-Fenster lässt sich jetzt ein-/ausschalten und optional **für alle anderen Windows-Fenster** (Explorer, Browser, Discord, Spiele usw.) beim Öffnen und Wiederherstellen aktivieren.
-          - **Vollbild-, Maximierte & Bild-in-Bild-Fenster:** Eigene Schalter für maximierte/Vollbild-Apps sowie schwebende Bild-in-Bild-Fenster (PiP).
-          - **Voll anpassbar:** Richtung (Links, Rechts, Oben, Unten, Zufall), Geschwindigkeit (120–1500 ms), Swipe-Weite (10–100 %), Animations-Stil (Sanft, Knackig, Federnd, Linear), Fade-Einblendung & Live-Vorschau.
-          - **Start-Intro-Wipe:** Auch der Balken-Wipe bzw. das Streifen-Banner unter „Start-Animation“ kann ein-/ausgeschaltet und in alle 4 Richtungen konfiguriert werden.
-
-          ### Verbessert: 1:1 Wallpaper-Engine-Konverter (`ConverterVersion = 7`)
-          - **Neue WE-Effekte & verbesserte Shader:** `depthparallax` (3D-Tiefen-Parallax), `edgeglow`/`outline` (Sobel-Kantenglühung), `fisheye`, `swirl`, `scanlines`/`crt`, `filmgrain`, `pixelate`/`mosaic`, `radialblur`, `glint`/`shine`, mehrstufige FBM-`fire`/`clouds`, radiale `godrays`, 12-Tap-`bloom`, maskiertes UV-`spin` sowie WebGL2-Blendmodi `darken`, `lighten` & `subtract`.
-          - **Texturen & Container:** `RG88`-Maskenkorrektur (kein Quadrieren/Ausnullen mehr), `DX10`-DDS-Header + `RGBA16F` + BGRA-Swap + 24-Bit-DDS, Graustufen-TGA (`3`/`11`), WebP-PoT-Cropping und >2-GB-PKG-Unterstützung.
-          - **Szene, Partikel, SceneScript & Web-API:** Versteckte/0-Alpha-Ebenen bleiben für `thisScene.getLayer` erhalten, `import`-Strip + `WEMath`/`WEColor`/live `getLayer` + `cursorLeftDown` in SceneScript, Multi-Emitter & `maxcount` ab 1 ohne Zwangsdrift, Eltern-Rotation/Skalierung für Partikel, `Text`-Parallax/Padding/Wrapping, echtes Stereo-L/R-128-Band-Audio, SMTC-Thumbnail-Farben, `wallpaperRequestRandomFileForProperty` für `directory`-Properties, WE-`DISPLAY`-Keys in `config.json` & App-`arguments`.
+          ### Verbessert: Wallpaper-Engine-Import (PR #1)
+          - **Eigene Szenendateien laden:** `ImportSceneAsync` berücksichtigt die in `project.json` angegebene `.json`-Szenendatei, bevor auf `scene.json` zurückgefallen wird.
+          - **Szenen ohne expliziten Typ erkennen:** Projekte ohne `type`-Feld werden über ein `objects`-Array in der referenzierten Szenen-JSON als Szene erkannt.
+          - **Video-Ersatzsuche ohne Vorschauen:** Fehlt die angegebene Videodatei, überspringt die Fallback-Suche `preview`-/`preview.*`-Dateien und berücksichtigt `.webm`-Videos.
+          - **Regressionstests:** Neue Import-Checks unter `tests/ImportChecks.ps1`.
 
           ### Download
-          - **`FancyEngine-Setup-0.6.5.exe`** – Empfohlener 1-Klick-Installer
+          - **`FancyEngine-Setup-0.6.6.exe`** – Empfohlener 1-Klick-Installer
           - **`FancyEngine-win-x64.zip`** – Portable / Auto-Updater-Archiv
           EOF
 

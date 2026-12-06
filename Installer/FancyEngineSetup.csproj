@@ -7,9 +7,9 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <ApplicationIcon>..\app.ico</ApplicationIcon>
-    <AssemblyName>FancyEngine-Setup-0.6.5</AssemblyName>
+    <AssemblyName>FancyEngine-Setup-0.6.6</AssemblyName>
     <RootNamespace>FancyEngineSetup</RootNamespace>
-    <Version>0.6.5</Version>
+    <Version>0.6.6</Version>
     <PublishSingleFile>true</PublishSingleFile>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <SatelliteResourceLanguages>de;en</SatelliteResourceLanguages>
