@@ -27,7 +27,7 @@ namespace FancyEngine;
 public static partial class SceneWallpaper
 {
     public const string ManifestFileName = "fancy.wallpaper.json";
-    public const int CurrentConverterVersion = 10;
+    public const int CurrentConverterVersion = 11;
 
     enum Rg88Mode { Sprite, Mask, FlowMap }
 

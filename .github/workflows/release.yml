@@ -60,15 +60,15 @@ jobs:
         run: |
           SETUP_EXE="setup-out/FancyEngine-Setup-${VER}.exe"
           cat <<'EOF' > release-notes.md
-          ## FancyEngine v0.6.10
+          ## FancyEngine v0.6.11
 
-          ### Gefixt: Exakte Partikel-Startpunkte & -Richtung (`ConverterVersion = 10`)
-          - **Keine doppelte Skalierung/Rotation mehr:** `EmitOrigin`, `EmitW/H` und Startgeschwindigkeit bleiben im lokalen Partikel-Raum und werden in `frame()` genau einmal mit `(pw.sx, pw.sy, pw.ang)` transformiert – kein doppeltes Verschieben und kein doppelter Winkel mehr.
-          - **Punktgenaue Emitter & Multi-Emitter:** `distancemax = 0` wird nicht mehr auf 16 px aufgebläht, `directions` wird exakt angewendet, `controlpoint.offset` wird berücksichtigt und mehrere Emitter pro Partikeldatei behalten jeweils ihren eigenen Ursprung.
-          - **Korrekte `turbulentvelocity`-Richtung & Welt-Schwerkraft:** Streuung wird exakt im `(forward, right)`-Koordinatensystem berechnet und `gravity` bleibt auch bei gedrehten Emittern weltfest.
+          ### Neu: 3D-Wallpapers mit Projekt-Shadern, Licht, Kamerafahrten & Audioreaktion (PR #3, `ConverterVersion = 11`)
+          - **Projekt-Shader für 3D-Modelle:** Lädt `.vert`/`.frag`-Materialshader mit bis zu 8 Texturslots und `usershadervalues`-Uniforms über die neue Shader-Brücke in `ModelEnvironment.cs` und `SceneModels.cs`.
+          - **Licht & Kamerafahrten:** Unterstützt `ambientcolor`, `skylightcolor`, bis zu 4 Punktlichter (`point`) sowie animierte Kamerapfade (`camera.paths`) direkt im 3D-Renderer.
+          - **Audioreaktive 3D-Uniforms & Auto-Reimport:** Übergibt 16-Band-Audio-Spektrum (`g_AudioSpectrum16Left`/`Right`) aus der WebView2-Audiobrücke an 3D-Shader und aktualisiert bestehende Scene-Wallpapers automatisch über `HasModelRendererUpdate`.
 
           ### Download
-          - **`FancyEngine-Setup-0.6.10.exe`** – Empfohlener 1-Klick-Installer
+          - **`FancyEngine-Setup-0.6.11.exe`** – Empfohlener 1-Klick-Installer
           - **`FancyEngine-win-x64.zip`** – Portable / Auto-Updater-Archiv
           EOF
 
