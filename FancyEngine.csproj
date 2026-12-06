@@ -22,6 +22,7 @@
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     <SatelliteResourceLanguages>de;en</SatelliteResourceLanguages>
     <NoWarn>$(NoWarn);WFO0003</NoWarn>
+    <DefaultItemExcludes>$(DefaultItemExcludes);Installer\**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>

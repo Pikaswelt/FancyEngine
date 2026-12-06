@@ -1,6 +1,8 @@
 bin/
 obj/
 publish/
+Installer/payload.zip
+Installer/out/
 .vs/
 *.user
 *.suo

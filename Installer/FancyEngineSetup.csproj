@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0-windows10.0.19041.0</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <ApplicationIcon>..\app.ico</ApplicationIcon>
+    <AssemblyName>FancyEngine-Setup-0.5.1</AssemblyName>
+    <RootNamespace>FancyEngineSetup</RootNamespace>
+    <Version>0.5.1</Version>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <SatelliteResourceLanguages>de;en</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="payload.zip" LogicalName="FancyEngineSetup.payload.zip" />
+    <Resource Include="..\StarterWallpapers\06_Cosmic_Obsidian_Eclipse.png" Link="backdrop.png" />
+  </ItemGroup>
+
+</Project>
