@@ -27,7 +27,9 @@ namespace FancyEngine;
 public static class SceneWallpaper
 {
     public const string ManifestFileName = "fancy.wallpaper.json";
-    public const int CurrentConverterVersion = 7;
+    public const int CurrentConverterVersion = 8;
+
+    enum Rg88Mode { Sprite, Mask, FlowMap }
 
     static readonly HashSet<string> KnownAssetExts = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -283,11 +285,11 @@ public static class SceneWallpaper
                 var decodedCache = new Dictionary<string, DecodedTex?>(StringComparer.OrdinalIgnoreCase);
                 int assetCounter = 0;
 
-                DecodedTex? ExtractTextureAsset(string? rawRef, bool isFlowMap = false)
+                DecodedTex? ExtractTextureAsset(string? rawRef, Rg88Mode rg88Mode = Rg88Mode.Sprite)
                 {
                     if (string.IsNullOrWhiteSpace(rawRef)) return null;
                     var candidates = BuildAssetPathCandidates(rawRef, "materials", [".tex", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".webm", ".bmp", ".tga", ".dds"]);
-                    string cachePrefix = isFlowMap ? "flow|" : "tex|";
+                    string cachePrefix = rg88Mode switch { Rg88Mode.FlowMap => "flow|", Rg88Mode.Mask => "mask|", _ => "tex|" };
                     foreach (var cand in candidates)
                     {
                         var cacheKey = cachePrefix + cand;
@@ -300,7 +302,7 @@ public static class SceneWallpaper
                         var stem = $"tex_{++assetCounter}";
 
                         if (ext == ".tex")
-                            dec = TryDecodeTex(bytes, assetsDir, stem, isFlowMap);
+                            dec = TryDecodeTex(bytes, assetsDir, stem, rg88Mode);
                         else if (ext is ".mp4" or ".webm" or ".ogv" or ".mov")
                         {
                             var fn = stem + ext;
@@ -317,7 +319,7 @@ public static class SceneWallpaper
                             dec = new DecodedTex(fn, rw, rh, rw, rh, IsVideo: false, Frames: null, AtlasFiles: null);
                         }
                         else if (ext == ".dds")
-                            dec = TryDecodeDds(bytes, assetsDir, stem, null);
+                            dec = TryDecodeDds(bytes, assetsDir, stem, null, rg88Mode: rg88Mode);
                         else if (ext == ".tga")
                             dec = TryDecodeTga(bytes, assetsDir, stem, null);
 
@@ -387,7 +389,7 @@ public static class SceneWallpaper
                             var fileName = Path.GetFileName(path);
                             if (fileName.StartsWith("preview.", StringComparison.OrdinalIgnoreCase)) continue;
                             if (path.Contains("/masks/", StringComparison.OrdinalIgnoreCase) || path.StartsWith("masks/", StringComparison.OrdinalIgnoreCase)) continue;
-                            var dec = ExtractTextureAsset(path, false);
+                            var dec = ExtractTextureAsset(path, Rg88Mode.Sprite);
                             if (dec != null && (dec.IsVideo || (dec.Width >= 128 && dec.Height >= 128)))
                                 fallbackVisuals.Add((dec, path, dec.IsVideo ? 8_000_000L : (long)dec.Width * dec.Height));
                         }
@@ -895,7 +897,7 @@ public static class SceneWallpaper
         SceneVfs vfs,
         Dictionary<string, JsonElement> userProps,
         string assetsDir,
-        Func<string?, bool, DecodedTex?> extractTex,
+        Func<string?, Rg88Mode, DecodedTex?> extractTex,
         ref int assetCounter,
         SceneRenderData data,
         CancellationToken ct)
@@ -1221,7 +1223,7 @@ public static class SceneWallpaper
         JsonElement obj,
         SceneVfs vfs,
         Dictionary<string, JsonElement> userProps,
-        Func<string?, bool, DecodedTex?> extractTex)
+        Func<string?, Rg88Mode, DecodedTex?> extractTex)
     {
         var list = new List<SceneEffectSpec>();
         if (!obj.TryGetProperty("effects", out var effArr) || effArr.ValueKind != JsonValueKind.Array)
@@ -1298,7 +1300,7 @@ public static class SceneWallpaper
                     var strVal = ResolvePropString(prop.Value, userProps);
                     bool hasNum = TryResolvePropNumber(prop.Value, userProps, out double numVal);
 
-                    if (k is "speed" or "animationspeed" or "pulsespeed" or "scrollspeed" or "timescale" or "rate")
+                    if (k is "speed" or "animationspeed" or "pulsespeed" or "scrollspeed" or "flowspeed" or "wavespeed" or "swayspeed" or "shakerate" or "timescale" or "rate")
                     {
                         if (hasNum) spec.Speed = numVal;
                     }
@@ -1310,7 +1312,7 @@ public static class SceneWallpaper
                     {
                         if (hasNum) { spec.SpeedY = numVal; spec.HasExplicitScroll = true; }
                     }
-                    else if (k is "strength" or "power" or "intensity" or "amplitude" or "magnitude" or "distortion" or "amount" or "blendamount" or "blurscale" or "scale_blur" or "depth" or "depthscale" or "parallaxscale")
+                    else if (k is "strength" or "power" or "intensity" or "amplitude" or "magnitude" or "distortion" or "amount" or "blendamount" or "flowamount" or "flowstrength" or "flowscale" or "flowpower" or "wavestrength" or "waveamplitude" or "shakestrength" or "shakeamplitude" or "swaystrength" or "blurscale" or "scale_blur" or "depth" or "depthscale" or "parallaxscale")
                     {
                         if (hasNum)
                         {
@@ -1389,7 +1391,7 @@ public static class SceneWallpaper
                         }
                         else if (hasNum) { spec.OffsetY = numVal; spec.Phase = numVal; }
                     }
-                    else if (k is "phase" or "timeoffset")
+                    else if (k is "phase" or "timeoffset" or "flowphase")
                     {
                         if (hasNum) spec.Phase = numVal;
                     }
@@ -1545,81 +1547,105 @@ public static class SceneWallpaper
 
             // 3) Texturen nach Effekttyp und Slot sauber zuordnen!
             bool expectedMask = false;
-            foreach (var kv in texturesBySlot.OrderBy(x => x.Key))
+            if (kind == "waterflow")
             {
-                int ti = kv.Key;
-                string tRef = kv.Value;
-                string tLower = tRef.ToLowerInvariant();
-                bool isTimeMask = tLower.Contains("timemask") || tLower.Contains("timeoffset") || tLower.Contains("phase");
+                // In WE waterflow liegt die Opacity-Maske oft auf textures[1] und die Flowmap auf textures[2]!
+                var flowEntry = texturesBySlot.OrderBy(x => x.Key)
+                    .Where(x =>
+                    {
+                        var tl = x.Value.ToLowerInvariant();
+                        return !(tl.Contains("timemask") || tl.Contains("timeoffset") || tl.Contains("phase")) && tl.Contains("flow");
+                    })
+                    .Cast<KeyValuePair<int, string>?>()
+                    .FirstOrDefault()
+                    ?? texturesBySlot.OrderBy(x => x.Key)
+                    .Where(x =>
+                    {
+                        var tl = x.Value.ToLowerInvariant();
+                        return !(tl.Contains("timemask") || tl.Contains("timeoffset") || tl.Contains("phase"))
+                            && !tl.Contains("opacity") && !tl.Contains("mask");
+                    })
+                    .Cast<KeyValuePair<int, string>?>()
+                    .FirstOrDefault();
 
-                if (kind == "blend")
+                if (flowEntry.HasValue)
                 {
-                    if (ti == 1 && spec.BlendSrc == null)
-                    {
-                        var dec = extractTex(tRef, false);
-                        if (dec != null) spec.BlendSrc = "assets/" + dec.FileName;
-                    }
-                    else if (ti >= 2 && spec.MaskSrc == null && !isTimeMask)
-                    {
-                        expectedMask = true;
-                        var dec = extractTex(tRef, false);
-                        if (dec != null) spec.MaskSrc = "assets/" + dec.FileName;
-                    }
-                    continue;
-                }
-
-                if (kind is "refraction" or "depthparallax")
-                {
-                    if (ti == 1 && spec.FlowSrc == null)
-                    {
-                        var dec = extractTex(tRef, kind == "refraction");
-                        if (dec != null) spec.FlowSrc = "assets/" + dec.FileName;
-                    }
-                    else if (ti >= 2 && spec.MaskSrc == null && !isTimeMask)
-                    {
-                        expectedMask = true;
-                        var dec = extractTex(tRef, false);
-                        if (dec != null) spec.MaskSrc = "assets/" + dec.FileName;
-                    }
-                    continue;
-                }
-
-                if (kind == "waterflow")
-                {
-                    if (isTimeMask) continue;
-                    // In WE waterflow: textures[1] ist die Flowmap (oft "masks/waterflow_flowmask_...")!
-                    if (spec.FlowSrc == null && (ti == 1 || tLower.Contains("flow")))
-                    {
-                        var dec = extractTex(tRef, true);
-                        if (dec != null) spec.FlowSrc = "assets/" + dec.FileName;
-                    }
-                    else if (spec.MaskSrc == null && !tLower.Contains("flow"))
-                    {
-                        expectedMask = true;
-                        var dec = extractTex(tRef, false);
-                        if (dec != null) spec.MaskSrc = "assets/" + dec.FileName;
-                    }
-                    continue;
-                }
-
-                if (isTimeMask) continue;
-
-                bool looksFlow = tLower.Contains("flow") || (kind == "shake" && ti == 2 && hasFlowCombo);
-                if (looksFlow && spec.FlowSrc == null)
-                {
-                    var dec = extractTex(tRef, true);
+                    var dec = extractTex(flowEntry.Value.Value, Rg88Mode.FlowMap);
                     if (dec != null) spec.FlowSrc = "assets/" + dec.FileName;
                 }
-                else if (spec.MaskSrc == null)
+
+                foreach (var kv in texturesBySlot.OrderBy(x => x.Key))
                 {
-                    expectedMask = true;
-                    var dec = extractTex(tRef, false);
-                    if (dec != null) spec.MaskSrc = "assets/" + dec.FileName;
+                    if (flowEntry.HasValue && kv.Key == flowEntry.Value.Key) continue;
+                    string tLower = kv.Value.ToLowerInvariant();
+                    if (tLower.Contains("timemask") || tLower.Contains("timeoffset") || tLower.Contains("phase")) continue;
+                    if (spec.MaskSrc == null && !tLower.Contains("flow"))
+                    {
+                        expectedMask = true;
+                        var dec = extractTex(kv.Value, Rg88Mode.Mask);
+                        if (dec != null) spec.MaskSrc = "assets/" + dec.FileName;
+                    }
+                }
+            }
+            else
+            {
+                foreach (var kv in texturesBySlot.OrderBy(x => x.Key))
+                {
+                    int ti = kv.Key;
+                    string tRef = kv.Value;
+                    string tLower = tRef.ToLowerInvariant();
+                    bool isTimeMask = tLower.Contains("timemask") || tLower.Contains("timeoffset") || tLower.Contains("phase");
+
+                    if (kind == "blend")
+                    {
+                        if (ti == 1 && spec.BlendSrc == null)
+                        {
+                            var dec = extractTex(tRef, Rg88Mode.Sprite);
+                            if (dec != null) spec.BlendSrc = "assets/" + dec.FileName;
+                        }
+                        else if (ti >= 2 && spec.MaskSrc == null && !isTimeMask)
+                        {
+                            expectedMask = true;
+                            var dec = extractTex(tRef, Rg88Mode.Mask);
+                            if (dec != null) spec.MaskSrc = "assets/" + dec.FileName;
+                        }
+                        continue;
+                    }
+
+                    if (kind is "refraction" or "depthparallax")
+                    {
+                        if (ti == 1 && spec.FlowSrc == null)
+                        {
+                            var dec = extractTex(tRef, Rg88Mode.FlowMap);
+                            if (dec != null) spec.FlowSrc = "assets/" + dec.FileName;
+                        }
+                        else if (ti >= 2 && spec.MaskSrc == null && !isTimeMask)
+                        {
+                            expectedMask = true;
+                            var dec = extractTex(tRef, Rg88Mode.Mask);
+                            if (dec != null) spec.MaskSrc = "assets/" + dec.FileName;
+                        }
+                        continue;
+                    }
+
+                    if (isTimeMask) continue;
+
+                    bool looksFlow = tLower.Contains("flow") || (kind == "shake" && ti == 2 && hasFlowCombo);
+                    if (looksFlow && spec.FlowSrc == null)
+                    {
+                        var dec = extractTex(tRef, Rg88Mode.FlowMap);
+                        if (dec != null) spec.FlowSrc = "assets/" + dec.FileName;
+                    }
+                    else if (spec.MaskSrc == null)
+                    {
+                        expectedMask = true;
+                        var dec = extractTex(tRef, Rg88Mode.Mask);
+                        if (dec != null) spec.MaskSrc = "assets/" + dec.FileName;
+                    }
                 }
             }
 
-            if (expectedMask && spec.MaskSrc == null &&
-                kind is "opacity" or "waterwaves" or "waterripple" or "waterflow" or "shake" or "foliagesway" or "blur" or "glitch" or "refraction")
+            if (expectedMask && spec.MaskSrc == null && kind == "opacity")
                 continue;
             if (kind == "blend" && spec.BlendSrc == null)
                 continue;
@@ -1673,7 +1699,7 @@ public static class SceneWallpaper
 
     sealed record ResolvedModel(DecodedTex? Tex, string Blend, string? PuppetPath = null, bool CopyBg = false);
 
-    static ResolvedModel? ResolveModelToTexture(string modelOrMatRef, SceneVfs vfs, Func<string?, bool, DecodedTex?> extractTex)
+    static ResolvedModel? ResolveModelToTexture(string modelOrMatRef, SceneVfs vfs, Func<string?, Rg88Mode, DecodedTex?> extractTex)
     {
         string blend = "normal";
         string? materialRef = null;
@@ -1746,7 +1772,7 @@ public static class SceneWallpaper
             catch { }
         }
 
-        var dec = extractTex(texRef, false) ?? extractTex(materialRef, false) ?? extractTex(modelOrMatRef, false);
+        var dec = extractTex(texRef, Rg88Mode.Sprite) ?? extractTex(materialRef, Rg88Mode.Sprite) ?? extractTex(modelOrMatRef, Rg88Mode.Sprite);
         return (dec != null || matFound || copyBg) ? new ResolvedModel(dec, blend, puppetPath, copyBg) : null;
     }
 
@@ -2028,7 +2054,7 @@ public static class SceneWallpaper
         JsonElement sceneObj,
         SceneVfs vfs,
         Dictionary<string, JsonElement> userProps,
-        Func<string?, bool, DecodedTex?> extractTex,
+        Func<string?, Rg88Mode, DecodedTex?> extractTex,
         int objId,
         int? parentId,
         int zOrder,
@@ -2170,15 +2196,26 @@ public static class SceneWallpaper
                         spec.SizeMin = Math.Clamp(ReadNumberProp(ini, "min", userProps, 10), 1, 320);
                         spec.SizeMax = Math.Clamp(ReadNumberProp(ini, "max", userProps, 28), spec.SizeMin, 420);
                     }
-                    else if (name.Contains("velocityrandom") && !name.Contains("angular"))
+                    else if (name.Contains("velocity") && !name.Contains("angular") && !name.Contains("turbulent"))
                     {
-                        var (minX, minY, _) = ReadVec3Prop(ini, "min", userProps, 0, 0, 0);
-                        var (maxX, maxY, _) = ReadVec3Prop(ini, "max", userProps, 0, 0, 0);
-                        spec.VxMin = Math.Min(minX, maxX);
-                        spec.VxMax = Math.Max(minX, maxX);
-                        spec.VyMin = Math.Min(minY, maxY);
-                        spec.VyMax = Math.Max(minY, maxY);
-                        hasVel = true;
+                        if (ini.TryGetProperty("min", out _) || ini.TryGetProperty("max", out _))
+                        {
+                            var (minX, minY, _) = ReadVec3Prop(ini, "min", userProps, 0, 0, 0);
+                            var (maxX, maxY, _) = ReadVec3Prop(ini, "max", userProps, 0, 0, 0);
+                            spec.VxMin = Math.Min(minX, maxX);
+                            spec.VxMax = Math.Max(minX, maxX);
+                            spec.VyMin = Math.Min(minY, maxY);
+                            spec.VyMax = Math.Max(minY, maxY);
+                            hasVel = true;
+                        }
+                        else if (ini.TryGetProperty("value", out _) || ini.TryGetProperty("velocity", out _))
+                        {
+                            var key = ini.TryGetProperty("value", out _) ? "value" : "velocity";
+                            var (vx, vy, _) = ReadVec3Prop(ini, key, userProps, 0, 0, 0);
+                            spec.VxMin = vx; spec.VxMax = vx;
+                            spec.VyMin = vy; spec.VyMax = vy;
+                            hasVel = true;
+                        }
                     }
                     else if (name.Contains("turbulentvelocity"))
                     {
@@ -2806,11 +2843,16 @@ public static class SceneWallpaper
 
     const lo = n._layerObj;
     // Falls ein externes Skript (z. B. via thisScene.getLayer) das Layer-Objekt verändert hat, übernehmen!
-    const baseOx = !lo.origin.equals(n._baseOrigin) ? (+lo.origin.x || 0) : n.x;
-    const baseOy = !lo.origin.equals(n._baseOrigin) ? (+lo.origin.y || 0) : n.y;
-    const baseSx = !lo.scale.equals(n._baseScale) ? (+lo.scale.x || 1) : n.scaleX;
-    const baseSy = !lo.scale.equals(n._baseScale) ? (+lo.scale.y || 1) : n.scaleY;
-    const baseAng = !lo.angles.equals(n._baseAngles) ? (+lo.angles.z || 0) : n.angleRad;
+    const vecDiff = (v, b) => !!v && typeof v === 'object' &&
+      (Math.abs((+v.x || 0) - b.x) > 1e-5 || Math.abs((+v.y || 0) - b.y) > 1e-5 || Math.abs((+v.z || 0) - b.z) > 1e-5);
+    const originChanged = vecDiff(lo.origin, n._baseOrigin);
+    const scaleChanged = vecDiff(lo.scale, n._baseScale);
+    const angChanged = vecDiff(lo.angles, n._baseAngles);
+    const baseOx = originChanged ? (+lo.origin.x || 0) : n.x;
+    const baseOy = originChanged ? (+lo.origin.y || 0) : n.y;
+    const baseSx = scaleChanged ? (+lo.scale.x || 1) : n.scaleX;
+    const baseSy = scaleChanged ? (+lo.scale.y || 1) : n.scaleY;
+    const baseAng = angChanged ? (+lo.angles.z || 0) : n.angleRad;
     const baseAl = lo.alpha !== n._baseAlpha ? Math.max(0, Math.min(1, +lo.alpha || 0)) : n.alpha;
     const baseVis = lo.visible !== n._baseVisible ? !!lo.visible : n.visible;
 
@@ -2826,9 +2868,12 @@ public static class SceneWallpaper
     if (n._alphaSc) { const r = runSceneScript(n._alphaSc, la); if (typeof r === 'number' && isFinite(r)) la = Math.max(0, Math.min(1, r)); }
     if (n._visSc) { const r = runSceneScript(n._visSc, lvis); lvis = !!r; }
 
-    lo.origin.x = lx; lo.origin.y = ly; n._baseOrigin.x = lx; n._baseOrigin.y = ly;
-    lo.scale.x = lsx; lo.scale.y = lsy; n._baseScale.x = lsx; n._baseScale.y = lsy;
-    lo.angles.z = lang; n._baseAngles.z = lang;
+    if (lo.origin instanceof Vec3) { lo.origin.x = lx; lo.origin.y = ly; } else lo.origin = new Vec3(lx, ly, 0);
+    n._baseOrigin.x = lx; n._baseOrigin.y = ly;
+    if (lo.scale instanceof Vec3) { lo.scale.x = lsx; lo.scale.y = lsy; } else lo.scale = new Vec3(lsx, lsy, 1);
+    n._baseScale.x = lsx; n._baseScale.y = lsy;
+    if (lo.angles instanceof Vec3) { lo.angles.z = lang; } else lo.angles = new Vec3(0, 0, lang);
+    n._baseAngles.z = lang;
     lo.alpha = la; n._baseAlpha = la;
     lo.visible = lvis; n._baseVisible = lvis;
 
@@ -3633,8 +3678,10 @@ public static class SceneWallpaper
   }
   function ensureFbos(w, h) {
     if (!useGl) return null;
-    const fw = Math.max(64, Math.min(1920, Math.ceil(w / 64) * 64));
-    const fh = Math.max(64, Math.min(1080, Math.ceil(h / 64) * 64));
+    const sw = Number.isFinite(w) && w > 0 ? w : 64;
+    const sh = Number.isFinite(h) && h > 0 ? h : 64;
+    const fw = Math.max(64, Math.min(1920, Math.ceil(sw / 64) * 64));
+    const fh = Math.max(64, Math.min(1080, Math.ceil(sh / 64) * 64));
     const key = `${fw}x${fh}`;
     if (fboPool.has(key)) return fboPool.get(key);
     if (fboPool.size >= 6) {
@@ -4252,6 +4299,7 @@ public static class SceneWallpaper
   let lastTs = performance.now();
   const unitUvFull = { arr: [0, 0, 1, 0, 0, 1, 1, 1], min: [0, 0], size: [1, 1] };
   function frame(ts) {
+    try {
     const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
     lastTs = ts;
     const t = ts * 0.001;
@@ -4371,7 +4419,7 @@ public static class SceneWallpaper
               item.frameIdx = (item.frameIdx + 1) % l.frames.length;
             }
             curFrame = l.frames[item.frameIdx];
-            const texSlot = item.atlases ? item.atlases[Math.min(curFrame.imageId || 0, item.atlases.length - 1)] : item.tex;
+            const texSlot = item.atlases ? item.atlases[Math.max(0, Math.min(curFrame.imageId || 0, item.atlases.length - 1))] : item.tex;
             if (!texSlot || !texSlot.ready) continue;
             activeTex = texSlot.glTex;
             activeImg = texSlot.img;
@@ -4552,7 +4600,7 @@ public static class SceneWallpaper
                 ? Math.min(p.frames.length - 1, Math.floor(u * p.frames.length * (p.sequenceMult || 1)))
                 : Math.floor(u * p.frames.length * (p.sequenceMult || 1)) % p.frames.length);
             const fr = p.frames[fi];
-            pTex = em.atlases ? em.atlases[Math.min(fr.imageId || 0, em.atlases.length - 1)] : em.tex;
+            pTex = em.atlases ? em.atlases[Math.max(0, Math.min(fr.imageId || 0, em.atlases.length - 1))] : em.tex;
             if (pTex && pTex.ready) pUv = frameUvs(fr, pTex.img.naturalWidth || p.atlasWidth, pTex.img.naturalHeight || p.atlasHeight);
           }
 
@@ -4641,8 +4689,11 @@ public static class SceneWallpaper
       const bloomCfg = scene.bloom ? { th: scene.bloomThreshold ?? 0.65, str: scene.bloomStrength ?? 1.2 } : null;
       drawGlGeom(curSceneFbo.slots[sceneSlot].tex, null, null, null, false, cw * 0.5, ch * 0.5, cw, ch, 0, [1, 1, 1], 1.0, 'opaque', unitUvFull, null, t, cw, ch, false, null, cw, ch, bloomCfg);
     }
-
-    requestAnimationFrame(frame);
+    } catch (err) {
+      console.error('Scene frame error:', err);
+    } finally {
+      requestAnimationFrame(frame);
+    }
   }
   requestAnimationFrame(frame);
 })();
@@ -4956,7 +5007,7 @@ public static class SceneWallpaper
     }
 
     // ---------- Universeller TEX-Decoder (exakte RePKG-Spec inkl. TEXB0004-MP4, Multi-Atlas & TEXS0001-0003) ----------
-    static DecodedTex? TryDecodeTex(byte[] data, string outDir, string stem, bool isFlowMap = false)
+    static DecodedTex? TryDecodeTex(byte[] data, string outDir, string stem, Rg88Mode rg88Mode = Rg88Mode.Sprite)
     {
         try
         {
@@ -5108,7 +5159,7 @@ public static class SceneWallpaper
                 var (payload, mw, mh) = topMips[i];
                 var pageStem = topMips.Count > 1 ? $"{stem}_{i}" : stem;
                 var saved = SaveDecodedMipPayload(payload, format, freeImgFmt, mw > 0 ? mw : texWidth, mh > 0 ? mh : texHeight,
-                    hasSprites ? 0 : imgWidth, hasSprites ? 0 : imgHeight, isFlowMap, outDir, pageStem, out int savedW, out int savedH);
+                    hasSprites ? 0 : imgWidth, hasSprites ? 0 : imgHeight, rg88Mode, outDir, pageStem, out int savedW, out int savedH);
                 if (saved == null) continue;
                 if (i == 0 && savedW > 0 && savedH > 0) { atlasW = savedW; atlasH = savedH; }
                 atlasFiles.Add(saved);
@@ -5128,7 +5179,7 @@ public static class SceneWallpaper
 
     static string? SaveDecodedMipPayload(
         byte[] payload, int format, int freeImgFmt, int mipW, int mipH, int cropW, int cropH,
-        bool isFlowMap, string outDir, string stem, out int savedW, out int savedH)
+        Rg88Mode rg88Mode, string outDir, string stem, out int savedW, out int savedH)
     {
         savedW = mipW;
         savedH = mipH;
@@ -5202,7 +5253,7 @@ public static class SceneWallpaper
 
         if (IsDds(payload))
         {
-            var dds = TryDecodeDds(payload, outDir, stem, null, cropW, cropH, isFlowMap);
+            var dds = TryDecodeDds(payload, outDir, stem, null, cropW, cropH, rg88Mode);
             if (dds != null) { savedW = dds.AtlasWidth; savedH = dds.AtlasHeight; return dds.FileName; }
         }
         if (freeImgFmt == 17)
@@ -5218,7 +5269,7 @@ public static class SceneWallpaper
             4 => DecodeDxt5(payload, mipW, mipH),
             6 => DecodeDxt3(payload, mipW, mipH),
             7 => DecodeDxt1(payload, mipW, mipH),
-            8 => DecodeRg88(payload, mipW, mipH),
+            8 => DecodeRg88(payload, mipW, mipH, rg88Mode),
             9 => DecodeR8(payload, mipW, mipH),
             10 => DecodeRgba16F(payload, mipW, mipH),
             _ => null
@@ -5310,7 +5361,7 @@ public static class SceneWallpaper
     static bool IsWebm(byte[] b) => b.Length > 4 && b[0] == 0x1A && b[1] == 0x45 && b[2] == 0xDF && b[3] == 0xA3;
     static bool IsDds(byte[] b) => b.Length > 128 && b[0] == 'D' && b[1] == 'D' && b[2] == 'S' && b[3] == ' ';
 
-    static DecodedTex? TryDecodeDds(byte[] dds, string outDir, string stem, List<TexSpriteFrame>? frames, int cropW = 0, int cropH = 0, bool isFlowMap = false)
+    static DecodedTex? TryDecodeDds(byte[] dds, string outDir, string stem, List<TexSpriteFrame>? frames, int cropW = 0, int cropH = 0, Rg88Mode rg88Mode = Rg88Mode.Sprite)
     {
         try
         {
@@ -5332,7 +5383,7 @@ public static class SceneWallpaper
                     70 or 71 or 72 => DecodeDxt1(body, w, h),
                     73 or 74 or 75 => DecodeDxt3(body, w, h),
                     76 or 77 or 78 => DecodeDxt5(body, w, h),
-                    49 or 50 => DecodeRg88(body, w, h),
+                    49 or 50 => DecodeRg88(body, w, h, rg88Mode),
                     61 or 62 => DecodeR8(body, w, h),
                     10 => DecodeRgba16F(body, w, h),
                     87 or 88 => SwapBgraToRgba(body, w, h),
@@ -5487,7 +5538,7 @@ public static class SceneWallpaper
         return dst;
     }
 
-    static byte[] DecodeRg88(byte[] src, int w, int h)
+    static byte[] DecodeRg88(byte[] src, int w, int h, Rg88Mode mode)
     {
         var rgba = new byte[w * h * 4];
         int pxCount = Math.Min(w * h, src.Length / 2);
@@ -5496,8 +5547,21 @@ public static class SceneWallpaper
             byte c0 = src[i * 2];
             byte c1 = src[i * 2 + 1];
             int d = i * 4;
-            // R und G beibehalten + volle Opazität (A=255), damit RG88 sowohl als Maske (.r) als auch als Flowmap (.rg) 1:1 funktioniert!
-            rgba[d] = c0; rgba[d + 1] = c1; rgba[d + 2] = 128; rgba[d + 3] = 255;
+            switch (mode)
+            {
+                case Rg88Mode.FlowMap:
+                    // Flowmap / Normalmap: R=X, G=Y, B=128, A=255
+                    rgba[d] = c0; rgba[d + 1] = c1; rgba[d + 2] = 128; rgba[d + 3] = 255;
+                    break;
+                case Rg88Mode.Mask:
+                    // Effektmaske: .r direkt behalten und A=255 setzen, damit maskSample.r * maskSample.a nicht quadriert/ausnullt
+                    rgba[d] = c0; rgba[d + 1] = c0; rgba[d + 2] = c0; rgba[d + 3] = 255;
+                    break;
+                default:
+                    // Bild-/Partikel-/Rauch-Sprite (RA88): Graustufe (c0) + Alpha (c1)
+                    rgba[d] = c0; rgba[d + 1] = c0; rgba[d + 2] = c0; rgba[d + 3] = c1;
+                    break;
+            }
         }
         return rgba;
     }

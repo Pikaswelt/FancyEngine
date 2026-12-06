@@ -79,7 +79,7 @@ public static class AutoUpdater
                 return NormalizeVersion(v);
         }
         catch { }
-        return new Version(0, 6, 7, 0);
+        return new Version(0, 6, 8, 0);
     }
 
     static Version NormalizeVersion(Version v) =>

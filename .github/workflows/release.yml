@@ -60,15 +60,15 @@ jobs:
         run: |
           SETUP_EXE="setup-out/FancyEngine-Setup-${VER}.exe"
           cat <<'EOF' > release-notes.md
-          ## FancyEngine v0.6.7
+          ## FancyEngine v0.6.8
 
-          ### Gefixt: Auto-Updater HTTP-404 & Verbindungsstabilität
-          - **Kein HTTP 404 während laufender Release-Builds:** `ResolveLatestReleaseAsync` nutzt primär `/releases/latest` statt des ungefilterten `releases.atom`-Tag-Feeds und prüft per `HEAD`-Probe, ob `FancyEngine-win-x64.zip` tatsächlich hochgeladen ist, bevor ein Update gemeldet wird.
-          - **Weniger Rate-Limit-Fehler:** Redundante `releases.atom`-Anfragen entfallen, sobald `/releases/latest` greift; Downloads nutzen einen automatischen Retry bei `HTTP 429`/5xx oder Verbindungsabbrüchen.
-          - **Klarere Fehlerhinweise:** Bei `HTTP 404` weist der Status explizit auf ein noch laufendes Release-Paket hin.
+          ### Gefixt: Wallpaper-Engine-Szenen (`ConverterVersion = 8`)
+          - **RG88-Rauch-/Partikel-Sprites statt Grün/Lila:** `DecodeRg88` unterscheidet jetzt zwischen `Sprite` (Graustufe + Alpha `c0/c0/c0/c1` – Auspuffrauch/Nebel wieder grau mit weichem Alpha), `Mask` (`c0/c0/c0/255`) und `FlowMap` (`c0/c1/128/255`).
+          - **`waterflow`-Slots & Shader-Parameter:** `textures[1]` (`waterflow_opacity`) überschreibt nicht mehr die Flowmap auf `textures[2]` (`waterflow_flowmask`); Uniforms wie `g_FlowSpeed` und `g_FlowAmount`/`g_FlowStrength` werden übernommen und optionale fehlende Masken deaktivieren den Bewegungseffekt nicht mehr.
+          - **Stabile Animations-Loop & Partikel:** `frame()` fängt Fehler pro Frame im `try/finally` ab, `getWorldTransform` prüft modifizierte SceneScript-Vektoren typsicher und weitere `velocity`-Initializer werden erkannt.
 
           ### Download
-          - **`FancyEngine-Setup-0.6.7.exe`** – Empfohlener 1-Klick-Installer
+          - **`FancyEngine-Setup-0.6.8.exe`** – Empfohlener 1-Klick-Installer
           - **`FancyEngine-win-x64.zip`** – Portable / Auto-Updater-Archiv
           EOF
 
