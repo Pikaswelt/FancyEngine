@@ -326,7 +326,7 @@ public partial class SettingsWindow : Window
         int activeWidgets = App.WidgetTypes.Count(w => s.Widget(w.Key).Enabled);
         var wallLib = WallpaperEngine.Library();
         string activeWallName = WallpaperEngine.ActiveFile != null
-            ? System.IO.Path.GetFileNameWithoutExtension(WallpaperEngine.ActiveFile)
+            ? WallpaperEngine.GetDisplayName(WallpaperEngine.ActiveFile)
             : "Windows-Standard";
         string taskbarMode = s.TaskbarCompletelyHidden
             ? "Komplett ausgeblendet"
@@ -1096,11 +1096,94 @@ public partial class SettingsWindow : Window
 
         p.Children.Add(Card(ytBlock));
 
-        var add = Btn("Video oder Bild hinzufügen …", () =>
+        // ---- Web- & Szenen-Hintergrund (HTML5 / WebGL / Wallpaper-Engine-Szene .pkg) ----
+        var webWallUrl = new TextBox { VerticalAlignment = VerticalAlignment.Center };
+        var webWallHint = new TextBlock
+        {
+            Text = "Web-Wallpaper-URL einfügen (z. B. https://... für interaktive HTML5/WebGL-Hintergründe)",
+            Foreground = Subtle, FontSize = 13, IsHitTestVisible = false,
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 12, 0)
+        };
+        webWallUrl.TextChanged += (_, _) => webWallHint.Visibility = string.IsNullOrEmpty(webWallUrl.Text) ? Visibility.Visible : Visibility.Collapsed;
+        var webWallBox = new Grid { Children = { webWallUrl, webWallHint } };
+        var webWallMsg = new TextBlock { FontSize = 12, Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x6B)), Margin = new Thickness(2, 6, 0, 0), Visibility = Visibility.Collapsed };
+
+        void AddWebUrlWallpaper()
+        {
+            var raw = webWallUrl.Text.Trim();
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                webWallMsg.Text = "Bitte zuerst eine Web-Wallpaper-URL einfügen.";
+                webWallMsg.Visibility = Visibility.Visible;
+                return;
+            }
+            if (!raw.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !raw.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                raw = "https://" + raw;
+            if (!Uri.TryCreate(raw, UriKind.Absolute, out _))
+            {
+                webWallMsg.Text = "Ungültige URL.";
+                webWallMsg.Visibility = Visibility.Visible;
+                return;
+            }
+            var manifest = SceneWallpaper.CreateWebUrlEntry(raw);
+            webWallUrl.Text = "";
+            webWallMsg.Visibility = Visibility.Collapsed;
+            Use(manifest);
+        }
+
+        var addWebUrlBtn = Btn("Als Web-Hintergrund setzen", AddWebUrlWallpaper, accent: true);
+        webWallUrl.KeyDown += (_, e) => { if (e.Key == Key.Enter) AddWebUrlWallpaper(); };
+
+        var pickSceneOrHtmlBtn = Btn("HTML- / Szenen-Ordner wählen …", async () =>
+        {
+            var d = new OpenFolderDialog { Title = "Ordner mit index.html (Web) oder scene.pkg (Szene) wählen" };
+            if (d.ShowDialog(this) != true) return;
+            var dir = d.FolderName;
+            var title = System.IO.Path.GetFileName(dir);
+            try
+            {
+                string manifest;
+                if (System.IO.Directory.EnumerateFiles(dir, "*.pkg").Any())
+                    manifest = await SceneWallpaper.ImportSceneAsync(dir, title, null, null, System.Threading.CancellationToken.None);
+                else
+                    manifest = await SceneWallpaper.ImportWebAsync(dir, title, null, null, System.Threading.CancellationToken.None);
+                Use(manifest);
+            }
+            catch (Exception ex)
+            {
+                Config.Log(ex);
+                webWallMsg.Text = "Konnte Ordner nicht importieren: " + ex.Message;
+                webWallMsg.Visibility = Visibility.Visible;
+            }
+        });
+
+        var webWallInputRow = new Grid { Margin = new Thickness(0, 6, 0, 8) };
+        webWallInputRow.ColumnDefinitions.Add(new ColumnDefinition());
+        webWallInputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        webWallInputRow.Children.Add(webWallBox);
+        var webWallBtns = Buttons(addWebUrlBtn, pickSceneOrHtmlBtn);
+        webWallBtns.Margin = new Thickness(10, 0, 0, 0);
+        Grid.SetColumn(webWallBtns, 1);
+        webWallInputRow.Children.Add(webWallBtns);
+
+        p.Children.Add(Card(new StackPanel
+        {
+            Margin = new Thickness(0, 4, 0, 6),
+            Children =
+            {
+                Row("Web- & Szenen-Hintergrund (HTML5 / WebGL / .pkg)",
+                    "GPU-beschleunigt über Edge WebView2 – unterstützt Web-URLs, lokale HTML-Wallpaper & Wallpaper-Engine-Szenen (pausiert automatisch bei Spielen)",
+                    null, "\uE774"),
+                webWallInputRow,
+                webWallMsg
+            }
+        }));
+
+        var add = Btn("Video, Bild oder HTML hinzufügen …", () =>
         {
             var d = new OpenFileDialog
             {
-                Filter = "Videos & Bilder|*.mp4;*.m4v;*.wmv;*.mov;*.avi;*.mkv;*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.jfif|Alle Dateien|*.*",
+                Filter = "Videos, Bilder & Web|*.mp4;*.m4v;*.wmv;*.mov;*.avi;*.mkv;*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.jfif;*.html;*.htm|Alle Dateien|*.*",
                 Multiselect = true
             };
             if (d.ShowDialog(this) != true) return;
@@ -1128,8 +1211,8 @@ public partial class SettingsWindow : Window
 
         // ---- Aktiver Status ----
         var activeDesc = WallpaperEngine.ActiveFile != null
-            ? $"Gerade aktiv ({WallpaperEngine.ActiveSourceLabel}): {System.IO.Path.GetFileName(WallpaperEngine.ActiveFile)}"
-            : "Klicke auf ein Video oder Bild, um es zu verwenden. Rechtsklick = entfernen.";
+            ? $"Gerade aktiv ({WallpaperEngine.ActiveSourceLabel}): {WallpaperEngine.GetDisplayName(WallpaperEngine.ActiveFile)}"
+            : "Klicke auf ein Video, Bild, Web- oder Szenen-Wallpaper, um es zu verwenden. Rechtsklick = entfernen.";
 
         // ---- Galerie ----
         var gallery = new WrapPanel { Margin = new Thickness(0, 6, 0, 10) };
@@ -1137,7 +1220,7 @@ public partial class SettingsWindow : Window
         foreach (var f in WallpaperEngine.Library())
         {
             bool sel = !s.WallpaperRandomEnabled && string.Equals(f, s.WallpaperFile, StringComparison.OrdinalIgnoreCase);
-            gallery.Children.Add(MediaTile(f, System.IO.Path.GetFileNameWithoutExtension(f), sel, Use, allowDelete: true));
+            gallery.Children.Add(MediaTile(f, WallpaperEngine.GetDisplayName(f), sel, Use, allowDelete: true));
         }
 
         p.Children.Add(Card(Row("Deine Hintergründe", activeDesc, Buttons(folder, add), ""), gallery));
@@ -1359,7 +1442,7 @@ public partial class SettingsWindow : Window
     WallpaperEngineScanResult? _weScan;
     System.Threading.CancellationTokenSource? _weCts;
     bool _weSkipExisting = true;
-    bool _weIncludeScenePreviews;
+    readonly bool _weIncludeScenePreviews = false;
     bool _weApplySettings = true;
     string? _weLastSummary;
     bool _weLastSummaryIsError;
@@ -1535,8 +1618,9 @@ public partial class SettingsWindow : Window
             var stats = new List<string>();
             if (scan.VideoCount > 0) stats.Add($"{scan.VideoCount} Videos");
             if (scan.ImageCount > 0) stats.Add($"{scan.ImageCount} Bilder");
+            if (scan.WebCount > 0) stats.Add($"{scan.WebCount} Web");
+            if (scan.SceneCount > 0) stats.Add($"{scan.SceneCount} Szenen");
             if (scan.AlreadyImportedCount > 0) stats.Add($"{scan.AlreadyImportedCount} bereits in FancyEngine");
-            if (scan.SceneCount > 0) stats.Add($"{scan.SceneCount} Szenen/Web");
             if (scan.ConfigSnapshot?.HasAnySetting == true) stats.Add("Einstellungen erkannt");
             detectSummary = string.Join(" · ", stats);
         }
@@ -1687,10 +1771,7 @@ public partial class SettingsWindow : Window
                 Toggle(_weApplySettings, v => { _weApplySettings = v; RefreshPage("weimport"); }), "\uE713"),
             Row("Bereits vorhandene überspringen",
                 "Überspringt Wallpaper, die schon in deiner FancyEngine-Bibliothek liegen (vermeidet Duplikate)",
-                Toggle(_weSkipExisting, v => { _weSkipExisting = v; RefreshPage("weimport"); }), "\uE8FB"),
-            Row("Vorschaubilder von Szenen / Web übernehmen",
-                "Proprietäre .pkg-Szenen und Web-Wallpaper sind keine Videos – optional kannst du deren Vorschaubild als Hintergrund mitnehmen",
-                Toggle(_weIncludeScenePreviews, v => { _weIncludeScenePreviews = v; RefreshPage("weimport"); }), "\uEB9F")));
+                Toggle(_weSkipExisting, v => { _weSkipExisting = v; RefreshPage("weimport"); }), "\uE8FB")));
 
         // ---- Gefundene Wallpaper ----
         if (scan.Items.Count > 0)
@@ -1760,6 +1841,8 @@ public partial class SettingsWindow : Window
             WallpaperEngineItemKind.Video => Color.FromArgb(0xCC, 0x0A, 0x84, 0xFF),
             WallpaperEngineItemKind.WebmVideo => Color.FromArgb(0xCC, 0x7C, 0x5C, 0xFF),
             WallpaperEngineItemKind.Image => Color.FromArgb(0xCC, 0x00, 0xA8, 0x8F),
+            WallpaperEngineItemKind.Web => Color.FromArgb(0xCC, 0x00, 0xB4, 0xD8),
+            WallpaperEngineItemKind.Scene => Color.FromArgb(0xCC, 0xA2, 0x59, 0xFF),
             _ => Color.FromArgb(0xCC, 0x55, 0x55, 0x65)
         };
 
@@ -2126,17 +2209,26 @@ public partial class SettingsWindow : Window
     FrameworkElement MediaTile(string? file, string name, bool selected, Action<string?> onSelect, bool allowDelete)
     {
         var s = Config.Current;
-        var thumb = file == null ? null : IconLoader.Thumbnail(file, 256);
+        var previewPath = file == null ? null : WallpaperEngine.GetPreviewPath(file);
+        var thumb = previewPath == null ? null : IconLoader.Thumbnail(previewPath, 256);
+        var kindBadge = WallpaperEngine.GetKindBadge(file);
+        var fallbackGlyph = file == null ? "" : (kindBadge == "WEB" ? "\uE774" : (kindBadge == "SZENE" ? "\uE790" : ""));
         var img = new Border
         {
             Height = 96, CornerRadius = new CornerRadius(8),
             Background = thumb != null ? new ImageBrush(thumb) { Stretch = Stretch.UniformToFill } : new SolidColorBrush(Color.FromArgb(0x18, 255, 255, 255)),
             Child = thumb == null
-                ? new TextBlock { Text = file == null ? "" : "", FontFamily = (FontFamily)FindResource("IconFont"), FontSize = 24, Foreground = Subtle, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
+                ? new TextBlock { Text = fallbackGlyph, FontFamily = (FontFamily)FindResource("IconFont"), FontSize = 24, Foreground = Subtle, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
                 : null
         };
-        var badge = file != null && WallpaperEngine.IsVideo(file)
-            ? new Border { CornerRadius = new CornerRadius(4), Padding = new Thickness(6, 2, 6, 2), Margin = new Thickness(6), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Background = new SolidColorBrush(Color.FromArgb(0xB0, 0, 0, 0)), Child = new TextBlock { Text = "VIDEO", FontSize = 9.5, FontWeight = FontWeights.Bold, Foreground = Brushes.White } }
+        var badgeBg = kindBadge switch
+        {
+            "WEB" => Color.FromArgb(0xCC, 0x00, 0x9E, 0xC4),
+            "SZENE" => Color.FromArgb(0xCC, 0x8E, 0x44, 0xEC),
+            _ => Color.FromArgb(0xB0, 0, 0, 0)
+        };
+        var badge = kindBadge != null
+            ? new Border { CornerRadius = new CornerRadius(4), Padding = new Thickness(6, 2, 6, 2), Margin = new Thickness(6), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Background = new SolidColorBrush(badgeBg), Child = new TextBlock { Text = kindBadge, FontSize = 9.5, FontWeight = FontWeights.Bold, Foreground = Brushes.White } }
             : null;
         var top = new Grid { Children = { img } };
         if (badge != null) top.Children.Add(badge);
@@ -2155,7 +2247,7 @@ public partial class SettingsWindow : Window
             {
                 if (string.Equals(s.WallpaperFile, file, StringComparison.OrdinalIgnoreCase)) { s.WallpaperFile = null; WallpaperEngine.Apply(); }
                 if (string.Equals(s.WallpaperPath, file, StringComparison.OrdinalIgnoreCase)) s.WallpaperPath = null;
-                try { System.IO.File.Delete(file); } catch (Exception ex) { Config.Log(ex); }
+                WallpaperEngine.DeleteFromLibrary(file);
                 SaveNow();
                 RefreshPage(_page);
             };

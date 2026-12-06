@@ -22,6 +22,7 @@ public static class WallpaperEngine
 {
     public static readonly string[] VideoExt = [".mp4", ".m4v", ".wmv", ".mov", ".avi", ".mkv"];
     public static readonly string[] ImageExt = [".jpg", ".jpeg", ".png", ".bmp", ".webp", ".jfif"];
+    public static readonly string[] WebExt = [".html", ".htm", ".fancyweb"];
 
     static IVideoSurface? _window;
     static string? _applied;
@@ -36,6 +37,90 @@ public static class WallpaperEngine
 
     public static bool IsVideo(string path) => VideoExt.Contains(Path.GetExtension(path).ToLowerInvariant());
     public static bool IsImage(string path) => ImageExt.Contains(Path.GetExtension(path).ToLowerInvariant());
+    public static bool IsWebOrScene(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        if (path.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+            path.StartsWith("http://", StringComparison.OrdinalIgnoreCase)) return true;
+        if (Path.GetFileName(path).Equals(SceneWallpaper.ManifestFileName, StringComparison.OrdinalIgnoreCase)) return true;
+        if (WebExt.Contains(Path.GetExtension(path).ToLowerInvariant())) return true;
+        return Directory.Exists(path) && File.Exists(Path.Combine(path, SceneWallpaper.ManifestFileName));
+    }
+
+    public static bool EntryExists(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        if (path.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+            path.StartsWith("http://", StringComparison.OrdinalIgnoreCase)) return true;
+        return File.Exists(path) || Directory.Exists(path);
+    }
+
+    public static string GetDisplayName(string path)
+    {
+        if (Path.GetFileName(path).Equals(SceneWallpaper.ManifestFileName, StringComparison.OrdinalIgnoreCase))
+        {
+            var m = WebWallpaperWindow.TryReadManifest(path);
+            if (!string.IsNullOrWhiteSpace(m?.Title)) return m.Title;
+            return Path.GetFileName(Path.GetDirectoryName(path) ?? path);
+        }
+        return Path.GetFileNameWithoutExtension(path);
+    }
+
+    public static string? GetKindBadge(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return null;
+        if (IsVideo(path)) return "VIDEO";
+        if (Path.GetFileName(path).Equals(SceneWallpaper.ManifestFileName, StringComparison.OrdinalIgnoreCase))
+        {
+            var m = WebWallpaperWindow.TryReadManifest(path);
+            return string.Equals(m?.Type, "scene", StringComparison.OrdinalIgnoreCase) ? "SZENE" : "WEB";
+        }
+        if (IsWebOrScene(path)) return "WEB";
+        return null;
+    }
+
+    public static string? GetPreviewPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return null;
+        if (Path.GetFileName(path).Equals(SceneWallpaper.ManifestFileName, StringComparison.OrdinalIgnoreCase))
+        {
+            var dir = Path.GetDirectoryName(path);
+            if (dir == null) return null;
+            var m = WebWallpaperWindow.TryReadManifest(path);
+            if (!string.IsNullOrWhiteSpace(m?.Preview))
+            {
+                var p = Path.Combine(dir, m.Preview.Replace('/', '\\'));
+                if (File.Exists(p)) return p;
+            }
+            foreach (var f in new[] { "preview.jpg", "preview.png", "preview.webp", "preview.gif" })
+            {
+                var p = Path.Combine(dir, f);
+                if (File.Exists(p)) return p;
+            }
+            return null;
+        }
+        return IsWebOrScene(path) ? null : path;
+    }
+
+    public static void DeleteFromLibrary(string path)
+    {
+        try
+        {
+            if (Path.GetFileName(path).Equals(SceneWallpaper.ManifestFileName, StringComparison.OrdinalIgnoreCase))
+            {
+                var dir = Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(dir) &&
+                    dir.StartsWith(Config.WallpaperDir, StringComparison.OrdinalIgnoreCase) &&
+                    Directory.Exists(dir))
+                {
+                    Directory.Delete(dir, true);
+                    return;
+                }
+            }
+            if (File.Exists(path)) File.Delete(path);
+        }
+        catch (Exception ex) { Config.Log(ex); }
+    }
 
     public static WallpaperScheduleEntry? ActiveScheduleEntry(DateTime? forDate = null)
     {
@@ -58,9 +143,16 @@ public static class WallpaperEngine
         if (!Directory.Exists(dir)) return [];
         try
         {
-            return Directory.EnumerateFiles(dir)
-                .Where(f => IsVideo(f) || IsImage(f))
-                .ToArray();
+            var list = Directory.EnumerateFiles(dir)
+                .Where(f => IsVideo(f) || IsImage(f) || IsWebOrScene(f))
+                .ToList();
+            foreach (var sub in Directory.EnumerateDirectories(dir))
+            {
+                if (Path.GetFileName(sub).StartsWith('.')) continue;
+                var mf = Path.Combine(sub, SceneWallpaper.ManifestFileName);
+                if (File.Exists(mf)) list.Add(mf);
+            }
+            return list.ToArray();
         }
         catch (Exception ex) { Config.Log(ex); return []; }
     }
@@ -122,7 +214,7 @@ public static class WallpaperEngine
             _randomPick = null;
         }
 
-        if (!string.IsNullOrWhiteSpace(s.WallpaperFile) && File.Exists(s.WallpaperFile))
+        if (!string.IsNullOrWhiteSpace(s.WallpaperFile) && EntryExists(s.WallpaperFile))
         {
             ActiveSourceLabel = "Manuell";
             return s.WallpaperFile;
@@ -215,10 +307,25 @@ public static class WallpaperEngine
     {
         SyncTimers();
         var file = ResolveFile();
-        if (string.IsNullOrWhiteSpace(file) || !File.Exists(file))
+        if (string.IsNullOrWhiteSpace(file) || !EntryExists(file))
         {
             StopVideo();
             _applied = null;
+            return;
+        }
+
+        if (IsWebOrScene(file))
+        {
+            if (_window is not WebWallpaperWindow)
+            {
+                StopVideo();
+                _window = new WebWallpaperWindow();
+                _window.Closed += OnWindowClosed;
+                if (_window is Window w) w.Show();
+            }
+            _window.Play(file, EffectiveMuted(), Math.Clamp(Config.Current.WallpaperVolume, 0, 1));
+            _applied = file;
+            WallpaperAudioDucking.Sync(hasVideo: true);
             return;
         }
 
@@ -238,6 +345,7 @@ public static class WallpaperEngine
 
         if (IsVideo(file))
         {
+            if (_window is WebWallpaperWindow) StopVideo();
             if (_window == null)
             {
                 // Fest im Desktop: echtes Kindfenster unter den Symbolen, sonst eigenes Fenster ganz unten
@@ -331,10 +439,16 @@ public static class WallpaperEngine
     public static string[] Library()
     {
         if (!Directory.Exists(Config.WallpaperDir)) return [];
-        return Directory.EnumerateFiles(Config.WallpaperDir)
-            .Where(f => IsVideo(f) || IsImage(f))
-            .OrderByDescending(File.GetLastWriteTime)
-            .ToArray();
+        var list = Directory.EnumerateFiles(Config.WallpaperDir)
+            .Where(f => IsVideo(f) || IsImage(f) || IsWebOrScene(f))
+            .ToList();
+        foreach (var sub in Directory.EnumerateDirectories(Config.WallpaperDir))
+        {
+            if (Path.GetFileName(sub).StartsWith('.')) continue;
+            var mf = Path.Combine(sub, SceneWallpaper.ManifestFileName);
+            if (File.Exists(mf)) list.Add(mf);
+        }
+        return list.OrderByDescending(File.GetLastWriteTime).ToArray();
     }
 }
 

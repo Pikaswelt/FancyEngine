@@ -12,7 +12,7 @@
     <AssemblyName>FancyEngine</AssemblyName>
     <RootNamespace>FancyEngine</RootNamespace>
     <StartupObject>FancyEngine.Program</StartupObject>
-    <Version>0.5.2</Version>
+    <Version>0.5.3</Version>
 
     <!-- Performance: schneller Start, wenig RAM -->
     <TieredPGO>true</TieredPGO>
@@ -26,6 +26,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3124.44" />
     <Resource Include="app.ico" />
     <Resource Include="Assets\wallpaper_engine_sync.jpg" />
     <Content Include="StarterWallpapers\*.png" CopyToOutputDirectory="PreserveNewest" />

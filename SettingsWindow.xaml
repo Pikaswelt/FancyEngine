@@ -68,7 +68,7 @@
               <TextBlock x:Name="EditButtonText" Text="Widgets anordnen"/>
             </StackPanel>
           </Button>
-          <TextBlock Text="v0.5.2 · Änderungen werden sofort gespeichert" Foreground="#66FFFFFF" FontSize="11"
+          <TextBlock Text="v0.5.3 · Änderungen werden sofort gespeichert" Foreground="#66FFFFFF" FontSize="11"
                      HorizontalAlignment="Center" Margin="0,12,0,0"/>
         </StackPanel>
       </Grid>

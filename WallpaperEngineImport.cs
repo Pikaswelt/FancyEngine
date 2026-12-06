@@ -17,7 +17,9 @@ public enum WallpaperEngineItemKind
     Video,
     WebmVideo,
     Image,
-    SceneOrWeb
+    Web,
+    Scene,
+    Unsupported
 }
 
 public sealed class WallpaperEngineItem
@@ -26,6 +28,7 @@ public sealed class WallpaperEngineItem
     public required string Title { get; init; }
     public required string FolderPath { get; init; }
     public required string MediaPath { get; init; }
+    public string? RelativeFile { get; init; }
     public string? PreviewPath { get; init; }
     public required WallpaperEngineItemKind Kind { get; init; }
     public required string SourceLabel { get; init; }
@@ -33,15 +36,18 @@ public sealed class WallpaperEngineItem
     public bool AlreadyImported { get; set; }
     public string? ExistingTargetPath { get; set; }
 
-    public bool IsDirectlySupported => Kind is WallpaperEngineItemKind.Video or WallpaperEngineItemKind.WebmVideo or WallpaperEngineItemKind.Image;
-    public bool HasPreviewFallback => Kind == WallpaperEngineItemKind.SceneOrWeb && !string.IsNullOrEmpty(PreviewPath) && File.Exists(PreviewPath);
+    public bool IsDirectlySupported => Kind is WallpaperEngineItemKind.Video or WallpaperEngineItemKind.WebmVideo
+        or WallpaperEngineItemKind.Image or WallpaperEngineItemKind.Web or WallpaperEngineItemKind.Scene;
+    public bool HasPreviewFallback => Kind == WallpaperEngineItemKind.Unsupported && !string.IsNullOrEmpty(PreviewPath) && File.Exists(PreviewPath);
 
     public string KindLabel => Kind switch
     {
         WallpaperEngineItemKind.Video => "Video",
         WallpaperEngineItemKind.WebmVideo => "WebM-Video",
         WallpaperEngineItemKind.Image => "Bild",
-        _ => "Szene / Web"
+        WallpaperEngineItemKind.Web => "Web",
+        WallpaperEngineItemKind.Scene => "Szene",
+        _ => "App"
     };
 
     public string SizeLabel
@@ -81,7 +87,8 @@ public sealed class WallpaperEngineScanResult
     public int SupportedCount => Items.Count(i => i.IsDirectlySupported);
     public int VideoCount => Items.Count(i => i.Kind is WallpaperEngineItemKind.Video or WallpaperEngineItemKind.WebmVideo);
     public int ImageCount => Items.Count(i => i.Kind == WallpaperEngineItemKind.Image);
-    public int SceneCount => Items.Count(i => i.Kind == WallpaperEngineItemKind.SceneOrWeb);
+    public int WebCount => Items.Count(i => i.Kind == WallpaperEngineItemKind.Web);
+    public int SceneCount => Items.Count(i => i.Kind == WallpaperEngineItemKind.Scene);
     public int AlreadyImportedCount => Items.Count(i => i.IsDirectlySupported && i.AlreadyImported);
     public int PendingCount => Items.Count(i => i.IsDirectlySupported && !i.AlreadyImported);
 }
@@ -263,7 +270,17 @@ public static class WallpaperEngineImporter
                 }
 
                 string importedPath;
-                if (!usePreviewOnly && item.Kind == WallpaperEngineItemKind.WebmVideo)
+                if (!usePreviewOnly && item.Kind == WallpaperEngineItemKind.Web)
+                {
+                    progress?.Report((pct, $"Übertrage Web-Wallpaper {i + 1}/{toProcess.Count}: {item.Title} …"));
+                    importedPath = await SceneWallpaper.ImportWebAsync(item.FolderPath, item.Title, item.RelativeFile, item.PreviewPath, ct);
+                }
+                else if (!usePreviewOnly && item.Kind == WallpaperEngineItemKind.Scene)
+                {
+                    progress?.Report((pct, $"Entpacke Szene {i + 1}/{toProcess.Count}: {item.Title} …"));
+                    importedPath = await SceneWallpaper.ImportSceneAsync(item.FolderPath, item.Title, item.RelativeFile, item.PreviewPath, ct);
+                }
+                else if (!usePreviewOnly && item.Kind == WallpaperEngineItemKind.WebmVideo)
                 {
                     if (ffmpegExe != null)
                     {
@@ -496,7 +513,7 @@ public static class WallpaperEngineImporter
                 foreach (var file in Directory.EnumerateFiles(root))
                 {
                     var kind = ClassifyFile(file);
-                    if (kind == WallpaperEngineItemKind.SceneOrWeb) continue;
+                    if (kind == WallpaperEngineItemKind.Unsupported) continue;
                     var title = Path.GetFileNameWithoutExtension(file);
                     var fi = new FileInfo(file);
                     var item = new WallpaperEngineItem
@@ -505,6 +522,7 @@ public static class WallpaperEngineImporter
                         Title = title,
                         FolderPath = root,
                         MediaPath = file,
+                        RelativeFile = Path.GetFileName(file),
                         PreviewPath = WallpaperEngine.IsImage(file) ? file : null,
                         Kind = kind,
                         SourceLabel = sourceLabel,
@@ -545,22 +563,35 @@ public static class WallpaperEngineImporter
             }
 
             string? mediaPath = ResolveRelativeFile(folder, relFile);
-            var kind = WallpaperEngineItemKind.SceneOrWeb;
+            var kind = WallpaperEngineItemKind.Unsupported;
 
             if (mediaPath != null)
                 kind = ClassifyFile(mediaPath);
 
-            // Falls project.json "video" angibt, aber der Dateiname leicht abweicht -> größte Videodatei im Ordner suchen
-            if (kind == WallpaperEngineItemKind.SceneOrWeb && type == "video")
+            // Typ aus project.json berücksichtigen (web / scene / video)
+            if (kind == WallpaperEngineItemKind.Unsupported)
             {
-                var vid = Directory.EnumerateFiles(folder)
-                    .Where(f => WallpaperEngine.IsVideo(f) || IsWebm(f))
-                    .OrderByDescending(f => new FileInfo(f).Length)
-                    .FirstOrDefault();
-                if (vid != null)
+                if (type == "web" || File.Exists(Path.Combine(folder, "index.html")))
                 {
-                    mediaPath = vid;
-                    kind = ClassifyFile(vid);
+                    kind = WallpaperEngineItemKind.Web;
+                    mediaPath ??= Path.Combine(folder, "index.html");
+                }
+                else if (type == "scene" || Directory.EnumerateFiles(folder, "*.pkg").Any())
+                {
+                    kind = WallpaperEngineItemKind.Scene;
+                    mediaPath ??= Directory.EnumerateFiles(folder, "*.pkg").FirstOrDefault() ?? jsonPath;
+                }
+                else if (type == "video")
+                {
+                    var vid = Directory.EnumerateFiles(folder)
+                        .Where(f => WallpaperEngine.IsVideo(f) || IsWebm(f))
+                        .OrderByDescending(f => new FileInfo(f).Length)
+                        .FirstOrDefault();
+                    if (vid != null)
+                    {
+                        mediaPath = vid;
+                        kind = ClassifyFile(vid);
+                    }
                 }
             }
 
@@ -576,6 +607,7 @@ public static class WallpaperEngineImporter
                 Title = title.Trim(),
                 FolderPath = folder,
                 MediaPath = mediaPath ?? previewPath ?? jsonPath,
+                RelativeFile = relFile,
                 PreviewPath = previewPath,
                 Kind = kind,
                 SourceLabel = sourceLabel,
@@ -597,7 +629,10 @@ public static class WallpaperEngineImporter
         if (WallpaperEngine.IsVideo(path)) return WallpaperEngineItemKind.Video;
         if (IsWebm(path)) return WallpaperEngineItemKind.WebmVideo;
         if (WallpaperEngine.IsImage(path)) return WallpaperEngineItemKind.Image;
-        return WallpaperEngineItemKind.SceneOrWeb;
+        var ext = Path.GetExtension(path).ToLowerInvariant();
+        if (ext is ".html" or ".htm") return WallpaperEngineItemKind.Web;
+        if (ext == ".pkg") return WallpaperEngineItemKind.Scene;
+        return WallpaperEngineItemKind.Unsupported;
     }
 
     static bool IsWebm(string path) =>
@@ -712,6 +747,12 @@ public static class WallpaperEngineImporter
             {
                 var name = Path.GetFileNameWithoutExtension(f);
                 map.TryAdd(name, f);
+            }
+            foreach (var d in Directory.EnumerateDirectories(Config.WallpaperDir))
+            {
+                var mf = Path.Combine(d, SceneWallpaper.ManifestFileName);
+                if (File.Exists(mf))
+                    map.TryAdd(Path.GetFileName(d), mf);
             }
         }
         catch { }
