@@ -492,6 +492,7 @@ public static partial class SceneWallpaper
         var manifest = new WebWallpaperManifest
         {
             Type = "scene",
+            HasModelRendererUpdate = true,
             Title = title,
             Entry = "index.html",
             Preview = relPreview,
@@ -551,6 +552,7 @@ public static partial class SceneWallpaper
         public bool Bloom { get; set; } = false;
         public double BloomStrength { get; set; } = 1.5;
         public double BloomThreshold { get; set; } = 0.65;
+        public ModelEnvironment? Environment3D { get; set; }
         public List<Mesh> Meshes { get; } = new();
         public double[][]? Camera { get; set; }
         public List<SceneNodeSpec> Nodes { get; } = new();
@@ -1127,7 +1129,8 @@ public static partial class SceneWallpaper
 
                 // 4) Bild- / Video- / Solid- / Puppet- / Compose- & Postprocess-Effekt-Ebene
                 if (visible && ReadStringProp(obj, "model", userProps) is string model && model.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase))
-                    LoadMeshes(model, obj, root, userProps, vfs, material => ResolveModelToTexture(material, vfs, extractTex), data);
+                    LoadMeshes(model, obj, root, userProps, vfs, material => ResolveModelToTexture(material, vfs, extractTex),
+                        name => extractTex(name, default)?.FileName, data);
                 var imageRef = ReadStringProp(obj, "image", userProps);
                 if (string.IsNullOrWhiteSpace(imageRef)) continue;
 
@@ -2552,7 +2555,8 @@ public static partial class SceneWallpaper
 (() => {
   const scene = __SCENE_JSON__;
   __MODEL_RENDERER__
-  if (scene.meshes.length) renderModels(scene);
+  let drawModels = null;
+  try { if (scene.meshes.length) drawModels = renderModels(scene); } catch (error) { console.warn(error); }
   const glCanvas = document.getElementById('gl');
   const uiCanvas = document.getElementById('ui');
   const uiCtx = uiCanvas.getContext('2d');
@@ -4354,6 +4358,7 @@ public static partial class SceneWallpaper
     const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
     lastTs = ts;
     const t = ts * 0.001;
+    if (drawModels) { try { drawModels(t); } catch (error) { console.warn(error); drawModels = null; } }
     worldCache.clear();
 
     const nowDate = new Date();
