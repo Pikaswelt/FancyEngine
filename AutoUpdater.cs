@@ -1,61 +1,105 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Xml.Linq;
 
 namespace FancyEngine;
 
 /// <summary>
-/// Prüft 30 Sekunden nach dem Start von FancyEngine automatisch auf neue GitHub-Releases
+/// Prüft 30 Sekunden nach dem Start (und danach alle 4 Stunden) automatisch auf neue GitHub-Releases
 /// (Pikaswelt/FancyEngine) und aktualisiert die App im Hintergrund samt sauberem Neustart.
-/// Nutzt primär den GitHub-Redirect (/releases/latest, ohne API-Rate-Limit) mit API-Fallback.
+/// 3-stufige Erkennung: GitHub-Redirect (/releases/latest) + Releases-Atom-Feed (ohne API-Rate-Limit) + REST-API-Fallback.
 /// </summary>
 public static class AutoUpdater
 {
     const string RepoSlug = "Pikaswelt/FancyEngine";
     const string LatestRedirectUrl = $"https://github.com/{RepoSlug}/releases/latest";
-    const string LatestReleaseApi = $"https://api.github.com/repos/{RepoSlug}/releases/latest";
+    const string ReleasesAtomUrl = $"https://github.com/{RepoSlug}/releases.atom";
+    const string ReleasesListApi = $"https://api.github.com/repos/{RepoSlug}/releases?per_page=15";
     const string DefaultZipAsset = "FancyEngine-win-x64.zip";
 
-    static readonly Regex TagFromUrlRx = new(@"/releases/tag/([^/?#]+)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-    static readonly HttpClient Http = CreateClient(allowAutoRedirect: true);
-    static readonly HttpClient NoRedirectHttp = CreateClient(allowAutoRedirect: false);
+    static readonly Regex TagFromUrlRx = new(@"/releases/tag/([^/?#""'<>\s]+)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    // Getrennte Clients mit sauberen Accept-Headern (GitHub-Web / Atom / REST-API / CDN-Download)
+    static readonly HttpClient WebNoRedirectHttp = CreateClient(allowAutoRedirect: false, accept: "text/html,application/xhtml+xml,*/*;q=0.8", timeoutMinutes: 1);
+    static readonly HttpClient WebHttp = CreateClient(allowAutoRedirect: true, accept: "application/atom+xml,application/xml,text/html,*/*;q=0.8", timeoutMinutes: 1);
+    static readonly HttpClient ApiHttp = CreateClient(allowAutoRedirect: true, accept: "application/vnd.github+json", timeoutMinutes: 1);
+    static readonly HttpClient DownloadHttp = CreateClient(allowAutoRedirect: true, accept: "*/*", timeoutMinutes: 5);
 
     static int _busy;
     static bool _scheduled;
+    static CancellationTokenSource? _bgCts;
 
-    public static Version CurrentVersion =>
-        typeof(AutoUpdater).Assembly.GetName().Version is { } v
-            ? new Version(v.Major, v.Minor, Math.Max(0, v.Build))
-            : new Version(0, 5, 4);
+    public static Version CurrentVersion { get; } = ReadAssemblyVersion();
+    public static string CurrentVersionText => FormatVersion(CurrentVersion);
 
-    public static string CurrentVersionText => $"{CurrentVersion.Major}.{CurrentVersion.Minor}.{CurrentVersion.Build}";
     public static string Status { get; private set; } = "Bereit (prüft automatisch 30 s nach Start)";
     public static bool LastCheckFailed { get; private set; }
     public static bool IsBusy => Volatile.Read(ref _busy) != 0;
+    public static string? LatestFoundTag { get; private set; }
+    public static Version? LatestFoundVersion { get; private set; }
+    public static bool UpdateAvailable => LatestFoundVersion != null && CompareVersions(LatestFoundVersion, CurrentVersion) > 0;
+    public static string LatestReleasePageUrl => !string.IsNullOrWhiteSpace(LatestFoundTag)
+        ? $"https://github.com/{RepoSlug}/releases/tag/{Uri.EscapeDataString(LatestFoundTag)}"
+        : $"https://github.com/{RepoSlug}/releases";
 
     public static event Action? StatusChanged;
 
-    static HttpClient CreateClient(bool allowAutoRedirect)
+    static Version ReadAssemblyVersion()
+    {
+        try
+        {
+            var asm = typeof(AutoUpdater).Assembly;
+            var info = asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+            if (!string.IsNullOrWhiteSpace(info))
+            {
+                var plus = info.IndexOf('+');
+                var clean = plus > 0 ? info[..plus] : info;
+                if (TryParseTagVersion(clean, out var iv)) return iv;
+            }
+            if (asm.GetName().Version is { } v)
+                return NormalizeVersion(v);
+        }
+        catch { }
+        return new Version(0, 6, 0, 0);
+    }
+
+    static Version NormalizeVersion(Version v) =>
+        new(Math.Max(0, v.Major), Math.Max(0, v.Minor), Math.Max(0, v.Build), Math.Max(0, v.Revision));
+
+    static int CompareVersions(Version a, Version b) =>
+        NormalizeVersion(a).CompareTo(NormalizeVersion(b));
+
+    static string FormatVersion(Version v) =>
+        v.Revision > 0 ? $"{v.Major}.{v.Minor}.{v.Build}.{v.Revision}" : $"{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}";
+
+    static HttpClient CreateClient(bool allowAutoRedirect, string accept, int timeoutMinutes)
     {
         var handler = new SocketsHttpHandler
         {
             AllowAutoRedirect = allowAutoRedirect,
             AutomaticDecompression = DecompressionMethods.All,
             UseProxy = true,
-            PooledConnectionLifetime = TimeSpan.FromMinutes(2)
+            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+            ConnectTimeout = TimeSpan.FromSeconds(15)
         };
-        var c = new HttpClient(handler) { Timeout = TimeSpan.FromMinutes(3) };
-        c.DefaultRequestHeaders.UserAgent.ParseAdd($"FancyEngine/{CurrentVersionText}");
-        c.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+        var c = new HttpClient(handler) { Timeout = TimeSpan.FromMinutes(timeoutMinutes) };
+        c.DefaultRequestHeaders.UserAgent.ParseAdd("FancyEngine-Updater/1.0");
+        c.DefaultRequestHeaders.Accept.ParseAdd(accept);
+        c.DefaultRequestHeaders.CacheControl = new CacheControlHeaderValue { NoCache = true, NoStore = true };
         return c;
     }
 
@@ -63,40 +107,64 @@ public static class AutoUpdater
     {
         Status = text;
         LastCheckFailed = isError;
-        Application.Current?.Dispatcher.BeginInvoke(() => StatusChanged?.Invoke());
+        NotifyStateChanged();
     }
 
     static void NotifyStateChanged()
     {
-        Application.Current?.Dispatcher.BeginInvoke(() => StatusChanged?.Invoke());
+        try
+        {
+            var app = Application.Current;
+            if (app != null && !App.Exiting)
+                app.Dispatcher.BeginInvoke(() => StatusChanged?.Invoke());
+        }
+        catch { }
     }
 
-    /// <summary>Plant die automatische Update-Prüfung genau 30 Sekunden nach dem Start von FancyEngine.</summary>
+    /// <summary>Plant automatische Update-Prüfungen: 30 s nach Start und danach alle 4 Stunden.</summary>
     public static void ScheduleAutoCheck()
     {
         if (_scheduled || Preview.Active) return;
         _scheduled = true;
+        _bgCts = new CancellationTokenSource();
+        var ct = _bgCts.Token;
 
         _ = Task.Run(async () =>
         {
             try
             {
-                await Task.Delay(TimeSpan.FromSeconds(30));
-                if (App.Exiting || !Config.Current.AutoUpdateEnabled) return;
-
-                for (int i = 0; i < 60 && !App.Exiting; i++)
+                await Task.Delay(TimeSpan.FromSeconds(30), ct);
+                while (!App.Exiting && !ct.IsCancellationRequested)
                 {
-                    bool locked = false;
-                    Application.Current?.Dispatcher.Invoke(() => locked = App.Current.IsLocked);
-                    if (!locked) break;
-                    await Task.Delay(TimeSpan.FromSeconds(5));
+                    if (Config.Current.AutoUpdateEnabled)
+                    {
+                        for (int i = 0; i < 60 && !App.Exiting && !ct.IsCancellationRequested; i++)
+                        {
+                            bool locked = false;
+                            try
+                            {
+                                var app = Application.Current;
+                                if (app != null && !App.Exiting)
+                                    await app.Dispatcher.InvokeAsync(() => locked = App.Current.IsLocked);
+                            }
+                            catch { break; }
+                            if (!locked) break;
+                            await Task.Delay(TimeSpan.FromSeconds(5), ct);
+                        }
+                        if (!App.Exiting && !ct.IsCancellationRequested && Config.Current.AutoUpdateEnabled)
+                            await CheckAndUpdateAsync(autoInstall: true);
+                    }
+                    await Task.Delay(TimeSpan.FromHours(4), ct);
                 }
-                if (App.Exiting || !Config.Current.AutoUpdateEnabled) return;
-
-                await CheckAndUpdateAsync(autoInstall: true);
             }
+            catch (OperationCanceledException) { }
             catch (Exception ex) { Config.Log(ex); }
-        });
+        }, ct);
+    }
+
+    public static void Stop()
+    {
+        try { _bgCts?.Cancel(); _bgCts?.Dispose(); _bgCts = null; } catch { }
     }
 
     /// <summary>Prüft GitHub auf ein neueres Release und installiert es automatisch (falls vorhanden).</summary>
@@ -110,27 +178,30 @@ public static class AutoUpdater
             NotifyStatus("Prüfe GitHub auf neue Version …");
 
             var (ok, tag, remoteVersion, zipUrl, errMsg) = await ResolveLatestReleaseAsync();
-            if (!ok || remoteVersion == null)
+            if (!ok || remoteVersion == null || string.IsNullOrWhiteSpace(tag))
             {
                 var msg = errMsg ?? "GitHub ist gerade nicht erreichbar.";
                 NotifyStatus(msg, isError: true);
                 return (false, msg);
             }
 
-            if (remoteVersion <= CurrentVersion)
+            LatestFoundTag = tag;
+            LatestFoundVersion = remoteVersion;
+            string remoteLabel = $"v{FormatVersion(remoteVersion)}";
+
+            if (CompareVersions(remoteVersion, CurrentVersion) <= 0)
             {
-                var msg = $"✓ Aktuell (v{CurrentVersionText}) · Geprüft {DateTime.Now:HH:mm}";
+                var msg = $"✓ Aktuell (Installiert: v{CurrentVersionText} · GitHub: {remoteLabel}) · Geprüft {DateTime.Now:HH:mm}";
                 NotifyStatus(msg, isError: false);
                 return (false, msg);
             }
 
-            string remoteLabel = $"v{remoteVersion.Major}.{remoteVersion.Minor}.{remoteVersion.Build}";
             if (string.IsNullOrWhiteSpace(zipUrl))
-                zipUrl = $"https://github.com/{RepoSlug}/releases/download/{Uri.EscapeDataString(tag!)}/{DefaultZipAsset}";
+                zipUrl = $"https://github.com/{RepoSlug}/releases/download/{Uri.EscapeDataString(tag)}/{DefaultZipAsset}";
 
             if (!autoInstall)
             {
-                var msg = $"Neue Version {remoteLabel} verfügbar!";
+                var msg = $"⬆ Neue Version {remoteLabel} verfügbar (installiert: v{CurrentVersionText})!";
                 NotifyStatus(msg, isError: false);
                 return (false, msg);
             }
@@ -143,7 +214,20 @@ public static class AutoUpdater
             var stageDir = Path.Combine(workDir, "stage");
 
             NotifyStatus($"⬇ Lade Update {remoteLabel} herunter …");
-            using (var dlResp = await Http.GetAsync(zipUrl, HttpCompletionOption.ResponseHeadersRead))
+            HttpResponseMessage dlResp = await DownloadHttp.GetAsync(zipUrl, HttpCompletionOption.ResponseHeadersRead);
+            if (!dlResp.IsSuccessStatusCode)
+            {
+                // Fallback: exakte ZIP-Asset-URL per Release-Tag-API auflösen (falls Dateiname abweicht)
+                var apiAssetUrl = await TryResolveZipAssetFromApiAsync(tag);
+                if (!string.IsNullOrWhiteSpace(apiAssetUrl) && !string.Equals(apiAssetUrl, zipUrl, StringComparison.OrdinalIgnoreCase))
+                {
+                    dlResp.Dispose();
+                    zipUrl = apiAssetUrl;
+                    dlResp = await DownloadHttp.GetAsync(zipUrl, HttpCompletionOption.ResponseHeadersRead);
+                }
+            }
+
+            using (dlResp)
             {
                 if (!dlResp.IsSuccessStatusCode)
                 {
@@ -178,7 +262,16 @@ public static class AutoUpdater
             NotifyStatus($"Entpacke Update {remoteLabel} …");
             ZipFile.ExtractToDirectory(zipPath, stageDir, overwriteFiles: true);
 
-            if (!File.Exists(Path.Combine(stageDir, "FancyEngine.exe")))
+            // Falls das ZIP einen Unterordner enthält, automatisch den Ordner mit FancyEngine.exe finden
+            var payloadDir = stageDir;
+            if (!File.Exists(Path.Combine(payloadDir, "FancyEngine.exe")))
+            {
+                var foundExe = Directory.EnumerateFiles(stageDir, "FancyEngine.exe", SearchOption.AllDirectories).FirstOrDefault();
+                if (foundExe != null)
+                    payloadDir = Path.GetDirectoryName(foundExe)!;
+            }
+
+            if (!File.Exists(Path.Combine(payloadDir, "FancyEngine.exe")))
             {
                 var msg = $"Update {remoteLabel} abgebrochen: FancyEngine.exe fehlt im Paket.";
                 NotifyStatus(msg, isError: true);
@@ -188,32 +281,42 @@ public static class AutoUpdater
             var targetDir = AppContext.BaseDirectory.TrimEnd('\\', '/');
             var targetExe = Path.Combine(targetDir, "FancyEngine.exe");
             var batPath = Path.Combine(workDir, "apply_update.bat");
+            var logPath = Path.Combine(workDir, "update.log");
             int pid = Environment.ProcessId;
 
+            // chcp 65001 garantiert korrekte Pfade bei Umlauten im Windows-Benutzernamen (ä/ö/ü/ß)
             var script = $"""
                 @echo off
+                chcp 65001 >NUL
                 setlocal
                 set "PID={pid}"
-                set "SRC={stageDir}"
+                set "SRC={payloadDir}"
                 set "DST={targetDir}"
-                for /L %%i in (1,1,40) do (
+                set "LOG={logPath}"
+                echo [%date% %time%] Starte Update auf {remoteLabel} > "%LOG%"
+                for /L %%i in (1,1,45) do (
                   tasklist /FI "PID eq %PID%" 2>NUL | find /I "%PID%" >NUL
                   if errorlevel 1 goto :apply
                   timeout /t 1 /nobreak >NUL
                 )
+                taskkill /F /PID %PID% >NUL 2>&1
                 :apply
                 timeout /t 1 /nobreak >NUL
                 if exist "%DST%\StarterWallpapers" rmdir /S /Q "%DST%\StarterWallpapers" >NUL 2>&1
-                robocopy "%SRC%" "%DST%" /E /IS /IT /R:5 /W:1 /NFL /NDL /NJH /NJS /NC /NS >NUL
-                if errorlevel 8 xcopy "%SRC%\*" "%DST%\" /E /Y /Q >NUL
+                robocopy "%SRC%" "%DST%" /E /IS /IT /R:15 /W:1 /NFL /NDL /NJH /NJS /NC /NS >> "%LOG%" 2>&1
+                if errorlevel 8 (
+                  echo Robocopy Fehler %errorlevel%, versuche xcopy Fallback >> "%LOG%"
+                  xcopy "%SRC%\*" "%DST%\" /E /Y /Q >> "%LOG%" 2>&1
+                )
+                echo [%date% %time%] Starte neue FancyEngine.exe >> "%LOG%"
                 start "" "{targetExe}" --no-boot
-                timeout /t 2 /nobreak >NUL
+                timeout /t 3 /nobreak >NUL
                 rmdir /S /Q "{workDir}" >NUL 2>&1
                 """;
             await File.WriteAllTextAsync(batPath, script, new UTF8Encoding(false));
 
             NotifyStatus($"✓ Installiere {remoteLabel} und starte neu …");
-            Process.Start(new ProcessStartInfo("cmd.exe", $"/c \"{batPath}\"")
+            Process.Start(new ProcessStartInfo("cmd.exe", $"/c \"\"{batPath}\"\"")
             {
                 CreateNoWindow = true,
                 UseShellExecute = false,
@@ -233,17 +336,23 @@ public static class AutoUpdater
         finally
         {
             Interlocked.Exchange(ref _busy, 0);
-            NotifyStateChanged(); // Button garantiert wieder aktivieren!
+            NotifyStateChanged();
         }
     }
 
+    sealed record ReleaseCandidate(string Tag, Version Version, string? ZipUrl);
+
     static async Task<(bool Ok, string? Tag, Version? Version, string? ZipUrl, string? Error)> ResolveLatestReleaseAsync()
     {
-        // 1) Primär: GitHub-Redirect /releases/latest -> KEIN API-Rate-Limit!
+        var candidates = new List<ReleaseCandidate>();
+        string? lastErr = null;
+        long bust = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+        // 1) GitHub /releases/latest Redirect (KEIN API-Rate-Limit, Cache-Buster gegen Proxies)
         try
         {
-            using var req = new HttpRequestMessage(HttpMethod.Get, LatestRedirectUrl);
-            using var resp = await NoRedirectHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead);
+            using var req = new HttpRequestMessage(HttpMethod.Get, $"{LatestRedirectUrl}?_={bust}");
+            using var resp = await WebNoRedirectHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead);
             var loc = resp.Headers.Location?.ToString();
             if (!string.IsNullOrWhiteSpace(loc))
             {
@@ -252,64 +361,156 @@ public static class AutoUpdater
                 {
                     var tag = Uri.UnescapeDataString(m.Groups[1].Value);
                     if (TryParseTagVersion(tag, out var ver))
-                    {
-                        var zipUrl = $"https://github.com/{RepoSlug}/releases/download/{Uri.EscapeDataString(tag)}/{DefaultZipAsset}";
-                        return (true, tag, ver, zipUrl, null);
-                    }
+                        candidates.Add(new ReleaseCandidate(tag, ver, $"https://github.com/{RepoSlug}/releases/download/{Uri.EscapeDataString(tag)}/{DefaultZipAsset}"));
                 }
             }
         }
         catch (Exception ex)
         {
+            lastErr = ex.Message;
             Config.Log(ex);
         }
 
-        // 2) Fallback: GitHub REST API
+        // 2) GitHub releases.atom Feed (KEIN API-Rate-Limit, findet ALLE Releases und damit immer die höchste Version!)
         try
         {
-            using var resp = await Http.GetAsync(LatestReleaseApi);
-            if (!resp.IsSuccessStatusCode)
+            using var req = new HttpRequestMessage(HttpMethod.Get, $"{ReleasesAtomUrl}?_={bust}");
+            using var resp = await WebHttp.SendAsync(req);
+            if (resp.IsSuccessStatusCode)
             {
-                var msg = $"GitHub antwortet mit HTTP {(int)resp.StatusCode} ({resp.ReasonPhrase}).";
-                Config.Log(new Exception("AutoUpdater API: " + msg));
-                return (false, null, null, null, msg);
+                var xml = await resp.Content.ReadAsStringAsync();
+                foreach (var c in ParseAtomFeed(xml))
+                    candidates.Add(c);
             }
-
-            var json = await resp.Content.ReadAsStringAsync();
-            using var doc = JsonDocument.Parse(json);
-            var root = doc.RootElement;
-
-            var tag = root.TryGetProperty("tag_name", out var tagEl) ? tagEl.GetString() : null;
-            if (!TryParseTagVersion(tag, out var ver))
-                return (false, null, null, null, "Konnte Release-Version auf GitHub nicht lesen.");
-
-            string? zipUrl = null;
-            if (root.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var a in assets.EnumerateArray())
-                {
-                    var name = a.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
-                    var dl = a.TryGetProperty("browser_download_url", out var u) ? u.GetString() : null;
-                    if (!string.IsNullOrWhiteSpace(dl) && name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
-                    {
-                        zipUrl = dl;
-                        break;
-                    }
-                }
-            }
-
-            return (true, tag, ver, zipUrl, null);
         }
         catch (Exception ex)
         {
+            lastErr ??= ex.Message;
             Config.Log(ex);
-            return (false, null, null, null, $"Keine Verbindung zu GitHub: {ex.Message}");
         }
+
+        // 3) GitHub REST API (/releases?per_page=15) – liefert exakte Asset-URLs und dient als Fallback, falls 1+2 leer sind
+        if (candidates.Count == 0)
+        {
+            try
+            {
+                using var resp = await ApiHttp.GetAsync(ReleasesListApi);
+                if (resp.IsSuccessStatusCode)
+                {
+                    var json = await resp.Content.ReadAsStringAsync();
+                    using var doc = JsonDocument.Parse(json);
+                    if (doc.RootElement.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var rel in doc.RootElement.EnumerateArray())
+                        {
+                            if (rel.TryGetProperty("draft", out var dr) && dr.ValueKind == JsonValueKind.True) continue;
+                            if (rel.TryGetProperty("prerelease", out var pre) && pre.ValueKind == JsonValueKind.True) continue;
+                            var tag = rel.TryGetProperty("tag_name", out var te) ? te.GetString() : null;
+                            if (!TryParseTagVersion(tag, out var ver)) continue;
+                            string? zipUrl = FindZipUrlInRelease(rel);
+                            candidates.Add(new ReleaseCandidate(tag!, ver, zipUrl));
+                        }
+                    }
+                }
+                else
+                {
+                    lastErr = $"GitHub antwortet mit HTTP {(int)resp.StatusCode} ({resp.ReasonPhrase}).";
+                    Config.Log(new Exception("AutoUpdater API: " + lastErr));
+                }
+            }
+            catch (Exception ex)
+            {
+                lastErr = $"Keine Verbindung zu GitHub: {ex.Message}";
+                Config.Log(ex);
+            }
+        }
+
+        if (candidates.Count == 0)
+            return (false, null, null, null, lastErr ?? "Konnte kein Release auf GitHub finden.");
+
+        var best = candidates
+            .OrderByDescending(c => NormalizeVersion(c.Version))
+            .ThenByDescending(c => !string.IsNullOrWhiteSpace(c.ZipUrl))
+            .First();
+
+        return (true, best.Tag, best.Version, best.ZipUrl, null);
     }
 
-    static bool TryParseTagVersion(string? tag, out Version version)
+    static IEnumerable<ReleaseCandidate> ParseAtomFeed(string xml)
     {
-        version = new Version(0, 0, 0);
+        var list = new List<ReleaseCandidate>();
+        try
+        {
+            var doc = XDocument.Parse(xml);
+            foreach (var entry in doc.Descendants().Where(e => e.Name.LocalName == "entry"))
+            {
+                var href = entry.Elements().FirstOrDefault(e => e.Name.LocalName == "link")?.Attribute("href")?.Value;
+                var id = entry.Elements().FirstOrDefault(e => e.Name.LocalName == "id")?.Value;
+                var probe = href ?? id ?? "";
+                var m = TagFromUrlRx.Match(probe);
+                if (!m.Success && !string.IsNullOrWhiteSpace(id))
+                {
+                    var slash = id.LastIndexOf('/');
+                    if (slash > 0 && slash + 1 < id.Length)
+                    {
+                        var tail = id[(slash + 1)..];
+                        if (TryParseTagVersion(tail, out var vTail))
+                        {
+                            list.Add(new ReleaseCandidate(tail, vTail, $"https://github.com/{RepoSlug}/releases/download/{Uri.EscapeDataString(tail)}/{DefaultZipAsset}"));
+                            continue;
+                        }
+                    }
+                }
+                if (m.Success)
+                {
+                    var tag = Uri.UnescapeDataString(m.Groups[1].Value);
+                    if (IsPrereleaseTag(tag)) continue;
+                    if (TryParseTagVersion(tag, out var ver))
+                        list.Add(new ReleaseCandidate(tag, ver, $"https://github.com/{RepoSlug}/releases/download/{Uri.EscapeDataString(tag)}/{DefaultZipAsset}"));
+                }
+            }
+        }
+        catch (Exception ex) { Config.Log(ex); }
+        return list;
+    }
+
+    static async Task<string?> TryResolveZipAssetFromApiAsync(string tag)
+    {
+        try
+        {
+            using var resp = await ApiHttp.GetAsync($"https://api.github.com/repos/{RepoSlug}/releases/tags/{Uri.EscapeDataString(tag)}");
+            if (!resp.IsSuccessStatusCode) return null;
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+            return FindZipUrlInRelease(doc.RootElement);
+        }
+        catch { return null; }
+    }
+
+    static string? FindZipUrlInRelease(JsonElement rel)
+    {
+        if (!rel.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array)
+            return null;
+        string? fallbackZip = null;
+        foreach (var a in assets.EnumerateArray())
+        {
+            var name = a.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
+            var dl = a.TryGetProperty("browser_download_url", out var u) ? u.GetString() : null;
+            if (string.IsNullOrWhiteSpace(dl) || !name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) continue;
+            if (name.Equals(DefaultZipAsset, StringComparison.OrdinalIgnoreCase)) return dl;
+            fallbackZip ??= dl;
+        }
+        return fallbackZip;
+    }
+
+    static bool IsPrereleaseTag(string tag)
+    {
+        var lower = tag.Trim().ToLowerInvariant();
+        return lower == "dev" || lower.Contains("-alpha") || lower.Contains("-beta") || lower.Contains("-rc") || lower.Contains("-dev");
+    }
+
+    public static bool TryParseTagVersion(string? tag, out Version version)
+    {
+        version = new Version(0, 0, 0, 0);
         if (string.IsNullOrWhiteSpace(tag)) return false;
         var clean = tag.Trim().TrimStart('v', 'V');
         var dash = clean.IndexOf('-');
@@ -318,7 +519,9 @@ public static class AutoUpdater
         if (parts.Length < 2) return false;
         if (!int.TryParse(parts[0], out int maj) || !int.TryParse(parts[1], out int min)) return false;
         int patch = parts.Length >= 3 && int.TryParse(parts[2], out int p) ? p : 0;
-        version = new Version(maj, min, patch);
+        int rev = parts.Length >= 4 && int.TryParse(parts[3], out int r) ? r : 0;
+        if (maj < 0 || min < 0 || patch < 0 || rev < 0) return false;
+        version = new Version(maj, min, patch, rev);
         return true;
     }
 }

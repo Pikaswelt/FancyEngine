@@ -25,7 +25,7 @@ public static class TaskbarHider
     static readonly Dictionary<IntPtr, bool> EmptyDesktop = new();
     static readonly Dictionary<IntPtr, DateTime> PeekUntil = new();
     static readonly HashSet<IntPtr> HiddenByUs = new();
-    static bool _running, _renderingHooked;
+    static bool _running, _renderingHooked, _processExitHooked;
 
     public static void Apply()
     {
@@ -37,7 +37,11 @@ public static class TaskbarHider
                 Timer.Tick -= OnTimerTick;
                 Timer.Tick += OnTimerTick;
                 DesktopLayer.WindowsChanged += Refresh;
-                AppDomain.CurrentDomain.ProcessExit += (_, _) => ShowAll();
+                if (!_processExitHooked)
+                {
+                    _processExitHooked = true;
+                    AppDomain.CurrentDomain.ProcessExit += (_, _) => ShowAll();
+                }
             }
             DesktopLayer.EnsureHooks();
             Refresh();

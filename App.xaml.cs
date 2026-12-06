@@ -29,11 +29,14 @@ public partial class App : Application
         ("weather", "Wetter", () => new WeatherWidget()),
         ("system", "System", () => new SystemWidget()),
         ("countdown", "Release-Countdown", () => new CountdownWidget()),
+        ("discord", "Discord (Calls & Chats)", () => new DiscordWidget()),
         ("dock", "Dock", () => new DockWidget()),
     ];
 
     WF.NotifyIcon? _tray;
     WF.ToolStripMenuItem? _editItem;
+    EventWaitHandle? _openSignal, _introSignal, _quitSignal;
+    RegisteredWaitHandle? _openWait, _introWait, _quitWait;
     readonly Dictionary<string, WidgetWindow> _widgets = new();
     LauncherWindow? _launcher;
     BootWindow? _boot;
@@ -66,14 +69,14 @@ public partial class App : Application
         }
 
         // Läuft die App schon, antwortet Program.Main – hier nur auf die Zurufe der zweiten Instanz hören.
-        var openSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\FancyEngine.OpenSettings");
-        var introSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\FancyEngine.Intro");
-        ThreadPool.RegisterWaitForSingleObject(openSignal,
+        _openSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\FancyEngine.OpenSettings");
+        _introSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\FancyEngine.Intro");
+        _openWait = ThreadPool.RegisterWaitForSingleObject(_openSignal,
             (_, _) => Dispatcher.BeginInvoke(() => OpenSettings()), null, Timeout.Infinite, executeOnlyOnce: false);
-        ThreadPool.RegisterWaitForSingleObject(introSignal,
+        _introWait = ThreadPool.RegisterWaitForSingleObject(_introSignal,
             (_, _) => Dispatcher.BeginInvoke(() => PlayBoot(null)), null, Timeout.Infinite, executeOnlyOnce: false);
-        var quitSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\FancyEngine.Quit");
-        ThreadPool.RegisterWaitForSingleObject(quitSignal,
+        _quitSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\FancyEngine.Quit");
+        _quitWait = ThreadPool.RegisterWaitForSingleObject(_quitSignal,
             (_, _) => Dispatcher.BeginInvoke(() => { if (!IsLocked) { Exiting = true; Shutdown(); } }), null, Timeout.Infinite, executeOnlyOnce: false);
 
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
@@ -269,7 +272,12 @@ public partial class App : Application
         TaskbarHider.Apply();
         TitlebarEngine.Apply();
 
-        _kb!.WinOpensLauncher = s.WinKeyOpensLauncher;
+        _kb!.WinKeyMode = s.Launcher.WinKeyMode;
+        _kb.ExtraMenuKeyEnabled = s.Launcher.ExtraMenuKeyEnabled;
+        _kb.ExtraMenuKeyVk = s.Launcher.ExtraMenuKeyVk;
+        _kb.ExtraMenuKeyCtrl = s.Launcher.ExtraMenuKeyCtrl;
+        _kb.ExtraMenuKeyAlt = s.Launcher.ExtraMenuKeyAlt;
+        _kb.ExtraMenuKeyShift = s.Launcher.ExtraMenuKeyShift;
         _kb.Update();
         if (_workStarted) NotificationCenter.Apply();
 
@@ -607,6 +615,7 @@ public partial class App : Application
         _editItem = new WF.ToolStripMenuItem("Widgets anordnen", null, (_, _) => SetEditMode(!EditMode));
         menu.Items.Add(_editItem);
         menu.Items.Add("Startmenü öffnen   (Strg+Alt+Leertaste)", null, (_, _) => ToggleLauncher());
+        menu.Items.Add("Startmenü anpassen …", null, (_, _) => OpenSettings(page: "startmenu"));
         menu.Items.Add("Jetzt sperren   (Strg+Alt+L)", null, (_, _) => Lock());
         menu.Items.Add("Start-Animation abspielen", null, (_, _) => PlayBoot(null));
         menu.Items.Add(new WF.ToolStripSeparator());
@@ -655,8 +664,10 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         Exiting = true;
+        AutoUpdater.Stop();
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         AudioMonitor.Instance.Stop();
+        VolumeEngine.Shutdown();
         RgbEngine.Shutdown();
         NotificationCenter.Stop();
         TaskbarHider.Stop();          // Taskleiste wieder einblenden
@@ -666,6 +677,9 @@ public partial class App : Application
         DesktopLayer.RestoreIcons(); // Windows-Symbole wieder einblenden
         DesktopLayer.Shutdown();
         _kb?.Dispose();
+        try { _openWait?.Unregister(_openSignal); _openSignal?.Dispose(); } catch { }
+        try { _introWait?.Unregister(_introSignal); _introSignal?.Dispose(); } catch { }
+        try { _quitWait?.Unregister(_quitSignal); _quitSignal?.Dispose(); } catch { }
         if (_msg != null)
         {
             Native.UnregisterHotKey(_msg.Handle, 1);

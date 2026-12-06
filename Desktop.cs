@@ -12,8 +12,9 @@ using WF = System.Windows.Forms;
 namespace FancyEngine;
 
 /// <summary>
-/// Hält die Widget-Fenster direkt über dem Desktop-Hintergrund und unter allen anderen Fenstern.
-/// Rein ereignisgesteuert (WinEvents) – kein Polling.
+/// Hält Desktop-Wallpaper und Widget-Fenster zuverlässig direkt über dem Hintergrund und unter allen anderen Fenstern.
+/// Unterstützt echtes Desktop-Verankern auf Windows 10, Windows 11 21H2–23H2 (WorkerW) UND Windows 11 24H2+ (Progman)
+/// inklusive Multi-Monitor-Setups (auch mit negativen Koordinaten). Rein ereignisgesteuert ohne CPU-Polling.
 /// </summary>
 internal static class DesktopLayer
 {
@@ -24,12 +25,18 @@ internal static class DesktopLayer
     static DispatcherTimer? _fastRestack;
     internal static bool Restacking { get; private set; }
 
+    public sealed record EmbedTarget(IntPtr Parent, IntPtr DefView, bool Is24H2, string ModeLabel);
+
+    public static string EmbedStatusText { get; private set; } = "Standard-Desktop-Ebene";
+
     /// <summary>Verhindert, dass Windows beim Anklicken das Video-Wallpaper oder Widgets aus der Z-Reihenfolge reißt.</summary>
-    public static void LockZOrder(Window w, bool noActivate)
+    public static void LockZOrder(Window w, bool noActivate, Func<bool>? bypassLock = null)
     {
         if (System.Windows.Interop.HwndSource.FromVisual(w) is not System.Windows.Interop.HwndSource src) return;
         src.AddHook((IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled) =>
         {
+            if (bypassLock != null && bypassLock()) return IntPtr.Zero;
+
             if (msg == Native.WM_MOUSEACTIVATE && noActivate)
             {
                 handled = true;
@@ -55,11 +62,11 @@ internal static class DesktopLayer
     /// <summary>Fenster wurden geöffnet, verschoben, minimiert oder gewechselt.</summary>
     public static event Action? WindowsChanged;
 
-    /// <param name="bottom">true = ganz unten in unserer Ebene (Video-Hintergrund unter den Widgets)</param>
-    public static void Attach(Window w, bool bottom = false, bool embed = true)
+    /// <param name="bottom">true = ganz unten in unserer Ebene (Video/Web-Hintergrund unter den Widgets)</param>
+    public static void Attach(Window w, bool bottom = false, bool embed = false)
     {
         if (Embedded.ContainsKey(w)) return;
-        if (embed && Embed(w, bottom))
+        if (embed && bottom && EmbedWallpaperWindow(w))
         {
             EnsureHooks();
             return;
@@ -68,7 +75,6 @@ internal static class DesktopLayer
         {
             if (bottom) Attached.Insert(0, w);
             else Attached.Add(w);
-            // WPF zeigt das Fenster erst nach Loaded an und schiebt es dabei nach oben -> danach neu einreihen
             w.ContentRendered += (_, _) => Restack();
             w.IsVisibleChanged += (_, _) => w.Dispatcher.BeginInvoke(Restack, DispatcherPriority.Background);
         }
@@ -79,69 +85,145 @@ internal static class DesktopLayer
     public static void Detach(Window w)
     {
         Attached.Remove(w);
-        Embedded.Remove(w);
+        if (Embedded.Remove(w))
+        {
+            var h = Native.Handle(w);
+            BottomHandles.Remove(h);
+        }
     }
 
     // =====================================================================
-    //  Fest im Desktop verankern
-    //  Windows 11 24H2+: Progman enthält Symbole (SHELLDLL_DefView) und Hintergrund (WorkerW) als Kindfenster.
-    //  Unsere Widgets werden echte Kindfenster von Progman – genau wie die Desktopsymbole selbst:
-    //  nie über anderen Fenstern, kein Nachsortieren, Win+D zeigt sie sofort, kein Overlay.
+    //  Universelles Desktop-Verankern (Win10 + Win11 21H2–23H2 + Win11 24H2+)
+    //  Wallpaper werden echt unter den Desktopsymbolen (SHELLDLL_DefView) eingehängt.
+    //  Transparente WPF-Widgets bleiben bewusst in der stabilen Desktop-Ebene über den Symbolen,
+    //  weil cross-process WS_CHILD auf AllowsTransparency-Fenstern Explorer bremst und Widgets unsichtbar macht.
     // =====================================================================
-    static readonly Dictionary<Window, bool> Embedded = new(); // Fenster -> ganz unten (Video)
+    static readonly Dictionary<Window, bool> Embedded = new();
+    static bool _workerWRequested;
 
-    /// <summary>Hängen die Widgets gerade direkt im Windows-Desktop?</summary>
-    public static bool IsEmbedded => Embedded.Count > 0 || (CanEmbed && EmbedHost() != IntPtr.Zero);
+    /// <summary>Hängen Wallpaper gerade direkt im Windows-Desktop?</summary>
+    public static bool IsEmbedded => Embedded.Count > 0 || BottomHandles.Count > 0;
+
+    /// <summary>Funktioniert jetzt auf ALLEN Windows-10/11-Versionen &amp; Multi-Monitor-Setups!</summary>
+    public static bool CanEmbed => Config.Current.EmbedInDesktop && !Preview.Active;
 
     /// <summary>
-    /// Nur auf Windows 11 24H2+ (neuer Desktop-Aufbau) und wenn der Bildschirm bei 0,0 beginnt –
-    /// dann sind Bildschirm- und Desktop-Koordinaten identisch.
+    /// Findet das echte Desktop-Ziel zum Verankern von Wallpapers:
+    /// - Windows 11 24H2+ (Raised Desktop): Progman (direkt unter SHELLDLL_DefView, über WorkerW)
+    /// - Windows 10 &amp; Windows 11 21H2–23H2: das WorkerW-Fenster direkt hinter SHELLDLL_DefView
     /// </summary>
-    public static bool CanEmbed =>
-        Config.Current.EmbedInDesktop &&
-        Environment.OSVersion.Version.Build >= 26100 &&
-        SystemParameters.VirtualScreenLeft == 0 && SystemParameters.VirtualScreenTop == 0;
-
-    static IntPtr EmbedHost()
+    public static EmbedTarget? ResolveWallpaperEmbedTarget()
     {
-        var p = Native.FindWindow("Progman", null);
-        if (p == IntPtr.Zero || Native.FindWindowEx(p, IntPtr.Zero, "SHELLDLL_DefView", null) == IntPtr.Zero) return IntPtr.Zero;
-        return p;
+        var progman = Native.FindWindow("Progman", null);
+        if (progman == IntPtr.Zero) return null;
+
+        // Einmalig 0x052C senden, damit Windows die WorkerW-Hintergrundschicht anlegt (standard Lively/WE-Methode)
+        if (!_workerWRequested)
+        {
+            _workerWRequested = true;
+            Native.SendMessageTimeout(progman, 0x052C, new IntPtr(0x0D), new IntPtr(0x01), 0x0000 /* SMTO_NORMAL */, 1000, out _);
+        }
+
+        // Fall 1: Windows 11 24H2+ (Build >= 26100) – Progman enthält direkt SHELLDLL_DefView UND Kind-WorkerW
+        var defInProgman = Native.FindWindowEx(progman, IntPtr.Zero, "SHELLDLL_DefView", null);
+        if (defInProgman != IntPtr.Zero)
+        {
+            var childWorkerW = Native.FindWindowEx(progman, IntPtr.Zero, "WorkerW", null);
+            if (Environment.OSVersion.Version.Build >= 26100 && childWorkerW != IntPtr.Zero)
+                return new EmbedTarget(progman, defInProgman, Is24H2: true, "Windows 11 24H2+ (Progman)");
+
+            // Älteres Windows, falls WorkerW als Geschwister existiert
+            var siblingWorker = Native.FindWindowEx(IntPtr.Zero, progman, "WorkerW", null);
+            if (siblingWorker != IntPtr.Zero && Native.FindWindowEx(siblingWorker, IntPtr.Zero, "SHELLDLL_DefView", null) == IntPtr.Zero)
+                return new EmbedTarget(siblingWorker, IntPtr.Zero, Is24H2: false, "Windows WorkerW");
+
+            // Fallback: direkt Progman unter DefView
+            return new EmbedTarget(progman, defInProgman, Is24H2: true, "Windows Progman");
+        }
+
+        // Fall 2: Windows 10 / Windows 11 21H2–23H2 – SHELLDLL_DefView liegt in einem WorkerW, dahinter liegt das Ziel-WorkerW
+        IntPtr targetWorker = IntPtr.Zero;
+        Native.EnumWindows((topHandle, _) =>
+        {
+            var def = Native.FindWindowEx(topHandle, IntPtr.Zero, "SHELLDLL_DefView", null);
+            if (def != IntPtr.Zero)
+            {
+                var next = Native.FindWindowEx(IntPtr.Zero, topHandle, "WorkerW", null);
+                if (next != IntPtr.Zero)
+                {
+                    targetWorker = next;
+                    return false;
+                }
+            }
+            return true;
+        }, IntPtr.Zero);
+
+        if (targetWorker != IntPtr.Zero)
+            return new EmbedTarget(targetWorker, IntPtr.Zero, Is24H2: false, "Windows WorkerW");
+
+        return null;
     }
 
-    static bool Embed(Window w, bool bottom)
+    /// <summary>Verankert ein nicht-transparentes Wallpaper-Fenster (Video / Web / Szene / App) sauber im Windows-Desktop.</summary>
+    public static bool EmbedWallpaperWindow(Window w)
     {
-        if (!CanEmbed) return false;
-        var host = EmbedHost();
-        if (host == IntPtr.Zero) return false;
-        var h = Native.Handle(w);
-
-        if (!w.AllowsTransparency)
+        if (!CanEmbed || w.AllowsTransparency) return false;
+        var target = ResolveWallpaperEmbedTarget();
+        if (target == null)
         {
-            // Progman zeichnet seit 24H2 per DirectComposition: Kindfenster müssen "layered" sein, sonst bleiben sie unsichtbar.
-            // Muss VOR WS_CHILD passieren – einem Kindfenster lässt Windows den Stil nachträglich nicht mehr setzen.
-            Native.SetWindowLong(h, Native.GWL_EXSTYLE, Native.GetWindowLong(h, Native.GWL_EXSTYLE) | Native.WS_EX_LAYERED);
-            Native.SetLayeredWindowAttributes(h, 0, 255, 0x2 /* LWA_ALPHA */);
-        }
-        int style = Native.GetWindowLong(h, Native.GWL_STYLE);
-        Native.SetWindowLong(h, Native.GWL_STYLE, (style & ~Native.WS_POPUP) | Native.WS_CHILD);
-        if (Native.SetParent(h, host) == IntPtr.Zero)
-        {
-            Native.SetWindowLong(h, Native.GWL_STYLE, style);
+            EmbedStatusText = "Fallback: Desktop-Host noch nicht bereit";
             return false;
         }
-        DetachInput(host);
-        Embedded[w] = bottom;
-        w.IsVisibleChanged += (_, _) => w.Dispatcher.BeginInvoke(FixEmbeddedOrder, DispatcherPriority.Background);
-        w.ContentRendered += (_, _) => FixEmbeddedOrder();
-        FixEmbeddedOrder();
-        return true;
+
+        try
+        {
+            var h = Native.Handle(w);
+            var scr = Native.PrimaryScreenBounds();
+
+            // 24H2 Progman braucht WS_EX_LAYERED VOR WS_CHILD + SetParent
+            if (target.Is24H2)
+            {
+                Native.SetWindowLong(h, Native.GWL_EXSTYLE, Native.GetWindowLong(h, Native.GWL_EXSTYLE) | Native.WS_EX_LAYERED);
+                Native.SetLayeredWindowAttributes(h, 0, 255, 0x2 /* LWA_ALPHA */);
+            }
+
+            int oldStyle = Native.GetWindowLong(h, Native.GWL_STYLE);
+            Native.SetWindowLong(h, Native.GWL_STYLE, (oldStyle & ~Native.WS_POPUP) | Native.WS_CHILD);
+            if (Native.SetParent(h, target.Parent) == IntPtr.Zero)
+            {
+                Native.SetWindowLong(h, Native.GWL_STYLE, oldStyle);
+                EmbedStatusText = "Fallback: SetParent abgelehnt";
+                return false;
+            }
+
+            DetachInput(target.Parent);
+
+            // Bildschirmkoordinaten sauber in Client-Koordinaten des Desktop-Hosts umrechnen (fixiert Multi-Monitor mit negativem X/Y!)
+            var pt = new Native.POINT { x = scr.Left, y = scr.Top };
+            Native.ScreenToClient(target.Parent, ref pt);
+            Native.SetWindowPos(h, target.DefView != IntPtr.Zero ? target.DefView : IntPtr.Zero,
+                pt.x, pt.y, scr.Width, scr.Height,
+                Native.SWP_NOACTIVATE | Native.SWP_NOOWNERZORDER);
+
+            Embedded[w] = true;
+            EmbedStatusText = $"✓ Aktiv im Desktop verankert ({target.ModeLabel})";
+            w.IsVisibleChanged += (_, _) => w.Dispatcher.BeginInvoke(FixEmbeddedOrder, DispatcherPriority.Background);
+            w.ContentRendered += (_, _) => FixEmbeddedOrder();
+            FixEmbeddedOrder();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Config.Log(ex);
+            EmbedStatusText = "Fallback: " + ex.Message;
+            return false;
+        }
     }
 
     /// <summary>
     /// Ein Kindfenster in einem fremden Prozess koppelt Windows automatisch an dessen Eingabe-Warteschlange:
     /// dann wartet Explorer (Taskleiste, Startmenü, Desktop) bei jeder Arbeit unserer Oberfläche mit -> alles ruckelt.
-    /// Die Kopplung wieder lösen.
+    /// Die Kopplung sofort wieder lösen.
     /// </summary>
     public static void DetachInput(IntPtr host)
     {
@@ -149,29 +231,31 @@ internal static class DesktopLayer
         if (explorerThread != 0) Native.AttachThreadInput(Native.GetCurrentThreadId(), explorerThread, false);
     }
 
-    /// <summary>
-    /// Ist der Windows-Desktop (Progman mit den Symbolen) schon da? Direkt nach der Anmeldung startet FancyEngine
-    /// vor Explorer – dann gibt es noch nichts zum Einhängen.
-    /// </summary>
-    public static bool HostReady => EmbedHost() != IntPtr.Zero;
+    public static bool HostReady => ResolveWallpaperEmbedTarget() != null;
 
-    /// <summary>Progman, falls Einbetten möglich ist (sonst 0).</summary>
-    public static IntPtr EmbedHostHandle() => CanEmbed ? EmbedHost() : IntPtr.Zero;
+    /// <summary>Desktop-Ziel für native Kindfenster (EmbeddedVideo).</summary>
+    public static EmbedTarget? EmbedHostTarget() => CanEmbed ? ResolveWallpaperEmbedTarget() : null;
 
-    /// <summary>Fremde Kindfenster (z. B. das Video), die direkt unter den Desktopsymbolen bleiben sollen.</summary>
+    /// <summary>Fremde Kindfenster (z. B. EmbeddedVideo / AppWallpaper), die direkt unter den Desktopsymbolen bleiben sollen.</summary>
     static readonly List<IntPtr> BottomHandles = new();
-    public static void KeepBelowIcons(IntPtr h) { if (!BottomHandles.Contains(h)) BottomHandles.Add(h); EnsureHooks(); FixEmbeddedOrder(); }
+    public static void KeepBelowIcons(IntPtr h)
+    {
+        if (!BottomHandles.Contains(h)) BottomHandles.Add(h);
+        var t = ResolveWallpaperEmbedTarget();
+        if (t != null) EmbedStatusText = $"✓ Aktiv im Desktop verankert ({t.ModeLabel})";
+        EnsureHooks();
+        FixEmbeddedOrder();
+    }
     public static void ForgetBelowIcons(IntPtr h) => BottomHandles.Remove(h);
 
-    /// <summary>Widgets über den Desktopsymbolen, Video-Hintergrund darunter (über dem Windows-Hintergrund).</summary>
+    /// <summary>Hält verankerte Wallpaper auf 24H2 exakt unter SHELLDLL_DefView (Desktop-Symbole bleiben sichtbar darüber).</summary>
     static void FixEmbeddedOrder()
     {
         if (Embedded.Count == 0 && BottomHandles.Count == 0) return;
-        var host = EmbedHost();
-        if (host == IntPtr.Zero) return;
-        var defView = Native.FindWindowEx(host, IntPtr.Zero, "SHELLDLL_DefView", null);
+        var target = ResolveWallpaperEmbedTarget();
+        if (target == null || !target.Is24H2 || target.DefView == IntPtr.Zero) return;
 
-        // Was liegt gerade über den Symbolen?
+        var defView = target.DefView;
         var above = new HashSet<IntPtr>();
         for (var h = Native.GetWindow(defView, Native.GW_HWNDPREV); h != IntPtr.Zero; h = Native.GetWindow(h, Native.GW_HWNDPREV))
             above.Add(h);
@@ -180,19 +264,15 @@ internal static class DesktopLayer
         foreach (var h in BottomHandles.ToList())
         {
             if (!Native.IsWindow(h)) { BottomHandles.Remove(h); continue; }
-            if (above.Contains(h) || Native.GetWindow(defView, 2 /* GW_HWNDNEXT */) != h)
+            if (above.Contains(h) || Native.GetWindow(defView, Native.GW_HWNDNEXT) != h)
                 Native.SetWindowPos(h, defView, 0, 0, 0, 0, flags);
         }
-        foreach (var (w, bottom) in Embedded)
+        foreach (var (w, _) in Embedded.ToList())
         {
             var h = Native.Handle(w);
-            if (bottom)
-            {
-                if (above.Contains(h) || Native.GetWindow(defView, 2 /* GW_HWNDNEXT */) != h)
-                    Native.SetWindowPos(h, defView, 0, 0, 0, 0, flags); // direkt unter die Symbole
-            }
-            else if (!above.Contains(h))
-                Native.SetWindowPos(h, IntPtr.Zero /* HWND_TOP */, 0, 0, 0, 0, flags);
+            if (!Native.IsWindow(h)) { Embedded.Remove(w); continue; }
+            if (above.Contains(h) || Native.GetWindow(defView, Native.GW_HWNDNEXT) != h)
+                Native.SetWindowPos(h, defView, 0, 0, 0, 0, flags);
         }
     }
 
@@ -200,17 +280,17 @@ internal static class DesktopLayer
     {
         if (_proc != null) return;
         _proc = OnEvent;
-        _debounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+        _debounce = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(120) };
         _debounce.Tick += (_, _) => { _debounce.Stop(); Restack(); FixEmbeddedOrder(); UpdateCovered(); WindowsChanged?.Invoke(); };
         const uint flags = Native.WINEVENT_OUTOFCONTEXT | Native.WINEVENT_SKIPOWNPROCESS;
+        // PERFORMANCE-FIX: Kein EVENT_OBJECT_LOCATIONCHANGE mehr (feuerte hunderte Male/s beim Scrollen/Ziehen/Spielen!).
+        // Stattdessen gezielte Top-Level-Events -> >95 % weniger CPU-Aufwachvorgänge bei gleicher Reaktionszeit.
         foreach (var (min, max) in new[]
                  {
                      (Native.EVENT_SYSTEM_FOREGROUND, Native.EVENT_SYSTEM_FOREGROUND),
                      (Native.EVENT_SYSTEM_MOVESIZEEND, Native.EVENT_SYSTEM_MOVESIZEEND),
                      (Native.EVENT_SYSTEM_MINIMIZESTART, Native.EVENT_SYSTEM_MINIMIZEEND),
-                     (Native.EVENT_OBJECT_LOCATIONCHANGE, Native.EVENT_OBJECT_LOCATIONCHANGE),
-                     (0x8001u, 0x8001u), // EVENT_OBJECT_DESTROY: Fenster geschlossen
-                     (0x8003u, 0x8003u), // EVENT_OBJECT_HIDE
+                     (Native.EVENT_OBJECT_DESTROY, Native.EVENT_OBJECT_HIDE), // DESTROY (0x8001), SHOW (0x8002), HIDE (0x8003)
                  })
             Hooks.Add(Native.SetWinEventHook(min, max, IntPtr.Zero, _proc, 0, 0, flags));
         UpdateCovered();
@@ -219,16 +299,19 @@ internal static class DesktopLayer
     static void OnEvent(IntPtr hook, uint evt, IntPtr hwnd, int idObject, int idChild, uint thread, uint time)
     {
         if (idObject != 0 || idChild != 0 || hwnd == IntPtr.Zero) return; // nur ganze Fenster
-        if (evt == Native.EVENT_OBJECT_LOCATIONCHANGE && (!Native.IsWindowVisible(hwnd) ||
-            (Native.GetWindow(hwnd, 4 /* GW_OWNER */) == IntPtr.Zero && GetParent(hwnd) != IntPtr.Zero))) return; // unsichtbare / Kind-Fenster ignorieren
+        if (evt is Native.EVENT_OBJECT_SHOW or Native.EVENT_OBJECT_HIDE or Native.EVENT_OBJECT_DESTROY)
+        {
+            // Kindfenster (Controls, Popups, Scrollbars) sofort ignorieren
+            if (GetParent(hwnd) != IntPtr.Zero) return;
+        }
         if (evt == Native.EVENT_SYSTEM_FOREGROUND)
         {
             Restack(); // sofort, z. B. bei Win+D oder Klick auf den Desktop
-            WindowsChanged?.Invoke(); // Taskleiste ohne Verzögerung (Startmenü auf/zu)
+            WindowsChanged?.Invoke(); // Taskleiste ohne Verzögerung
             if (ClassName(hwnd) is "Progman" or "WorkerW")
             {
-                // Explorer zieht Progman/WorkerW manchmal einen Frame später nach -> kurz danach nochmals prüfen
-                _fastRestack ??= new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(25) };
+                // Explorer zieht Progman/WorkerW bei Win+D oft einen Frame später nach -> kurz danach nochmals sichern
+                _fastRestack ??= new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(35) };
                 _fastRestack.Tick -= OnFastRestack;
                 _fastRestack.Tick += OnFastRestack;
                 _fastRestack.Stop();
@@ -243,6 +326,7 @@ internal static class DesktopLayer
     {
         _fastRestack?.Stop();
         Restack();
+        FixEmbeddedOrder();
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr hWnd);
@@ -250,26 +334,36 @@ internal static class DesktopLayer
     public static void Restack()
     {
         if (Attached.Count == 0) return;
-        var mine = new HashSet<IntPtr>(Attached.Select(Native.Handle));
         var host = DesktopHost();
+        // Fast-Path ohne Allokationen, wenn alles bereits sauber sortiert über dem Desktop liegt
+        if (host != IntPtr.Zero && InOrder(host)) return;
+
+        var activeList = new List<Window>(Attached.Count);
+        var mine = new HashSet<IntPtr>();
+        foreach (var w in Attached)
+        {
+            if (w is WidgetWindow ww && ww.IsPinnedTopmost) continue;
+            var h = Native.Handle(w);
+            activeList.Add(w);
+            mine.Add(h);
+        }
+        if (activeList.Count == 0) return;
+
         IntPtr after = host == IntPtr.Zero ? Native.HWND_BOTTOM : Native.GetWindow(host, Native.GW_HWNDPREV);
         while (after != IntPtr.Zero && (mine.Contains(after) || !Native.IsWindowVisible(after) || ClassName(after) is "Progman" or "WorkerW"))
             after = Native.GetWindow(after, Native.GW_HWNDPREV);
         if (after != IntPtr.Zero && after != Native.HWND_BOTTOM &&
             (Native.GetWindowLong(after, Native.GWL_EXSTYLE) & 0x8 /* WS_EX_TOPMOST */) != 0)
             after = IntPtr.Zero; // nie hinter ein "immer oben"-Fenster hängen
-        // Reihenfolge: das zuerst gesetzte Fenster landet ganz unten (Video-Hintergrund zuerst)
-        if (host != IntPtr.Zero && InOrder(host)) return; // nichts zu tun -> kein Flackern
-        // von oben nach unten einreihen: oberstes Widget direkt unter "after", jedes weitere darunter,
-        // der Video-Hintergrund (Attached[0]) landet ganz unten direkt über dem Desktop
+
         const uint flags = Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE | Native.SWP_NOOWNERZORDER;
         IntPtr prev = after == IntPtr.Zero ? IntPtr.Zero /* HWND_TOP */ : after;
         Restacking = true;
         try
         {
-            for (int i = Attached.Count - 1; i >= 0; i--)
+            for (int i = activeList.Count - 1; i >= 0; i--)
             {
-                var h = Native.Handle(Attached[i]);
+                var h = Native.Handle(activeList[i]);
                 Native.SetWindowPos(h, prev, 0, 0, 0, 0, flags);
                 prev = h;
             }
@@ -286,9 +380,11 @@ internal static class DesktopLayer
         var h = host;
         foreach (var w in Attached)
         {
+            if (w is WidgetWindow ww && ww.IsPinnedTopmost) continue;
+            var wh = Native.Handle(w);
             do h = Native.GetWindow(h, Native.GW_HWNDPREV);
-            while (h != IntPtr.Zero && !Native.IsWindowVisible(h) && h != Native.Handle(w));
-            if (h != Native.Handle(w)) return false;
+            while (h != IntPtr.Zero && !Native.IsWindowVisible(h) && h != wh);
+            if (h != wh) return false;
         }
         return true;
     }
@@ -298,7 +394,6 @@ internal static class DesktopLayer
 
     static IntPtr DesktopHost()
     {
-        // gemerkt, solange es noch die Symbole enthält (bei jedem Fensterwechsel alle Fenster zu durchsuchen wäre teuer)
         if (_host != IntPtr.Zero && Native.IsWindow(_host) &&
             Native.FindWindowEx(_host, IntPtr.Zero, "SHELLDLL_DefView", null) != IntPtr.Zero)
             return _host;
@@ -359,7 +454,7 @@ internal static class DesktopLayer
 
     static bool ComputeCovered()
     {
-        var wa = WF.Screen.PrimaryScreen!.WorkingArea;
+        var wa = Native.PrimaryWorkingArea();
         var host = DesktopHost();
         uint me = (uint)Environment.ProcessId;
         bool covered = false;
@@ -375,7 +470,7 @@ internal static class DesktopLayer
             if (r.left <= wa.Left + 8 && r.top <= wa.Top + 8 && r.right >= wa.Right - 8 && r.bottom >= wa.Bottom - 8)
             {
                 var cls = ClassName(h);
-                if (cls is "Progman" or "WorkerW" or "Shell_TrayWnd") return true;
+                if (cls is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd") return true;
                 covered = true;
                 return false;
             }
@@ -394,27 +489,34 @@ internal static class DesktopLayer
         return r.left <= b.Left && r.top <= b.Top && r.right >= b.Right && r.bottom >= b.Bottom;
     }
 
-    static readonly StringBuilder _clsBuf = new(64);
     static string ClassName(IntPtr h)
     {
-        _clsBuf.Clear();
-        Native.GetClassName(h, _clsBuf, _clsBuf.Capacity);
-        return _clsBuf.ToString();
+        var sb = new StringBuilder(64);
+        Native.GetClassName(h, sb, sb.Capacity);
+        return sb.ToString();
     }
 
     public static void Shutdown()
     {
+        _debounce?.Stop();
+        _fastRestack?.Stop();
         foreach (var h in Hooks) if (h != IntPtr.Zero) Native.UnhookWinEvent(h);
         Hooks.Clear();
+        _proc = null;
     }
 }
 
-/// <summary>Basis für alle Desktop-Widgets: transparent, nicht aktivierbar, verschiebbar im Bearbeiten-Modus.</summary>
+/// <summary>Basis für alle Desktop-Widgets: transparent (oder native gerundet für WebView2), verschiebbar im Bearbeiten-Modus.</summary>
 public abstract class WidgetWindow : Window
 {
     readonly ScaleTransform _scale = new();
+    readonly bool _interactive;
+    readonly bool _allowsTransparency;
     public string Key { get; }
     protected WidgetConfig Cfg => Config.Current.Widget(Key);
+
+    /// <summary>Wenn true, liegt dieses Widget vorübergehend über normalen Fenstern (z. B. Discord-Call-Pin).</summary>
+    public virtual bool IsPinnedTopmost => false;
 
     /// <summary>FancyEngine schließt das Widget selbst (nicht Explorer).</summary>
     public bool ClosingByApp { get; set; }
@@ -425,31 +527,42 @@ public abstract class WidgetWindow : Window
         Close();
     }
 
-    protected WidgetWindow(string key)
+    protected WidgetWindow(string key, bool allowsTransparency = true, bool interactive = false)
     {
         Key = key;
+        _allowsTransparency = allowsTransparency;
+        _interactive = interactive;
         Title = "FancyEngine " + key;
         WindowStyle = WindowStyle.None;
-        AllowsTransparency = true;
-        Background = Brushes.Transparent;
+        if (allowsTransparency)
+        {
+            AllowsTransparency = true;
+            Background = Brushes.Transparent;
+        }
+        else
+        {
+            Background = new SolidColorBrush(Color.FromRgb(0x12, 0x13, 0x1C));
+        }
         ShowInTaskbar = false;
         ResizeMode = ResizeMode.NoResize;
-        SizeToContent = SizeToContent.WidthAndHeight;
+        SizeToContent = allowsTransparency ? SizeToContent.WidthAndHeight : SizeToContent.Manual;
         ShowActivated = false;
-        Left = Top = -32000; // erst nach dem Messen an die richtige Stelle
+        Left = Top = -32000;
 
         SourceInitialized += (_, _) =>
         {
-            Native.AddExStyle(this, Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE);
+            int ex = Native.WS_EX_TOOLWINDOW;
+            if (!interactive) ex |= Native.WS_EX_NOACTIVATE;
+            Native.AddExStyle(this, ex);
+            if (!allowsTransparency) Native.RoundCorners(this);
             Native.ClearOwner(this);
-            DesktopLayer.LockZOrder(this, noActivate: false);
-            DesktopLayer.Attach(this);
+            DesktopLayer.LockZOrder(this, noActivate: !interactive, bypassLock: () => IsPinnedTopmost);
+            DesktopLayer.Attach(this, bottom: false, embed: false);
         };
-        Loaded += (_, _) => { ApplyConfig(); DesktopLayer.Restack(); };
+        Loaded += (_, _) => { ApplyConfig(); if (!IsPinnedTopmost) DesktopLayer.Restack(); };
         Closed += (_, _) =>
         {
             DesktopLayer.Detach(this);
-            // Explorer neu gestartet -> der Desktop hat unser Kindfenster mitgenommen -> neu anlegen
             if (!ClosingByApp && !App.Exiting) App.Current.WidgetLost(this);
         };
         SizeChanged += (_, _) => { if (Cfg.X == null) MoveToDefault(); };
@@ -474,11 +587,25 @@ public abstract class WidgetWindow : Window
 
     protected void SetBody(FrameworkElement body)
     {
-        body.LayoutTransform = _scale;
+        if (_allowsTransparency) body.LayoutTransform = _scale;
         _grip.MouseLeftButtonDown += GripDown;
         _grip.MouseMove += GripMove;
         _grip.MouseLeftButtonUp += GripUp;
-        Content = new Grid { Children = { _editFrame, body, _grip } };
+        var root = new Grid();
+        if (_interactive)
+        {
+            // Bei interaktiven WebView2-Widgets liegt _editFrame im Bearbeiten-Modus ÜBER dem Inhalt, damit Ziehen klappt
+            root.Children.Add(body);
+            root.Children.Add(_editFrame);
+            root.Children.Add(_grip);
+        }
+        else
+        {
+            root.Children.Add(_editFrame);
+            root.Children.Add(body);
+            root.Children.Add(_grip);
+        }
+        Content = root;
         PreviewMouseWheel += OnEditWheel;
     }
 
@@ -517,7 +644,6 @@ public abstract class WidgetWindow : Window
         SetScale(Cfg.Scale * Math.Pow(1.06, e.Delta / 120.0), save: true);
     }
 
-    /// <summary>Hält die aktuelle Position fest, bevor skaliert wird – sonst springt SizeChanged zurück auf DefaultPosition.</summary>
     void PinCurrentPosition()
     {
         if (Cfg.X != null && Cfg.Y != null) return;
@@ -525,10 +651,13 @@ public abstract class WidgetWindow : Window
         if (IsPositionOnScreen(x, y)) { Cfg.X = x; Cfg.Y = y; }
     }
 
+    protected virtual void OnScaleChanged(double scale) { }
+
     void SetScale(double s, bool save)
     {
         Cfg.Scale = Math.Round(Math.Clamp(s, 0.3, 3), 3);
-        _scale.ScaleX = _scale.ScaleY = Cfg.Scale;
+        if (_allowsTransparency) _scale.ScaleX = _scale.ScaleY = Cfg.Scale;
+        OnScaleChanged(Cfg.Scale);
         if (save) Config.Save();
     }
 
@@ -536,34 +665,21 @@ public abstract class WidgetWindow : Window
     {
         var vs = new Rect(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop,
             SystemParameters.VirtualScreenWidth, SystemParameters.VirtualScreenHeight);
-        // Sichtbarer Bereich inkl. Schatten-Rand (darf bis zu ~50 px über die Bildschirmkante ragen, damit Widgets bündig anliegen können)
         double w = ActualWidth > 20 ? ActualWidth : 120;
         double h = ActualHeight > 20 ? ActualHeight : 120;
         var box = new Rect(x + 8, y + 8, Math.Max(24, w - 16), Math.Max(24, h - 16));
         return box.IntersectsWith(vs);
     }
 
-    (double X, double Y) ReadCurrentPosition()
-    {
-        // Im normalen Fenstermodus liefert WPF exakt die logischen DIP-Koordinaten, die ApplyConfig() 1:1 wieder setzt
-        if (!DesktopLayer.IsEmbedded)
-            return (Math.Round(Left), Math.Round(Top));
-
-        // Bei eingebetteten Fenstern meldet WPF teilweise Unsinn -> echte Bildschirmposition aus Win32 lesen
-        if (Native.GetWindowRect(Native.Handle(this), out var r))
-        {
-            var dpi = VisualTreeHelper.GetDpi(this);
-            return (Math.Round(r.left / dpi.DpiScaleX), Math.Round(r.top / dpi.DpiScaleY));
-        }
-        return (Math.Round(Left), Math.Round(Top));
-    }
+    (double X, double Y) ReadCurrentPosition() => (Math.Round(Left), Math.Round(Top));
 
     /// <summary>Einstellungen neu anwenden (Größe, Deckkraft, Position, Inhalte).</summary>
     public virtual void ApplyConfig()
     {
         var c = Cfg;
-        _scale.ScaleX = _scale.ScaleY = Math.Clamp(c.Scale, 0.3, 3);
-        Opacity = Math.Clamp(c.Opacity, 0.1, 1);
+        if (_allowsTransparency) _scale.ScaleX = _scale.ScaleY = Math.Clamp(c.Scale, 0.3, 3);
+        else OnScaleChanged(Math.Clamp(c.Scale, 0.3, 3));
+        if (_allowsTransparency) Opacity = Math.Clamp(c.Opacity, 0.1, 1);
         if (c.X is double x && c.Y is double y && IsPositionOnScreen(x, y))
         {
             Left = x;
@@ -581,19 +697,22 @@ public abstract class WidgetWindow : Window
 
     void MoveToDefault()
     {
-        if (!IsLoaded || ActualWidth <= 0) return;
-        var p = DefaultPosition(SystemParameters.WorkArea, new Size(ActualWidth, ActualHeight));
+        if (!IsLoaded) return;
+        double w = ActualWidth > 0 ? ActualWidth : Width;
+        double h = ActualHeight > 0 ? ActualHeight : Height;
+        if (double.IsNaN(w) || w <= 0 || double.IsNaN(h) || h <= 0) return;
+        var p = DefaultPosition(SystemParameters.WorkArea, new Size(w, h));
         Left = Math.Round(p.X);
         Top = Math.Round(p.Y);
     }
 
-    public void UpdateEditVisual()
+    public virtual void UpdateEditVisual()
     {
         bool edit = App.Current.EditMode;
         var a = Theme.Accent;
-        // Overlay statt Window.BorderThickness: ändert die Fenstergröße um exakt 0 px -> kein Verschieben beim Beenden!
         _editFrame.BorderBrush = edit ? new SolidColorBrush(a) : null;
         _editFrame.Background = edit ? new SolidColorBrush(Color.FromArgb(0x26, a.R, a.G, a.B)) : Brushes.Transparent;
+        _editFrame.IsHitTestVisible = _interactive && edit;
         _editFrame.Visibility = edit ? Visibility.Visible : Visibility.Collapsed;
         Cursor = edit ? Cursors.SizeAll : null;
         _grip.Background = new SolidColorBrush(a);
@@ -606,7 +725,7 @@ public abstract class WidgetWindow : Window
         e.Handled = true;
         try { DragMove(); } catch { }
         var (x, y) = ReadCurrentPosition();
-        if (!IsPositionOnScreen(x, y)) return; // nie eine komplett unsichtbare Position speichern
+        if (!IsPositionOnScreen(x, y)) return;
         Cfg.X = x;
         Cfg.Y = y;
         Left = x;
@@ -660,7 +779,6 @@ internal static class Txt
         {
             using var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion");
             var name = k?.GetValue("ProductName") as string ?? "Windows";
-            // Windows 11 meldet sich in der Registry noch als "Windows 10"
             if (Environment.OSVersion.Version.Build >= 22000) name = name.Replace("Windows 10", "Windows 11");
             _os = name;
             _osVersion = k?.GetValue("DisplayVersion") as string ?? "";

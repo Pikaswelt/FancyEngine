@@ -33,7 +33,8 @@ public static class TaskbarEngine
             if (!_running)
             {
                 _running = true;
-                Timer.Tick += (_, _) => Reapply();
+                Timer.Tick -= OnTimerTick;
+                Timer.Tick += OnTimerTick;
                 DesktopLayer.WindowsChanged += Update;
             }
             Update();
@@ -42,9 +43,12 @@ public static class TaskbarEngine
         else Stop();
     }
 
+    static void OnTimerTick(object? sender, EventArgs e) => Reapply();
+
     public static void Stop()
     {
         Timer.Stop();
+        Timer.Tick -= OnTimerTick;
         if (_running) DesktopLayer.WindowsChanged -= Update;
         _running = false;
         foreach (var tb in Taskbars()) Restore(tb);
@@ -74,7 +78,7 @@ public static class TaskbarEngine
         foreach (var (tb, state) in CurrentState)
         {
             var a = Appearance(state);
-            if (a.Accent == "normal" || !Native.IsWindow(tb)) continue;
+            if (a.Accent == "normal" || !Native.IsWindow(tb) || !Native.IsWindowVisible(tb)) continue;
             Native.SetAccent(tb, AccentCode(a.Accent), Abgr(a.Color, a.Accent));
         }
     }

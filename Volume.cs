@@ -18,6 +18,21 @@ public static class VolumeEngine
     public sealed record BoostInfo(string Name, float Db, float MinDb, float MaxDb);
 
     static Timer? _keep;
+    static readonly object EnumLock = new();
+    static MMDeviceEnumerator? _sharedEnum;
+
+    static MMDeviceEnumerator GetEnumeratorLocked() => _sharedEnum ??= new MMDeviceEnumerator();
+
+    public static void Shutdown()
+    {
+        _keep?.Dispose();
+        _keep = null;
+        lock (EnumLock)
+        {
+            try { _sharedEnum?.Dispose(); } catch { }
+            _sharedEnum = null;
+        }
+    }
 
     // ---------------- Ausgabe ----------------
     public static string OutputName() => WithDefault(DataFlow.Render, d => d.FriendlyName) ?? "Kein Ausgabegerät";
@@ -480,28 +495,45 @@ public static class VolumeEngine
     // ---------------- Helfer ----------------
     static T? WithDefault<T>(DataFlow flow, Func<MMDevice, T> f)
     {
-        try
+        lock (EnumLock)
         {
-            using var en = new MMDeviceEnumerator();
-            if (!en.HasDefaultAudioEndpoint(flow, Role.Multimedia)) return default;
-            using var d = en.GetDefaultAudioEndpoint(flow, Role.Multimedia);
-            return f(d);
+            try
+            {
+                var en = GetEnumeratorLocked();
+                if (!en.HasDefaultAudioEndpoint(flow, Role.Multimedia)) return default;
+                using var d = en.GetDefaultAudioEndpoint(flow, Role.Multimedia);
+                return f(d);
+            }
+            catch (Exception ex)
+            {
+                try { _sharedEnum?.Dispose(); } catch { }
+                _sharedEnum = null;
+                Config.Log(ex);
+                return default;
+            }
         }
-        catch (Exception ex) { Config.Log(ex); return default; }
     }
 
     static void ForEachActive(DataFlow flow, Action<MMDevice> f)
     {
-        try
+        lock (EnumLock)
         {
-            using var en = new MMDeviceEnumerator();
-            foreach (var d in en.EnumerateAudioEndPoints(flow, DeviceState.Active))
+            try
             {
-                try { f(d); } catch (Exception ex) { Config.Log(ex); }
-                finally { d.Dispose(); }
+                var en = GetEnumeratorLocked();
+                foreach (var d in en.EnumerateAudioEndPoints(flow, DeviceState.Active))
+                {
+                    try { f(d); } catch (Exception ex) { Config.Log(ex); }
+                    finally { d.Dispose(); }
+                }
+            }
+            catch (Exception ex)
+            {
+                try { _sharedEnum?.Dispose(); } catch { }
+                _sharedEnum = null;
+                Config.Log(ex);
             }
         }
-        catch (Exception ex) { Config.Log(ex); }
     }
 
     static string SessionName(AudioSessionControl s, int pid)

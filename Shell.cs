@@ -102,7 +102,15 @@ public static class IconLoader
 {
     static readonly ConcurrentDictionary<string, ImageSource?> Cache = new();
     static readonly ConcurrentDictionary<string, byte> FaviconInFlight = new(StringComparer.OrdinalIgnoreCase);
-    static readonly HttpClient FaviconHttp = new() { Timeout = TimeSpan.FromSeconds(10) };
+    static readonly HttpClient FaviconHttp = CreateFaviconClient();
+    static int _faviconRefreshQueued;
+
+    static HttpClient CreateFaviconClient()
+    {
+        var c = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+        c.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) FancyEngine");
+        return c;
+    }
 
     public static bool IsWebUrl(string? target) =>
         !string.IsNullOrWhiteSpace(target) &&
@@ -174,10 +182,15 @@ public static class IconLoader
                         if (bmp != null)
                         {
                             Cache[cacheKey] = bmp;
-                            Application.Current?.Dispatcher.BeginInvoke(() =>
+                            if (Interlocked.Exchange(ref _faviconRefreshQueued, 1) == 0)
                             {
-                                App.Current.ApplySettings();
-                            });
+                                Application.Current?.Dispatcher.BeginInvoke(async () =>
+                                {
+                                    await Task.Delay(250);
+                                    Interlocked.Exchange(ref _faviconRefreshQueued, 0);
+                                    if (!App.Exiting) App.Current.ApplySettings();
+                                });
+                            }
                         }
                     }
                 }

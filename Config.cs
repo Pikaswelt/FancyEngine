@@ -97,6 +97,98 @@ public sealed class WallpaperScheduleEntry
     }
 }
 
+/// <summary>Ein angehefteter Schnell-Call oder Kanal im Discord-Desktop-Widget.</summary>
+public sealed class DiscordQuickLink
+{
+    public string Name { get; set; } = "";
+    public string Url { get; set; } = "";
+    public bool IsVoice { get; set; }
+}
+
+/// <summary>100 % konfigurierbares Custom-Startmenü (Windows-Taste &amp; Extra-Menü-Taste).</summary>
+public sealed class LauncherSettings
+{
+    /// <summary>off, both, left, right</summary>
+    public string WinKeyMode { get; set; } = "off";
+
+    // Extra Menü-Taste (z. B. Windows-Kontextmenü-Taste VK_APPS 0x5D oder eigene Taste/Kombi)
+    public bool ExtraMenuKeyEnabled { get; set; }
+    public uint ExtraMenuKeyVk { get; set; } = 0x5D; // VK_APPS (Menü-Taste)
+    public bool ExtraMenuKeyCtrl { get; set; }
+    public bool ExtraMenuKeyAlt { get; set; }
+    public bool ExtraMenuKeyShift { get; set; }
+    public string ExtraMenuKeyLabel { get; set; } = "Menü-Taste (Apps)";
+
+    // Layout & Form
+    /// <summary>fullscreen, center, left, sidebar, spotlight</summary>
+    public string LayoutMode { get; set; } = "fullscreen";
+    public double Width { get; set; } = 860;
+    public double Height { get; set; } = 660;
+    public double CornerRadius { get; set; } = 22;
+
+    // Optik & Animation
+    /// <summary>acrylic, glass, image, solid</summary>
+    public string BackdropMode { get; set; } = "acrylic";
+    public string BackgroundColor { get; set; } = "#140E1E";
+    public double BackgroundOpacity { get; set; } = 0.80;
+    public string? BackgroundImage { get; set; }
+    public double BackgroundImageOpacity { get; set; } = 0.42;
+    public bool ShowAccentGlow { get; set; } = true;
+    public bool AccentBorder { get; set; }
+    /// <summary>zoom, slide-up, slide-left, fade, none</summary>
+    public string AnimationStyle { get; set; } = "zoom";
+    /// <summary>small, medium, large</summary>
+    public string TileSize { get; set; } = "medium";
+    /// <summary>tiles, list</summary>
+    public string AppsViewMode { get; set; } = "tiles";
+
+    // Module & Inhalte (jedes einzeln ein-/ausschaltbar)
+    public bool ShowHeader { get; set; } = true;
+    public string GreetingFormat { get; set; } = "{greeting}, {user}";
+    public bool ShowClock { get; set; } = true;
+    public bool ShowSearch { get; set; } = true;
+    public bool EnableWebSearch { get; set; } = true;
+    public bool EnableCalculator { get; set; } = true;
+    public bool ShowPinned { get; set; } = true;
+    public bool ShowAllApps { get; set; } = true;
+    public bool ShowQuickPlaces { get; set; } = true;
+    public bool ShowRightPanel { get; set; } = true;
+    public bool ShowQuickActions { get; set; } = true;
+    public bool ShowSystemStats { get; set; } = true;
+    public bool ShowNotifications { get; set; } = true;
+    public bool ShowFooter { get; set; } = true;
+    public bool ShowUserProfile { get; set; } = true;
+    public bool ShowPowerLock { get; set; } = true;
+    public bool ShowPowerSignOut { get; set; } = true;
+    public bool ShowPowerSleep { get; set; } = true;
+    public bool ShowPowerRestart { get; set; } = true;
+    public bool ShowPowerShutdown { get; set; } = true;
+    public bool ConfirmPowerActions { get; set; } = true;
+    public bool CloseOnOutsideClick { get; set; } = true;
+
+    public List<DockItem>? PinnedApps { get; set; }
+    public List<DockItem>? QuickPlaces { get; set; }
+
+    public static List<DockItem> DefaultQuickPlaces()
+    {
+        var list = new List<DockItem>();
+        void AddDir(string name, string? path)
+        {
+            if (!string.IsNullOrWhiteSpace(path) && Directory.Exists(path))
+                list.Add(new DockItem { Name = name, Path = path });
+        }
+        var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        AddDir("Desktop", Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
+        AddDir("Downloads", Path.Combine(profile, "Downloads"));
+        AddDir("Dokumente", Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments));
+        AddDir("Bilder", Environment.GetFolderPath(Environment.SpecialFolder.MyPictures));
+        AddDir("Musik", Environment.GetFolderPath(Environment.SpecialFolder.MyMusic));
+        list.Add(new DockItem { Name = "Einstellungen", Path = "ms-settings:" });
+        list.Add(new DockItem { Name = "Task-Manager", Path = "taskmgr.exe" });
+        return list;
+    }
+}
+
 /// <summary>Gemeinsame Einstellungen jedes Desktop-Widgets.</summary>
 public sealed class WidgetConfig
 {
@@ -248,6 +340,17 @@ public sealed class ShellSettings
     public DateTime? CountdownDate { get; set; }
     public string? CountdownImage { get; set; }
 
+    // Discord-Desktop-Widget (Schnellzugriff auf Calls & Nachrichten)
+    public double DiscordWidth { get; set; } = 440;
+    public double DiscordHeight { get; set; } = 600;
+    public bool DiscordCompactMode { get; set; } = true;
+    public bool DiscordAlwaysOnTop { get; set; }
+    public string DiscordStartUrl { get; set; } = "https://discord.com/channels/@me";
+    public List<DiscordQuickLink> DiscordQuickLinks { get; set; } = new();
+
+    // 100 % konfigurierbares Custom-Startmenü (Windows-Taste & Extra-Menü-Taste)
+    public LauncherSettings Launcher { get; set; } = new();
+
     // System
     public bool WinKeyOpensLauncher { get; set; }
     /// <summary>Prüft 30 Sekunden nach dem Start automatisch auf neue GitHub-Releases und installiert sie.</summary>
@@ -373,6 +476,14 @@ public static class Config
         Current.Widgets ??= new();
         Current.DesktopApps ??= new();
         Current.WallpaperSchedules ??= new();
+        Current.DiscordQuickLinks ??= new();
+        Current.Launcher ??= new();
+        Current.Launcher.QuickPlaces ??= LauncherSettings.DefaultQuickPlaces();
+        // Abwärtskompatibilität: altes WinKeyOpensLauncher mit Launcher.WinKeyMode synchron halten
+        if (Current.WinKeyOpensLauncher && string.Equals(Current.Launcher.WinKeyMode, "off", StringComparison.OrdinalIgnoreCase))
+            Current.Launcher.WinKeyMode = "both";
+        else if (!string.Equals(Current.Launcher.WinKeyMode, "off", StringComparison.OrdinalIgnoreCase))
+            Current.WinKeyOpensLauncher = true;
         Current.TaskbarStates ??= TaskbarAppearance.Defaults();
         foreach (var (k, v) in TaskbarAppearance.Defaults())
             Current.TaskbarStates.TryAdd(k, v);

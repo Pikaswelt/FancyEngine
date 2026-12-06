@@ -14,7 +14,14 @@ public static class TitlebarEngine
 {
     const int DWMWA_BORDER_COLOR = 34, DWMWA_CAPTION_COLOR = 35, DWMWA_TEXT_COLOR = 36, DWMWA_DARK = 20;
     const uint DWM_DEFAULT = 0xFFFFFFFF, EVENT_OBJECT_SHOW = 0x8002;
-    const int WS_CAPTION = 0x00C00000;
+    const int WS_CAPTION = 0x00C00000, WS_SYSMENU = 0x00080000;
+
+    // Apps mit eigener Frameless-/Electron-Titelleiste (z. B. Discord/Spotify/Steam) niemals überschreiben,
+    // sonst können Eingaben, Overlay oder Rendering dort hängenbleiben.
+    static readonly HashSet<string> ExcludedProcesses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Discord", "DiscordPTB", "DiscordCanary", "Spotify", "msedgewebview2", "obs64", "steamwebhelper"
+    };
 
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref uint value, int size);
     [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
@@ -83,7 +90,10 @@ public static class TitlebarEngine
     static void Style(IntPtr h)
     {
         if (!Native.IsWindowVisible(h) || GetAncestor(h, 2 /* GA_ROOT */) != h) return;
-        if ((Native.GetWindowLong(h, -16 /* GWL_STYLE */) & WS_CAPTION) != WS_CAPTION) return; // nur echte Titelleisten
+        int st = Native.GetWindowLong(h, -16 /* GWL_STYLE */);
+        if ((st & (WS_CAPTION | WS_SYSMENU)) != (WS_CAPTION | WS_SYSMENU)) return; // nur echte Titelleisten
+        if ((st & Native.WS_POPUP) != 0) return;
+        if (IsExcludedProcess(h)) return;
         bool active = h == _active;
         uint dark = 1, caption = _caption, text = active ? _text : _textDim, border = active ? _border : _borderDim;
         DwmSetWindowAttribute(h, DWMWA_DARK, ref dark, 4);
@@ -92,6 +102,18 @@ public static class TitlebarEngine
         DwmSetWindowAttribute(h, DWMWA_BORDER_COLOR, ref border, 4);
         if (Touched.Count > 2000) Touched.RemoveWhere(x => !Native.IsWindow(x));
         Touched.Add(h);
+    }
+
+    static bool IsExcludedProcess(IntPtr h)
+    {
+        try
+        {
+            Native.GetWindowThreadProcessId(h, out var pid);
+            if (pid == 0 || pid == (uint)Environment.ProcessId) return true;
+            using var p = System.Diagnostics.Process.GetProcessById((int)pid);
+            return ExcludedProcesses.Contains(p.ProcessName);
+        }
+        catch { return false; }
     }
 
     /// <summary>Farbe als COLORREF (0x00BBGGRR).</summary>

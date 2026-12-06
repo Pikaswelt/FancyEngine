@@ -4,30 +4,44 @@ using System.Runtime.InteropServices;
 namespace FancyEngine;
 
 /// <summary>
-/// Globaler Tastatur-Hook. Ist nur aktiv, solange er gebraucht wird
-/// (Sperrbildschirm offen oder "Windows-Taste öffnet FancyEngine-Start" an).
+/// Globaler Tastatur-Hook für Sperrbildschirm, Windows-Taste (beide / links / rechts)
+/// UND eine frei konfigurierbare Extra-Menü-Taste (z. B. Kontextmenü-/Apps-Taste oder beliebige Taste/Kombi).
+/// Kombinationen wie Win+E, Win+D, Win+R, Win+L oder Win+Shift+S bleiben zu 100 % erhalten.
 /// </summary>
 internal sealed class KeyboardHook : IDisposable
 {
     const int WH_KEYBOARD_LL = 13;
-    const int WM_KEYDOWN = 0x100, WM_SYSKEYDOWN = 0x104;
+    const int WM_KEYDOWN = 0x100, WM_KEYUP = 0x101, WM_SYSKEYDOWN = 0x104, WM_SYSKEYUP = 0x105;
     const uint LLKHF_INJECTED = 0x10, LLKHF_ALTDOWN = 0x20;
-    const uint VK_TAB = 0x09, VK_ESCAPE = 0x1B, VK_F4 = 0x73, VK_LWIN = 0x5B, VK_RWIN = 0x5C, VK_CONTROL = 0x11;
+    const uint VK_TAB = 0x09, VK_SHIFT = 0x10, VK_CONTROL = 0x11, VK_MENU = 0x12, VK_ESCAPE = 0x1B, VK_F4 = 0x73;
+    const uint VK_LWIN = 0x5B, VK_RWIN = 0x5C, VK_APPS = 0x5D;
     const uint MASK_KEY = 0xE8; // unbelegte Taste – verhindert, dass das Windows-Startmenü aufgeht
 
     readonly Native.LowLevelKeyboardProc _proc;
     IntPtr _hook;
     bool _winDown, _otherWhileWin;
+    uint _activeWinVk;
+    bool _extraDown;
 
     public bool BlockSystemKeys { get; set; }
-    public bool WinOpensLauncher { get; set; }
+    /// <summary>"off", "both", "left", "right"</summary>
+    public string WinKeyMode { get; set; } = "off";
+    public bool ExtraMenuKeyEnabled { get; set; }
+    public uint ExtraMenuKeyVk { get; set; } = VK_APPS;
+    public bool ExtraMenuKeyCtrl { get; set; }
+    public bool ExtraMenuKeyAlt { get; set; }
+    public bool ExtraMenuKeyShift { get; set; }
+
     public event Action? WinKeyTapped;
 
     public KeyboardHook() => _proc = Callback;
 
     public void Update()
     {
-        bool need = BlockSystemKeys || WinOpensLauncher;
+        bool winActive = !string.Equals(WinKeyMode, "off", StringComparison.OrdinalIgnoreCase);
+        bool extraActive = ExtraMenuKeyEnabled && ExtraMenuKeyVk != 0;
+        bool need = BlockSystemKeys || winActive || extraActive;
+
         if (need && _hook == IntPtr.Zero)
             _hook = Native.SetWindowsHookEx(WH_KEYBOARD_LL, _proc, Native.GetModuleHandle(null), 0);
         else if (!need && _hook != IntPtr.Zero)
@@ -36,6 +50,7 @@ internal sealed class KeyboardHook : IDisposable
             _hook = IntPtr.Zero;
         }
         _winDown = false;
+        _extraDown = false;
     }
 
     IntPtr Callback(int nCode, IntPtr wParam, IntPtr lParam)
@@ -48,39 +63,80 @@ internal sealed class KeyboardHook : IDisposable
         return Native.CallNextHookEx(_hook, nCode, wParam, lParam);
     }
 
+    static bool IsDown(uint vk) => (Native.GetAsyncKeyState((int)vk) & 0x8000) != 0;
+
+    bool MatchesWinMode(uint vk) => WinKeyMode.ToLowerInvariant() switch
+    {
+        "both" => vk is VK_LWIN or VK_RWIN,
+        "left" => vk == VK_LWIN,
+        "right" => vk == VK_RWIN,
+        _ => false
+    };
+
     bool Swallow(in Native.KBDLLHOOKSTRUCT k, int msg)
     {
         bool down = msg is WM_KEYDOWN or WM_SYSKEYDOWN;
-        bool isWin = k.vkCode is VK_LWIN or VK_RWIN;
+        bool up = msg is WM_KEYUP or WM_SYSKEYUP;
+        bool isAnyWin = k.vkCode is VK_LWIN or VK_RWIN;
 
         if (BlockSystemKeys)
         {
-            // Win, Alt+Tab, Alt+Esc, Alt+F4, Strg+Esc, Strg+Umschalt+Esc blockieren
-            if (isWin) return true;
+            if (isAnyWin) return true;
             bool alt = (k.flags & LLKHF_ALTDOWN) != 0;
             if (alt && (k.vkCode is VK_TAB or VK_ESCAPE or VK_F4)) return true;
-            bool ctrl = (Native.GetAsyncKeyState((int)VK_CONTROL) & 0x8000) != 0;
-            return ctrl && k.vkCode == VK_ESCAPE;
+            return IsDown(VK_CONTROL) && k.vkCode == VK_ESCAPE;
         }
 
-        if (!WinOpensLauncher) return false;
-
-        if (isWin)
+        // 1) Extra Menü-Taste / Custom Hotkey (z. B. Menü-Taste VK_APPS, Alt+Space, Strg+Space, F13 …)
+        if (ExtraMenuKeyEnabled && ExtraMenuKeyVk != 0 && k.vkCode == ExtraMenuKeyVk)
         {
-            if (down)
+            bool ctrl = IsDown(VK_CONTROL);
+            bool alt = (k.flags & LLKHF_ALTDOWN) != 0 || IsDown(VK_MENU);
+            bool shift = IsDown(VK_SHIFT);
+            bool modsMatch = ctrl == ExtraMenuKeyCtrl && alt == ExtraMenuKeyAlt && shift == ExtraMenuKeyShift;
+
+            if (down && modsMatch)
             {
-                if (!_winDown) { _winDown = true; _otherWhileWin = false; }
-                return false;
+                if (!_extraDown)
+                {
+                    _extraDown = true;
+                    WinKeyTapped?.Invoke();
+                }
+                return true; // schlucken, damit kein Windows-Kontextmenü/Systemmenü aufgeht
             }
-            bool tap = _winDown && !_otherWhileWin;
-            _winDown = false;
-            if (!tap) return false; // Win+E, Win+D usw. bleiben normal
-            SendMaskedRelease(k.vkCode);
-            WinKeyTapped?.Invoke();
-            return true;
+            if (up && _extraDown)
+            {
+                _extraDown = false;
+                return true;
+            }
         }
 
-        if (_winDown && down) _otherWhileWin = true;
+        // 2) Windows-Taste abfangen (links, rechts oder beide – Win+X Kombis bleiben normal!)
+        if (!string.Equals(WinKeyMode, "off", StringComparison.OrdinalIgnoreCase))
+        {
+            if (MatchesWinMode(k.vkCode))
+            {
+                if (down)
+                {
+                    if (!_winDown) { _winDown = true; _otherWhileWin = false; _activeWinVk = k.vkCode; }
+                    return false;
+                }
+                if (up)
+                {
+                    bool tap = _winDown && !_otherWhileWin && _activeWinVk == k.vkCode;
+                    _winDown = false;
+                    if (!tap) return false; // Win+E, Win+D, Win+R, Win+Shift+S bleiben normal
+                    SendMaskedRelease(k.vkCode);
+                    WinKeyTapped?.Invoke();
+                    return true;
+                }
+            }
+            else if (_winDown && down)
+            {
+                _otherWhileWin = true;
+            }
+        }
+
         return false;
     }
 

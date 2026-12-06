@@ -28,7 +28,9 @@ public static class Program
 
 sealed class SetupWindow : Window
 {
-    const string VersionText = "0.5.4";
+    static readonly string VersionText = typeof(SetupWindow).Assembly.GetName().Version is { } v
+        ? $"{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}"
+        : "0.6.0";
     readonly string _installDir = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "FancyEngine");
 

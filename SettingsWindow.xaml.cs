@@ -23,6 +23,7 @@ public partial class SettingsWindow : Window
         ("presets",   "",      "Homescreens",      null),
         ("apps",      "",      "Desktop-Apps",     null),
         ("dock",      "",      "Dock",             null),
+        ("startmenu", "\uE71D", "Startmenü",        null),
         ("wallpaper", "",      "Hintergrund",      "MEDIEN & OPTIK"),
         ("weimport",  "\uE896", "Wallpaper Engine", null),
         ("look",      "",      "Aussehen",         null),
@@ -49,6 +50,7 @@ public partial class SettingsWindow : Window
     public SettingsWindow()
     {
         InitializeComponent();
+        VersionFooterText.Text = $"v{AutoUpdater.CurrentVersionText} · Änderungen werden sofort gespeichert";
         SourceInitialized += (_, _) => { Native.UseDarkTitleBar(this); Native.RoundCorners(this); };
 
         _apply.Tick += (_, _) => { _apply.Stop(); App.Current.ApplySettings(); };
@@ -143,6 +145,7 @@ public partial class SettingsWindow : Window
             "desktop" => DesktopPage(),
             "presets" => PresetsPage(),
             "dock" => DockPage(),
+            "startmenu" => StartMenuPage(),
             "apps" => AppsPage(),
             "wallpaper" => WallpaperPage(),
             "weimport" => WallpaperEngineImportPage(),
@@ -351,12 +354,22 @@ public partial class SettingsWindow : Window
             heroBtns.Children.Add(b);
         }
         AddQuickBtn("Wallpaper Engine 1-Klick-Sync", () => ShowPage("weimport"), accent: true);
+        AddQuickBtn("Startmenü anpassen", () => ShowPage("startmenu"));
+        AddQuickBtn("Discord-Widget", () => { s.Widget("discord").Enabled = !s.Widget("discord").Enabled; Changed(); RefreshPage("home"); });
         AddQuickBtn(App.Current.EditMode ? "Anordnen beenden" : "Widgets anordnen", () => { App.Current.SetEditMode(!App.Current.EditMode); RefreshPage("home"); });
         AddQuickBtn("Homescreens", () => ShowPage("presets"));
         AddQuickBtn("Intro testen", () => { SaveNow(); App.Current.PlayBoot(null); });
 
         p.Children.Add(Card(
             Row("Schnellstart", "Die wichtigsten Aktionen direkt mit einem Klick", null, "\uE945", heroBtns)));
+
+        if (AutoUpdater.UpdateAvailable)
+        {
+            p.Children.Add(Card(
+                Row($"Update verfügbar: v{AutoUpdater.LatestFoundTag?.TrimStart('v', 'V')}",
+                    $"Installiert: v{AutoUpdater.CurrentVersionText} · Neues Release auf GitHub gefunden",
+                    Btn("Jetzt aktualisieren", () => _ = AutoUpdater.CheckAndUpdateAsync(autoInstall: true), accent: true), "\uE896")));
+        }
 
         // ---- 2x2 Status-Karten ----
         p.Children.Add(Section("Übersicht"));
@@ -415,9 +428,10 @@ public partial class SettingsWindow : Window
 
         // 1) Hintergrund-Vorschau
         UIElement? wallThumbEl = null;
-        if (WallpaperEngine.ActiveFile != null && System.IO.File.Exists(WallpaperEngine.ActiveFile))
+        var activePreview = WallpaperEngine.GetPreviewPath(WallpaperEngine.ActiveFile);
+        if (!string.IsNullOrEmpty(activePreview) && System.IO.File.Exists(activePreview))
         {
-            var thumb = IconLoader.Thumbnail(WallpaperEngine.ActiveFile, 360);
+            var thumb = IconLoader.Thumbnail(activePreview, 360);
             if (thumb != null)
             {
                 wallThumbEl = new Border
@@ -484,10 +498,9 @@ public partial class SettingsWindow : Window
                 Toggle(Config.Current.TaskbarCompletelyHidden, v => { Config.Current.TaskbarCompletelyHidden = v; RefreshPage("desktop"); }), "\uE711"),
             Row("Taskleiste automatisch ausblenden", "Aus = die untere Leiste bleibt immer sichtbar · Ein = klappt auf dem Desktop animiert weg und fährt am unteren Rand wieder hoch",
                 Toggle(Config.Current.TaskbarHideOnDesktop, v => Config.Current.TaskbarHideOnDesktop = v), "\uE73F"),
-            Row("Fest im Desktop verankern (experimentell)",
-                "Hängt Widgets direkt in den Windows-Explorer. Kann Taskleiste und Desktop spürbar ausbremsen – bei Ruckeln ausschalten. " +
-                "Ausgeschaltet liegen die Widgets trotzdem immer hinter allen Fenstern.",
-                Toggle(Config.Current.EmbedInDesktop, v => Config.Current.EmbedInDesktop = v), "")));
+            Row("Fest im Desktop verankern (WorkerW / Progman)",
+                $"Verankert Video-, Web- & Szenen-Wallpaper direkt unter den Desktop-Symbolen – funktioniert auf Windows 10, Windows 11 21H2–24H2+ & Multi-Monitor. Status: {DesktopLayer.EmbedStatusText}",
+                Toggle(Config.Current.EmbedInDesktop, v => { Config.Current.EmbedInDesktop = v; RefreshPage("desktop"); }), "")));
 
         p.Children.Add(Card(
             Row("Widgets anordnen", "Ziehen = verschieben · Ecke ziehen oder Mausrad = Größe ändern",
@@ -508,6 +521,7 @@ public partial class SettingsWindow : Window
                 "weather" => ("\uE753", "Aktuelles Wetter und die nächsten Tage"),
                 "system" => ("\uE7F4", "CPU, Arbeitsspeicher und Akku"),
                 "countdown" => ("\uE916", "Countdown bis zum Release \u2013 mit deinem Wallpaper"),
+                "discord" => ("\uE8F2", "Direkter Zugriff auf Discord-Calls, DMs & Server-Kanäle"),
                 _ => ("", "Deine Lieblings-Apps zum Starten"),
             };
 
@@ -550,6 +564,14 @@ public partial class SettingsWindow : Window
                     break;
                 case "weather":
                     rows.Add(Row("Ort", s.WeatherPlace.Length > 0 ? $"Gefunden: {s.WeatherPlace}" : "Stadt eingeben und suchen – Wetterdaten von Open-Meteo", WeatherSearch()));
+                    break;
+                case "discord":
+                    rows.Add(Row("Breite", null, SliderBox(320, 960, s.DiscordWidth, v => $"{v:0} px", v => s.DiscordWidth = v, snap: 10)));
+                    rows.Add(Row("Höhe", null, SliderBox(340, 960, s.DiscordHeight, v => $"{v:0} px", v => s.DiscordHeight = v, snap: 10)));
+                    rows.Add(Row("Kompakt-Modus", "Fokus auf Nachrichten & Calls – blendet überflüssige Seitenleisten aus", Toggle(s.DiscordCompactMode, v => s.DiscordCompactMode = v)));
+                    rows.Add(Row("Immer im Vordergrund", "Hält Discord über anderen Fenstern (praktisch bei Calls)", Toggle(s.DiscordAlwaysOnTop, v => s.DiscordAlwaysOnTop = v)));
+                    rows.Add(Row("Start-Kanal / URL", "Standard: https://discord.com/channels/@me (DMs)", Input(s.DiscordStartUrl, v => s.DiscordStartUrl = v.Trim(), 300)));
+                    rows.Add(DiscordQuickLinksEditor());
                     break;
                 case "dock":
                     rows.Add(Row("Start-Knopf anzeigen", "Öffnet das FancyEngine-Startmenü", Toggle(s.DockShowStart, v => s.DockShowStart = v)));
@@ -758,6 +780,289 @@ public partial class SettingsWindow : Window
             Changed();
             RefreshPage("dock");
         }
+    }
+
+    FrameworkElement DiscordQuickLinksEditor()
+    {
+        var s = Config.Current;
+        var sp = new StackPanel { Margin = new Thickness(0, 6, 0, 8) };
+        sp.Children.Add(new TextBlock
+        {
+            Text = "Schnell-Call & Kanal-Favoriten (auch direkt im Widget über „+ Pin“ anheftbar)",
+            FontSize = 12, Foreground = Subtle, Margin = new Thickness(0, 0, 0, 6)
+        });
+
+        foreach (var q in s.DiscordQuickLinks.ToList())
+        {
+            var row = new DockPanel { Margin = new Thickness(0, 3, 0, 3) };
+            var del = IconBtn("", "Entfernen", () =>
+            {
+                s.DiscordQuickLinks.Remove(q);
+                Changed();
+                RefreshPage("desktop");
+            });
+            DockPanel.SetDock(del, Dock.Right);
+            row.Children.Add(del);
+            row.Children.Add(new TextBlock
+            {
+                Text = $"{(q.IsVoice ? "🎙️ " : "💬 ")}{q.Name}  ·  {q.Url}",
+                Foreground = Brushes.White, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            sp.Children.Add(row);
+        }
+
+        var nameBox = new TextBox { Width = 140, ToolTip = "Name (z. B. Gaming Talk)" };
+        var urlBox = new TextBox { Width = 240, Margin = new Thickness(6, 0, 6, 0), ToolTip = "https://discord.com/channels/SERVER_ID/KANAL_ID" };
+        var voiceCb = new CheckBox { Content = "Call", Margin = new Thickness(4, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+        var addBtn = Btn("+ Hinzufügen", () =>
+        {
+            var u = urlBox.Text.Trim();
+            if (!u.StartsWith("https://discord.com/", StringComparison.OrdinalIgnoreCase)) return;
+            var n = string.IsNullOrWhiteSpace(nameBox.Text) ? "Discord Kanal" : nameBox.Text.Trim();
+            s.DiscordQuickLinks.Add(new DiscordQuickLink { Name = n, Url = u, IsVoice = voiceCb.IsChecked == true });
+            Changed();
+            RefreshPage("desktop");
+        });
+        addBtn.Padding = new Thickness(12, 6, 12, 6);
+        var addRow = new WrapPanel { Margin = new Thickness(0, 6, 0, 0), Children = { nameBox, urlBox, voiceCb, addBtn } };
+        sp.Children.Add(addRow);
+        return sp;
+    }
+
+    // =====================================================================
+    //  100 % konfigurierbares Custom-Startmenü (Windows-Taste & Extra-Menü-Taste)
+    // =====================================================================
+    bool _recordingExtraKey;
+
+    FrameworkElement StartMenuPage()
+    {
+        var s = Config.Current;
+        var cfg = s.Launcher;
+        var p = Page("Startmenü", "100 % anpassbares Windows-Tasten- & Extra-Menü-Tasten-Startmenü – Layout, Design, Module, angeheftete Apps, Rechner, Websuche und Energie-Buttons.");
+
+        // ---- Aktivierung & Auslöse-Tasten ----
+        var testBtn = Btn("Startmenü jetzt testen", () => { SaveNow(); App.Current.ToggleLauncher(); }, accent: true);
+
+        var recBtn = Btn(_recordingExtraKey ? "Beliebige Taste drücken … (Esc = Abbruch)" : $"Taste aufnehmen ({cfg.ExtraMenuKeyLabel})", () =>
+        {
+            _recordingExtraKey = !_recordingExtraKey;
+            RefreshPage("startmenu");
+        });
+
+        if (_recordingExtraKey)
+        {
+            recBtn.Loaded += (_, _) => recBtn.Focus();
+            recBtn.PreviewKeyDown += (_, e) =>
+            {
+                e.Handled = true;
+                var key = e.Key == Key.System ? e.SystemKey : e.Key;
+                if (key == Key.Escape)
+                {
+                    _recordingExtraKey = false;
+                    RefreshPage("startmenu");
+                    return;
+                }
+                if (key is Key.LeftCtrl or Key.RightCtrl or Key.LeftAlt or Key.RightAlt or Key.LeftShift or Key.RightShift or Key.LWin or Key.RWin)
+                    return;
+
+                uint vk = (uint)KeyInterop.VirtualKeyFromKey(key);
+                var mods = Keyboard.Modifiers;
+                cfg.ExtraMenuKeyVk = vk;
+                cfg.ExtraMenuKeyCtrl = (mods & ModifierKeys.Control) != 0;
+                cfg.ExtraMenuKeyAlt = (mods & ModifierKeys.Alt) != 0;
+                cfg.ExtraMenuKeyShift = (mods & ModifierKeys.Shift) != 0;
+                cfg.ExtraMenuKeyEnabled = true;
+
+                var parts = new List<string>();
+                if (cfg.ExtraMenuKeyCtrl) parts.Add("Strg");
+                if (cfg.ExtraMenuKeyAlt) parts.Add("Alt");
+                if (cfg.ExtraMenuKeyShift) parts.Add("Umschalt");
+                parts.Add(key == Key.Apps ? "Menü-Taste (Apps)" : key.ToString());
+                cfg.ExtraMenuKeyLabel = string.Join(" + ", parts);
+
+                _recordingExtraKey = false;
+                Changed();
+                RefreshPage("startmenu");
+            };
+        }
+
+        var extraPresets = new WrapPanel { Margin = new Thickness(0, 6, 0, 4) };
+        void AddKeyPreset(string label, uint vk, bool ctrl = false, bool alt = false, bool shift = false)
+        {
+            bool sel = cfg.ExtraMenuKeyEnabled && cfg.ExtraMenuKeyVk == vk && cfg.ExtraMenuKeyCtrl == ctrl && cfg.ExtraMenuKeyAlt == alt && cfg.ExtraMenuKeyShift == shift;
+            var b = Btn(label, () =>
+            {
+                cfg.ExtraMenuKeyEnabled = true;
+                cfg.ExtraMenuKeyVk = vk;
+                cfg.ExtraMenuKeyCtrl = ctrl;
+                cfg.ExtraMenuKeyAlt = alt;
+                cfg.ExtraMenuKeyShift = shift;
+                cfg.ExtraMenuKeyLabel = label;
+                _recordingExtraKey = false;
+                Changed();
+                RefreshPage("startmenu");
+            }, accent: sel);
+            b.Padding = new Thickness(10, 5, 10, 5);
+            b.FontSize = 12;
+            b.Margin = new Thickness(0, 0, 6, 6);
+            extraPresets.Children.Add(b);
+        }
+        AddKeyPreset("Menü-Taste (Apps)", 0x5D);
+        AddKeyPreset("Alt + Leertaste", 0x20, alt: true);
+        AddKeyPreset("Strg + Leertaste", 0x20, ctrl: true);
+        AddKeyPreset("Rechte Strg", 0xA3);
+        AddKeyPreset("Feststelltaste", 0x14);
+        AddKeyPreset("F12", 0x7B);
+
+        p.Children.Add(Card(
+            Row("Vorschau", "Öffnet dein konfiguriertes Custom-Startmenü sofort zum Ausprobieren", testBtn, "\uE71D"),
+            Row("Windows-Taste abfangen", "Kombinationen wie Win+E, Win+D, Win+R oder Win+Shift+S bleiben immer erhalten",
+                Segmented([("off", "Aus"), ("both", "Beide"), ("left", "Links"), ("right", "Rechts")],
+                    cfg.WinKeyMode, v => { cfg.WinKeyMode = v; s.WinKeyOpensLauncher = v != "off"; }, "startmenu"), ""),
+            Row("Extra Menü-Taste aktivieren", "Öffnet das Custom-Startmenü zusätzlich per Menü-Taste (Apps) oder eigener Taste/Kombi",
+                Toggle(cfg.ExtraMenuKeyEnabled, v => { cfg.ExtraMenuKeyEnabled = v; RefreshPage("startmenu"); }), "\uE765"),
+            Row("Schnellwahl Extra-Taste", $"Aktuell: {(cfg.ExtraMenuKeyEnabled ? cfg.ExtraMenuKeyLabel : "Aus")}", recBtn, null, extraPresets)));
+
+        // ---- Layout & Form ----
+        p.Children.Add(Section("Layout & Position"));
+        var layoutRows = new List<UIElement>
+        {
+            Row("Menü-Stil", "Vollbild, schwebendes Win11-Panel, klassisch unten links, Seitenleiste oder kompaktes Spotlight",
+                Segmented([("fullscreen", "Vollbild"), ("center", "Mitte"), ("left", "Links"), ("sidebar", "Sidebar"), ("spotlight", "Spotlight")],
+                    cfg.LayoutMode, v => cfg.LayoutMode = v, "startmenu"), "\uE8A9"),
+            Row("Animation", "Öffnungs-Animation beim Drücken der Windows-/Menü-Taste",
+                Segmented([("zoom", "Zoom"), ("slide-up", "Hoch"), ("slide-left", "Links"), ("fade", "Sanft"), ("none", "Aus")],
+                    cfg.AnimationStyle, v => cfg.AnimationStyle = v, "startmenu"), "\uEC4A"),
+            Row("App-Ansicht", "Kacheln im Raster oder kompakte Liste",
+                Segmented([("tiles", "Kacheln"), ("list", "Liste")],
+                    cfg.AppsViewMode, v => cfg.AppsViewMode = v, "startmenu"), "\uE8FD"),
+            Row("Kachelgröße", "Größe der App-Kacheln",
+                Segmented([("small", "Klein"), ("medium", "Mittel"), ("large", "Groß")],
+                    cfg.TileSize, v => cfg.TileSize = v, "startmenu"), "\uE740")
+        };
+        if (cfg.LayoutMode != "fullscreen")
+        {
+            layoutRows.Add(Row("Breite", null, SliderBox(360, 1360, cfg.Width, v => $"{v:0} px", v => cfg.Width = v, snap: 10)));
+            if (cfg.LayoutMode != "sidebar")
+                layoutRows.Add(Row("Höhe", null, SliderBox(380, 900, cfg.Height, v => $"{v:0} px", v => cfg.Height = v, snap: 10)));
+            layoutRows.Add(Row("Eckenradius", null, SliderBox(0, 36, cfg.CornerRadius, v => $"{v:0} px", v => cfg.CornerRadius = v, snap: 2)));
+        }
+        p.Children.Add(Card(layoutRows.ToArray()));
+
+        // ---- Optik & Hintergrund ----
+        p.Children.Add(Section("Design & Hintergrund"));
+        var bgColorInput = Input(cfg.BackgroundColor, v => { if (Theme.TryParse(v, out _)) cfg.BackgroundColor = v.Trim(); }, 130);
+        var designRows = new List<UIElement>
+        {
+            Row("Hintergrund-Modus", "Acryl-Unschärfe, dunkles Glas, eigenes Hintergrundbild oder deckende Farbe",
+                Segmented([("acrylic", "Acryl"), ("glass", "Glas"), ("image", "Bild"), ("solid", "Solid")],
+                    cfg.BackdropMode, v => cfg.BackdropMode = v, "startmenu"), "\uE790"),
+            Row("Hintergrundfarbe", "Hex-Farbe (z. B. #140E1E, #0C0E14, #101824)", bgColorInput),
+            Row("Deckkraft", "Transparenz des Menü-Hintergrunds",
+                SliderBox(0.35, 1.0, cfg.BackgroundOpacity, v => $"{v * 100:0} %", v => cfg.BackgroundOpacity = v)),
+            Row("Akzent-Leuchten", "Weiche Farb-Glows im Hintergrund des Startmenüs", Toggle(cfg.ShowAccentGlow, v => cfg.ShowAccentGlow = v)),
+            Row("Akzent-Rahmen", "Leuchtender Rahmen in deiner Akzentfarbe um das Startmenü", Toggle(cfg.AccentBorder, v => cfg.AccentBorder = v)),
+        };
+        if (cfg.BackdropMode == "image")
+        {
+            designRows.Add(Row("Eigenes Startmenü-Bild",
+                string.IsNullOrWhiteSpace(cfg.BackgroundImage) ? "Kein Bild gewählt" : System.IO.Path.GetFileName(cfg.BackgroundImage),
+                Buttons(
+                    Btn("Bild wählen …", () =>
+                    {
+                        var d = new OpenFileDialog { Filter = "Bilder|*.png;*.jpg;*.jpeg;*.webp;*.bmp" };
+                        if (d.ShowDialog(this) == true) { cfg.BackgroundImage = d.FileName; Changed(); RefreshPage("startmenu"); }
+                    }, accent: true),
+                    Btn("Entfernen", () => { cfg.BackgroundImage = null; Changed(); RefreshPage("startmenu"); }))));
+            designRows.Add(Row("Bild-Helligkeit", null,
+                SliderBox(0.10, 1.0, cfg.BackgroundImageOpacity, v => $"{v * 100:0} %", v => cfg.BackgroundImageOpacity = v)));
+        }
+        p.Children.Add(Card(designRows.ToArray()));
+
+        // ---- Module & Inhalte ----
+        p.Children.Add(Section("Inhalte & Module (einzeln ein-/ausschaltbar)"));
+        p.Children.Add(Card(
+            Row("Kopfzeile anzeigen", "Begrüßung, Datum und große Uhr", Toggle(cfg.ShowHeader, v => cfg.ShowHeader = v), "\uE8BD"),
+            Row("Begrüßungstext", "Platzhalter: {greeting}, {user}, {pc}, {day}, {date}, {time}, {title}", Input(cfg.GreetingFormat, v => cfg.GreetingFormat = v, 280)),
+            Row("Uhr in Kopfzeile", null, Toggle(cfg.ShowClock, v => cfg.ShowClock = v)),
+            Row("Suchleiste anzeigen", "Durchsucht alle Apps sofort beim Tippen", Toggle(cfg.ShowSearch, v => cfg.ShowSearch = v), "\uE721"),
+            Row("Live-Rechner in der Suche", "Tippe z. B. 128*4 → Ergebnis sofort kopierbar", Toggle(cfg.EnableCalculator, v => cfg.EnableCalculator = v)),
+            Row("Websuche & Befehle", "Suche per „g …“, „yt …“ oder Schnellbefehle (lock, discord, rgb, cmd …)", Toggle(cfg.EnableWebSearch, v => cfg.EnableWebSearch = v)),
+            Row("Schnellzugriff-Orte", "Ordner-Leiste (Desktop, Downloads, Dokumente, Einstellungen …)", Toggle(cfg.ShowQuickPlaces, v => cfg.ShowQuickPlaces = v), "\uE8B7"),
+            Row("Angeheftete Apps anzeigen", "Eigene Favoriten-Apps oben im Startmenü", Toggle(cfg.ShowPinned, v => cfg.ShowPinned = v), "\uE718"),
+            Row("Alle Apps anzeigen", "Durchsuchbare Liste aller installierten Programme & Store-Apps", Toggle(cfg.ShowAllApps, v => cfg.ShowAllApps = v), "\uE71D"),
+            Row("Rechte Spalte anzeigen", "Schnellzugriff, CPU/RAM-Monitor und Mitteilungen", Toggle(cfg.ShowRightPanel, v => cfg.ShowRightPanel = v)),
+            Row("↳ Schnellaktionen (DND, Discord, Wallpaper …)", null, Toggle(cfg.ShowQuickActions, v => cfg.ShowQuickActions = v)),
+            Row("↳ Live System-Monitor (CPU & RAM)", null, Toggle(cfg.ShowSystemStats, v => cfg.ShowSystemStats = v)),
+            Row("↳ Mitteilungszentrale", null, Toggle(cfg.ShowNotifications, v => cfg.ShowNotifications = v)),
+            Row("Fußzeile anzeigen", "Benutzerprofil und Energie-Buttons unten", Toggle(cfg.ShowFooter, v => cfg.ShowFooter = v)),
+            Row("↳ Benutzerprofil anzeigen", null, Toggle(cfg.ShowUserProfile, v => cfg.ShowUserProfile = v)),
+            Row("↳ Sperren-Button", null, Toggle(cfg.ShowPowerLock, v => cfg.ShowPowerLock = v)),
+            Row("↳ Abmelden-Button", null, Toggle(cfg.ShowPowerSignOut, v => cfg.ShowPowerSignOut = v)),
+            Row("↳ Standby-Button", null, Toggle(cfg.ShowPowerSleep, v => cfg.ShowPowerSleep = v)),
+            Row("↳ Neu-starten-Button", null, Toggle(cfg.ShowPowerRestart, v => cfg.ShowPowerRestart = v)),
+            Row("↳ Herunterfahren-Button", null, Toggle(cfg.ShowPowerShutdown, v => cfg.ShowPowerShutdown = v)),
+            Row("Rückfrage vor Neustart / Herunterfahren", null, Toggle(cfg.ConfirmPowerActions, v => cfg.ConfirmPowerActions = v)),
+            Row("Bei Klick außerhalb schließen", null, Toggle(cfg.CloseOnOutsideClick, v => cfg.CloseOnOutsideClick = v))));
+
+        // ---- Angeheftete Apps im Startmenü ----
+        cfg.PinnedApps ??= s.DockItems.Select(d => new DockItem { Name = d.Name, Path = d.Path, Args = d.Args }).ToList();
+        p.Children.Add(Section($"Angeheftete Startmenü-Apps ({cfg.PinnedApps.Count})"));
+        var pinRows = new List<UIElement>
+        {
+            Row("Eigene Startmenü-Pins", "Unabhängig vom Dock – oder mit einem Klick vom Dock kopieren",
+                Btn("Vom Dock übernehmen", () =>
+                {
+                    cfg.PinnedApps = s.DockItems.Select(d => new DockItem { Name = d.Name, Path = d.Path, Args = d.Args }).ToList();
+                    Changed();
+                    RefreshPage("startmenu");
+                }), "\uE718")
+        };
+        for (int i = 0; i < cfg.PinnedApps.Count; i++)
+        {
+            var item = cfg.PinnedApps[i];
+            int idx = i;
+            var row = new DockPanel { Margin = new Thickness(0, 4, 0, 4) };
+            var del = IconBtn("", "Entfernen", () => { cfg.PinnedApps.Remove(item); Changed(); RefreshPage("startmenu"); });
+            var down = IconBtn("", "Nach hinten", () => { if (idx + 1 < cfg.PinnedApps.Count) { (cfg.PinnedApps[idx], cfg.PinnedApps[idx + 1]) = (cfg.PinnedApps[idx + 1], cfg.PinnedApps[idx]); Changed(); RefreshPage("startmenu"); } });
+            var up = IconBtn("", "Nach vorne", () => { if (idx > 0) { (cfg.PinnedApps[idx], cfg.PinnedApps[idx - 1]) = (cfg.PinnedApps[idx - 1], cfg.PinnedApps[idx]); Changed(); RefreshPage("startmenu"); } });
+            up.IsEnabled = idx > 0;
+            down.IsEnabled = idx < cfg.PinnedApps.Count - 1;
+            var right = new StackPanel { Orientation = Orientation.Horizontal, Children = { up, down, del } };
+            DockPanel.SetDock(right, Dock.Right);
+            row.Children.Add(right);
+            var ic = DockWidget.DockIcon(item, 24);
+            ic.Margin = new Thickness(0, 0, 10, 0);
+            DockPanel.SetDock(ic, Dock.Left);
+            row.Children.Add(ic);
+            row.Children.Add(new TextBlock { Text = item.Name, Foreground = Brushes.White, FontSize = 13, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
+            pinRows.Add(row);
+        }
+        p.Children.Add(Card(pinRows.ToArray()));
+        p.Children.Add(AppPicker("Klicke auf eine App, um sie ans Custom-Startmenü anzuheften.", (name, target) =>
+        {
+            if (!cfg.PinnedApps.Any(x => string.Equals(x.Path, target, StringComparison.OrdinalIgnoreCase)))
+            {
+                cfg.PinnedApps.Add(new DockItem { Name = name, Path = target });
+                Changed();
+                RefreshPage("startmenu");
+            }
+        }));
+
+        // ---- Schnellzugriff-Orte & Reset ----
+        p.Children.Add(Section("Wartung"));
+        p.Children.Add(Card(
+            Row("Startmenü zurücksetzen", "Stellt alle Startmenü-Einstellungen auf die Standardwerte zurück",
+                Btn("Auf Standard zurücksetzen", () =>
+                {
+                    s.Launcher = new LauncherSettings { QuickPlaces = LauncherSettings.DefaultQuickPlaces() };
+                    s.WinKeyOpensLauncher = false;
+                    Changed();
+                    RefreshPage("startmenu");
+                }), "")));
+
+        return p;
     }
 
     FrameworkElement AppsPage()
@@ -1030,8 +1335,9 @@ public partial class SettingsWindow : Window
             });
 
             var res = await YouTubeWallpaper.DownloadAsync(url, s.WallpaperYoutubeQuality, prog, _ytCts.Token);
-            _ytCts.Dispose();
+            _ytCts?.Dispose();
             _ytCts = null;
+            if (!IsLoaded) return;
             ytGo.IsEnabled = true;
             ytGo.Content = "Als Hintergrund setzen";
             ytCancel.Visibility = Visibility.Collapsed;
@@ -1179,20 +1485,38 @@ public partial class SettingsWindow : Window
             }
         }));
 
-        var add = Btn("Video, Bild oder HTML hinzufügen …", () =>
+        var add = Btn("Video, Bild, GIF, WebM, PKG oder HTML hinzufügen …", async () =>
         {
             var d = new OpenFileDialog
             {
-                Filter = "Videos, Bilder & Web|*.mp4;*.m4v;*.wmv;*.mov;*.avi;*.mkv;*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.jfif;*.html;*.htm|Alle Dateien|*.*",
+                Filter = "Alle Wallpaper-Formate|*.mp4;*.m4v;*.wmv;*.mov;*.avi;*.mkv;*.webm;*.ogv;*.gif;*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.jfif;*.html;*.htm;*.pkg;*.mpkg;*.zip|Alle Dateien|*.*",
                 Multiselect = true
             };
             if (d.ShowDialog(this) != true) return;
             string? last = null;
             foreach (var f in d.FileNames)
             {
-                try { last = WallpaperEngine.Import(f); }
+                try
+                {
+                    var ext = System.IO.Path.GetExtension(f).ToLowerInvariant();
+                    var title = System.IO.Path.GetFileNameWithoutExtension(f);
+                    if (ext is ".pkg" or ".mpkg")
+                        last = await SceneWallpaper.ImportSceneAsync(System.IO.Path.GetDirectoryName(f)!, title, System.IO.Path.GetFileName(f), null, System.Threading.CancellationToken.None);
+                    else if (ext is ".html" or ".htm")
+                        last = await SceneWallpaper.ImportWebAsync(f, title, System.IO.Path.GetFileName(f), null, System.Threading.CancellationToken.None);
+                    else if (ext is ".webm" or ".gif" or ".ogv")
+                        last = await SceneWallpaper.ImportWebVideoAsync(f, title, null, ext == ".gif", System.Threading.CancellationToken.None);
+                    else if (ext == ".zip")
+                    {
+                        var r = await WallpaperEngineImporter.ImportLinksAsync(f, null, null, System.Threading.CancellationToken.None);
+                        if (r.ImportedCount > 0) last = WallpaperEngine.Library().FirstOrDefault();
+                    }
+                    else
+                        last = WallpaperEngine.Import(f);
+                }
                 catch (Exception ex) { Config.Log(ex); }
             }
+            if (!IsLoaded) return;
             if (last != null)
             {
                 if (s.WallpaperRandomEnabled)
@@ -1235,10 +1559,11 @@ public partial class SettingsWindow : Window
 
         var pickFolder = Btn("Ordner wählen …", () =>
         {
+            var initDir = WallpaperEngine.RandomFolderPath();
             var d = new OpenFolderDialog
             {
                 Title = "Ordner für zufällige Hintergründe wählen",
-                InitialDirectory = WallpaperEngine.RandomFolderPath()
+                InitialDirectory = System.IO.Directory.Exists(initDir) ? initDir : Environment.GetFolderPath(Environment.SpecialFolder.MyPictures)
             };
             if (d.ShowDialog(this) != true) return;
             s.WallpaperRandomFolder = d.FolderName;
@@ -1294,8 +1619,9 @@ public partial class SettingsWindow : Window
         {
             foreach (var entry in s.WallpaperSchedules.ToList())
             {
-                bool activeNow = s.WallpaperScheduleEnabled && entry.Matches(DateTime.Today) && System.IO.File.Exists(entry.File);
-                var thumb = System.IO.File.Exists(entry.File) ? IconLoader.Thumbnail(entry.File, 128) : null;
+                bool activeNow = s.WallpaperScheduleEnabled && entry.Matches(DateTime.Today) && WallpaperEngine.EntryExists(entry.File);
+                var prevPath = WallpaperEngine.GetPreviewPath(entry.File);
+                var thumb = !string.IsNullOrEmpty(prevPath) && System.IO.File.Exists(prevPath) ? IconLoader.Thumbnail(prevPath, 128) : null;
                 var preview = new Border
                 {
                     Width = 56, Height = 36, CornerRadius = new CornerRadius(6), Margin = new Thickness(0, 0, 12, 0),
@@ -1306,7 +1632,7 @@ public partial class SettingsWindow : Window
 
                 var titleLine = new StackPanel { Orientation = Orientation.Horizontal };
                 string label = string.IsNullOrWhiteSpace(entry.Name)
-                    ? System.IO.Path.GetFileNameWithoutExtension(entry.File)
+                    ? WallpaperEngine.GetDisplayName(entry.File)
                     : entry.Name;
                 titleLine.Children.Add(new TextBlock { Text = label, FontSize = 14, Foreground = Brushes.White, FontWeight = FontWeights.Medium, VerticalAlignment = VerticalAlignment.Center });
                 if (activeNow)
@@ -1442,14 +1768,17 @@ public partial class SettingsWindow : Window
     WallpaperEngineScanResult? _weScan;
     System.Threading.CancellationTokenSource? _weCts;
     bool _weSkipExisting = true;
-    readonly bool _weIncludeScenePreviews = false;
+    readonly bool _weIncludeScenePreviews = true;
     bool _weApplySettings = true;
     string? _weLastSummary;
     bool _weLastSummaryIsError;
+    string _weFilterKind = "all";
+    string _weSearchQuery = "";
+    bool _weShowAllTiles;
 
     FrameworkElement WallpaperEngineImportPage()
     {
-        var p = Page("Wallpaper Engine", "Übertrage alle deine Wallpaper-Engine-Videos, Bilder und Einstellungen mit einem einzigen Klick direkt in FancyEngine.");
+        var p = Page("Wallpaper Engine", "Universeller 1-Klick-Konverter: überträgt & konvertiert ALLE deine Wallpaper-Engine-Projekte (Videos, WebM, MKV/MOV/AVI, GIFs, Bilder, Web, Szenen .pkg/entpackt, Presets & Apps) direkt lauffähig nach FancyEngine.");
         _weScan ??= WallpaperEngineImporter.Scan(_weCustomFolder);
         var scan = _weScan;
 
@@ -1572,10 +1901,13 @@ public partial class SettingsWindow : Window
             {
                 _weCts?.Dispose();
                 _weCts = null;
-                _weScan = WallpaperEngineImporter.Scan(_weCustomFolder);
-                RefreshPage("weimport");
-                if (finalResult != null)
-                    ShowWeSyncResult(finalResult, nothingFound);
+                if (IsLoaded)
+                {
+                    _weScan = WallpaperEngineImporter.Scan(_weCustomFolder);
+                    RefreshPage("weimport");
+                    if (finalResult != null)
+                        ShowWeSyncResult(finalResult, nothingFound);
+                }
             }
         }
 
@@ -1597,10 +1929,11 @@ public partial class SettingsWindow : Window
 
         var pickFolderBtn = Btn("Ordner wählen …", () =>
         {
+            var init = _weCustomFolder ?? scan.ScannedFolders.FirstOrDefault() ?? Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
             var d = new OpenFolderDialog
             {
                 Title = "Wallpaper-Engine- oder Steam-Workshop-Ordner (431960) wählen",
-                InitialDirectory = _weCustomFolder ?? scan.ScannedFolders.FirstOrDefault() ?? Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86)
+                InitialDirectory = System.IO.Directory.Exists(init) ? init : Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86)
             };
             if (d.ShowDialog(this) != true) return;
             _weCustomFolder = d.FolderName;
@@ -1616,10 +1949,11 @@ public partial class SettingsWindow : Window
         if (scan.Items.Count > 0)
         {
             var stats = new List<string>();
-            if (scan.VideoCount > 0) stats.Add($"{scan.VideoCount} Videos");
+            if (scan.VideoCount > 0) stats.Add($"{scan.VideoCount} Videos/GIF");
             if (scan.ImageCount > 0) stats.Add($"{scan.ImageCount} Bilder");
             if (scan.WebCount > 0) stats.Add($"{scan.WebCount} Web");
-            if (scan.SceneCount > 0) stats.Add($"{scan.SceneCount} Szenen");
+            if (scan.SceneCount > 0) stats.Add($"{scan.SceneCount} Szenen/Presets");
+            if (scan.AppCount > 0) stats.Add($"{scan.AppCount} Apps");
             if (scan.AlreadyImportedCount > 0) stats.Add($"{scan.AlreadyImportedCount} bereits in FancyEngine");
             if (scan.ConfigSnapshot?.HasAnySetting == true) stats.Add("Einstellungen erkannt");
             detectSummary = string.Join(" · ", stats);
@@ -1740,10 +2074,13 @@ public partial class SettingsWindow : Window
             {
                 _weCts?.Dispose();
                 _weCts = null;
-                _weScan = WallpaperEngineImporter.Scan(_weCustomFolder);
-                RefreshPage("weimport");
-                if (finalResult != null)
-                    ShowWeSyncResult(finalResult, nothingFound: finalResult.ImportedCount == 0 && finalResult.SkippedExistingCount == 0);
+                if (IsLoaded)
+                {
+                    _weScan = WallpaperEngineImporter.Scan(_weCustomFolder);
+                    RefreshPage("weimport");
+                    if (finalResult != null)
+                        ShowWeSyncResult(finalResult, nothingFound: finalResult.ImportedCount == 0 && finalResult.SkippedExistingCount == 0);
+                }
             }
         }, accent: true);
 
@@ -1773,19 +2110,49 @@ public partial class SettingsWindow : Window
                 "Überspringt Wallpaper, die schon in deiner FancyEngine-Bibliothek liegen (vermeidet Duplikate)",
                 Toggle(_weSkipExisting, v => { _weSkipExisting = v; RefreshPage("weimport"); }), "\uE8FB")));
 
-        // ---- Gefundene Wallpaper ----
+        // ---- Gefundene Wallpaper (mit Suche & Typ-Filter) ----
         if (scan.Items.Count > 0)
         {
-            p.Children.Add(Section($"Gefundene Wallpaper ({scan.Items.Count})"));
+            var filtered = scan.Items.Where(it =>
+            {
+                if (!string.IsNullOrWhiteSpace(_weSearchQuery) &&
+                    !it.Title.Contains(_weSearchQuery, StringComparison.CurrentCultureIgnoreCase) &&
+                    !it.Id.Contains(_weSearchQuery, StringComparison.OrdinalIgnoreCase))
+                    return false;
+                return _weFilterKind switch
+                {
+                    "video" => it.Kind is WallpaperEngineItemKind.Video or WallpaperEngineItemKind.WebmVideo or WallpaperEngineItemKind.AnimatedImage,
+                    "scene" => it.Kind is WallpaperEngineItemKind.Scene or WallpaperEngineItemKind.Preset,
+                    "web" => it.Kind == WallpaperEngineItemKind.Web,
+                    "image" => it.Kind == WallpaperEngineItemKind.Image,
+                    "app" => it.Kind == WallpaperEngineItemKind.Application,
+                    _ => true
+                };
+            }).ToList();
+
+            p.Children.Add(Section($"Gefundene Wallpaper ({filtered.Count} von {scan.Items.Count})"));
+
+            var filterBar = new StackPanel { Margin = new Thickness(0, 4, 0, 8) };
+            var searchBox = new TextBox { Text = _weSearchQuery, Width = 260, HorizontalAlignment = HorizontalAlignment.Left, ToolTip = "Nach Titel oder Workshop-ID filtern …" };
+            searchBox.KeyDown += (_, e) => { if (e.Key == Key.Enter) { _weSearchQuery = searchBox.Text.Trim(); RefreshPage("weimport"); } };
+            var searchGo = Btn("Filtern", () => { _weSearchQuery = searchBox.Text.Trim(); RefreshPage("weimport"); });
+            searchGo.Padding = new Thickness(12, 6, 12, 6);
+            var typeSeg = Segmented(
+                [("all", "Alle"), ("video", "Video/GIF"), ("scene", "Szenen"), ("web", "Web"), ("image", "Bild"), ("app", "App")],
+                _weFilterKind, v => { _weFilterKind = v; }, "weimport");
+            var topControls = new WrapPanel { Margin = new Thickness(0, 0, 0, 8), Children = { Buttons(searchBox, searchGo) } };
+            filterBar.Children.Add(topControls);
+            filterBar.Children.Add(typeSeg);
+
             var gallery = new WrapPanel { Margin = new Thickness(0, 6, 0, 10) };
 
-            const int maxPreviewTiles = 60;
-            foreach (var item in scan.Items.Take(maxPreviewTiles))
+            int limit = _weShowAllTiles ? filtered.Count : 60;
+            foreach (var item in filtered.Take(limit))
             {
                 gallery.Children.Add(WallpaperEngineTile(item, () =>
                 {
                     if (!item.IsDirectlySupported && !item.HasPreviewFallback) return;
-                    if (item.AlreadyImported && !string.IsNullOrEmpty(item.ExistingTargetPath) && System.IO.File.Exists(item.ExistingTargetPath))
+                    if (item.AlreadyImported && !string.IsNullOrEmpty(item.ExistingTargetPath) && WallpaperEngine.EntryExists(item.ExistingTargetPath))
                     {
                         Config.Current.WallpaperFile = item.ExistingTargetPath;
                         Config.Current.WallpaperRandomEnabled = false;
@@ -1802,17 +2169,12 @@ public partial class SettingsWindow : Window
                 }));
             }
 
-            var listItems = new List<UIElement> { gallery };
-            if (scan.Items.Count > maxPreviewTiles)
+            var listItems = new List<UIElement> { filterBar, gallery };
+            if (!_weShowAllTiles && filtered.Count > limit)
             {
-                listItems.Add(new TextBlock
-                {
-                    Text = $"Es werden {maxPreviewTiles} von {scan.Items.Count} Einträgen angezeigt. „Alles mit 1 Klick übertragen“ übernimmt trotzdem alle {scan.SupportedCount} kompatiblen Hintergründe.",
-                    FontSize = 12,
-                    Foreground = Subtle,
-                    TextWrapping = TextWrapping.Wrap,
-                    Margin = new Thickness(2, 4, 2, 6)
-                });
+                var showAllBtn = Btn($"Alle {filtered.Count} Einträge anzeigen", () => { _weShowAllTiles = true; RefreshPage("weimport"); });
+                listItems.Add(Row($"Es werden {limit} von {filtered.Count} Einträgen angezeigt.",
+                    $"„Alles mit 1 Klick übertragen“ konvertiert trotzdem alle {scan.SupportedCount} Wallpaper.", showAllBtn));
             }
             p.Children.Add(Card(listItems.ToArray()));
         }
@@ -1840,9 +2202,12 @@ public partial class SettingsWindow : Window
         {
             WallpaperEngineItemKind.Video => Color.FromArgb(0xCC, 0x0A, 0x84, 0xFF),
             WallpaperEngineItemKind.WebmVideo => Color.FromArgb(0xCC, 0x7C, 0x5C, 0xFF),
+            WallpaperEngineItemKind.AnimatedImage => Color.FromArgb(0xCC, 0xE8, 0x43, 0x93),
             WallpaperEngineItemKind.Image => Color.FromArgb(0xCC, 0x00, 0xA8, 0x8F),
             WallpaperEngineItemKind.Web => Color.FromArgb(0xCC, 0x00, 0xB4, 0xD8),
             WallpaperEngineItemKind.Scene => Color.FromArgb(0xCC, 0xA2, 0x59, 0xFF),
+            WallpaperEngineItemKind.Preset => Color.FromArgb(0xCC, 0xFF, 0x95, 0x00),
+            WallpaperEngineItemKind.Application => Color.FromArgb(0xCC, 0xFF, 0x55, 0x55),
             _ => Color.FromArgb(0xCC, 0x55, 0x55, 0x65)
         };
 
@@ -2632,7 +2997,7 @@ public partial class SettingsWindow : Window
             lockGallery.Children.Add(MediaTile(s.WallpaperPath, System.IO.Path.GetFileNameWithoutExtension(s.WallpaperPath), true, UseLockMedia, allowDelete: false));
         }
         foreach (var f in lib)
-            lockGallery.Children.Add(MediaTile(f, System.IO.Path.GetFileNameWithoutExtension(f), string.Equals(f, s.WallpaperPath, StringComparison.OrdinalIgnoreCase), UseLockMedia, allowDelete: false));
+            lockGallery.Children.Add(MediaTile(f, WallpaperEngine.GetDisplayName(f), string.Equals(f, s.WallpaperPath, StringComparison.OrdinalIgnoreCase), UseLockMedia, allowDelete: false));
 
         p.Children.Add(Card(
             Row("Hintergrund (Bild oder Video)", lockMediaDesc, Buttons(useDesktopWall, pickLockMedia), ""),
@@ -2871,6 +3236,7 @@ public partial class SettingsWindow : Window
             debounce.Stop();
             msg.Text = VolumeEngine.ApplyBoost() ?? "";
         };
+        wrap.Unloaded += (_, _) => debounce.Stop();
 
         static string PercentLabel(double pct)
         {
@@ -3107,9 +3473,11 @@ public partial class SettingsWindow : Window
 
         p.Children.Add(Card(
             Row("Mit Windows starten", "FancyEngine startet automatisch nach der Anmeldung",
-                Toggle(Autostart.IsEnabled, v => { try { Autostart.Set(v); } catch (Exception ex) { Config.Log(ex); } }), ""),
-            Row("Windows-Taste öffnet FancyEngine-Start", "Kombinationen wie Win+E oder Win+D funktionieren weiterhin",
-                Toggle(s.WinKeyOpensLauncher, v => s.WinKeyOpensLauncher = v), "")));
+                LiveToggle(Autostart.IsEnabled, v => { try { Autostart.Set(v); } catch (Exception ex) { Config.Log(ex); } }), ""),
+            Row("Windows-Taste öffnet FancyEngine-Start", "Kombinationen wie Win+E oder Win+D funktionieren weiterhin · 100 % anpassbar im Tab „Startmenü“",
+                Buttons(
+                    Btn("Startmenü anpassen →", () => ShowPage("startmenu")),
+                    Toggle(s.Launcher.WinKeyMode != "off", v => { s.WinKeyOpensLauncher = v; s.Launcher.WinKeyMode = v ? "both" : "off"; })), "")));
 
         // ---- Automatische Updates (GitHub) ----
         p.Children.Add(Section("Updates (GitHub)"));
@@ -3120,7 +3488,7 @@ public partial class SettingsWindow : Window
             updStatus.Text = $"Installiert: v{AutoUpdater.CurrentVersionText} · {AutoUpdater.Status}";
             updStatus.Foreground = AutoUpdater.LastCheckFailed
                 ? new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x6B))
-                : (AutoUpdater.Status.StartsWith("✓")
+                : (AutoUpdater.Status.StartsWith("✓") || AutoUpdater.Status.StartsWith("⬆")
                     ? new SolidColorBrush(Color.FromRgb(0x63, 0xE6, 0x8C))
                     : Subtle);
             if (updBtn != null)
@@ -3130,15 +3498,16 @@ public partial class SettingsWindow : Window
             }
         }
         updBtn = Btn("Jetzt prüfen & updaten", () => { _ = AutoUpdater.CheckAndUpdateAsync(autoInstall: true); SyncUpd(); }, accent: true);
+        var openGhBtn = Btn("GitHub Releases", () => Launch.Start(AutoUpdater.LatestReleasePageUrl));
         SyncUpd();
         AutoUpdater.StatusChanged += SyncUpd;
         p.Unloaded += (_, _) => AutoUpdater.StatusChanged -= SyncUpd;
 
         p.Children.Add(Card(
             Row("Automatische Updates (GitHub)",
-                "Prüft 30 Sekunden nach dem Start automatisch auf neue Releases von Pikaswelt/FancyEngine und aktualisiert sich selbstständig",
+                "Prüft 30 Sekunden nach dem Start (und alle 4 Stunden) automatisch auf neue Releases von Pikaswelt/FancyEngine und aktualisiert sich selbstständig",
                 Toggle(s.AutoUpdateEnabled, v => s.AutoUpdateEnabled = v), "\uE896", updStatus),
-            Row("Manuell prüfen", "Sucht sofort nach einer neuen Version auf GitHub und installiert sie bei Bedarf", updBtn, "\uE72C")));
+            Row("Manuell prüfen", "Sucht sofort nach einer neuen Version auf GitHub und installiert sie bei Bedarf", Buttons(openGhBtn, updBtn), "\uE72C")));
 
         p.Children.Add(Section("Tastenkürzel"));
         p.Children.Add(Card(
@@ -3305,6 +3674,7 @@ public partial class SettingsWindow : Window
             go!.IsEnabled = false;
             go.Content = "Suche …";
             var r = await WeatherWidget.Geocode(box.Text);
+            if (!IsLoaded) return;
             go.IsEnabled = true;
             go.Content = "Suchen";
             if (r is not { } hit) { go.Content = "Nicht gefunden"; return; }

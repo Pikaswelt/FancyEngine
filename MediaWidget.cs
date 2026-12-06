@@ -208,7 +208,17 @@ public sealed class MediaWidget : WidgetWindow
             if (Config.Current.MediaShowVolumeBar && !_volDragging) SyncVolumeFromSystem();
         };
         DesktopLayer.CoveredChanged += OnCovered;
-        Closed += (_, _) => { _progress.Stop(); DesktopLayer.CoveredChanged -= OnCovered; Detach(); };
+        Closed += (_, _) =>
+        {
+            _progress.Stop();
+            DesktopLayer.CoveredChanged -= OnCovered;
+            if (_mgr != null)
+            {
+                _mgr.SessionsChanged -= OnManagerSessionsChanged;
+                _mgr.CurrentSessionChanged -= OnManagerCurrentSessionChanged;
+            }
+            Detach();
+        };
         // Erst nach dem ersten Zeichnen verbinden -> blockiert den Start nicht
         Loaded += (_, _) => Dispatcher.BeginInvoke(async () => await Connect(), DispatcherPriority.ApplicationIdle);
         ShowIdle();
@@ -378,12 +388,18 @@ public sealed class MediaWidget : WidgetWindow
         try
         {
             _mgr = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
-            _mgr.SessionsChanged += (_, _) => Dispatcher.BeginInvoke(PickSession);
-            _mgr.CurrentSessionChanged += (_, _) => Dispatcher.BeginInvoke(PickSession);
+            _mgr.SessionsChanged += OnManagerSessionsChanged;
+            _mgr.CurrentSessionChanged += OnManagerCurrentSessionChanged;
             PickSession();
         }
         catch (Exception ex) { Config.Log(ex); }
     }
+
+    void OnManagerSessionsChanged(GlobalSystemMediaTransportControlsSessionManager sender, SessionsChangedEventArgs args) =>
+        Dispatcher.BeginInvoke(PickSession);
+
+    void OnManagerCurrentSessionChanged(GlobalSystemMediaTransportControlsSessionManager sender, CurrentSessionChangedEventArgs args) =>
+        Dispatcher.BeginInvoke(PickSession);
 
     void PickSession()
     {

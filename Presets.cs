@@ -34,7 +34,7 @@ public static class HomescreenPresets
     public static bool HasSnapshot => File.Exists(SnapshotPath);
 
     static readonly string[] AllWidgetKeys =
-        ["label", "clock", "calendar", "visualizer", "media", "weather", "system", "countdown", "dock"];
+        ["label", "clock", "calendar", "visualizer", "media", "weather", "system", "countdown", "discord", "dock"];
 
     public static readonly HomescreenPreset[] All =
     [

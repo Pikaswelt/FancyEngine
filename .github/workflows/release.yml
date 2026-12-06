@@ -1,0 +1,85 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release-Tag (z. B. v0.6.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 9.0.x
+
+      - name: Version bestimmen
+        id: ver
+        shell: bash
+        run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          VER="${TAG#v}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+
+      - name: FancyEngine veröffentlichen (win-x64)
+        run: dotnet publish FancyEngine.csproj -c Release -r win-x64 --self-contained false -p:Version=${{ steps.ver.outputs.version }} -o publish
+
+      - name: ZIP-Archiv erstellen (Auto-Updater & Portable)
+        run: Compress-Archive -Path publish\* -DestinationPath FancyEngine-win-x64.zip -Force
+
+      - name: Setup-Installer bauen (FancyEngine-Setup-${{ steps.ver.outputs.version }}.exe)
+        run: |
+          Copy-Item FancyEngine-win-x64.zip Installer\payload.zip -Force
+          dotnet publish Installer\FancyEngineSetup.csproj -c Release -r win-x64 --self-contained false -p:Version=${{ steps.ver.outputs.version }} -p:AssemblyName=FancyEngine-Setup-${{ steps.ver.outputs.version }} -o setup-out
+
+      - name: Artefakte prüfen
+        shell: bash
+        run: |
+          ls -lh FancyEngine-win-x64.zip "setup-out/FancyEngine-Setup-${{ steps.ver.outputs.version }}.exe"
+          test -s FancyEngine-win-x64.zip
+          test -s "setup-out/FancyEngine-Setup-${{ steps.ver.outputs.version }}.exe"
+
+      - name: GitHub Release veröffentlichen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.ver.outputs.tag }}
+          VER: ${{ steps.ver.outputs.version }}
+        shell: bash
+        run: |
+          SETUP_EXE="setup-out/FancyEngine-Setup-${VER}.exe"
+          cat <<'EOF' > release-notes.md
+          ## FancyEngine v0.6.0
+
+          ### Neu & Verbessert
+          - **Discord Desktop-Widget:** Direkt auf dem Homescreen für schnelle Calls, DMs & Server-Kanäle – dauerhafter Login, automatische Mikrofon-/Kamera-Rechte, Schnell-Call-Favoriten (+ Pin), Kompakt-Modus, Immer-im-Vordergrund-Pin, Anti-Throttling für stabile WebRTC-Calls und automatische Prozess-Wiederherstellung.
+          - **Discord-Kompatibilität:** Titelleisten-Styling greift nicht mehr in rahmenlose Electron-Apps wie Discord ein (keine Glitches/Aussetzer mehr).
+          - **Wallpaper Engine Komplett-Konverter:** Unterstützt jetzt **alle** Typen – Video (MP4/WebM/MKV/MOV/AVI/OGV), animierte GIFs & WebP, Bilder, Web/HTML, **Scene** (`.pkg`, `.mpkg` & entpackte `defaultprojects`/`myprojects` mit vollständigem `.tex`-Decoder inkl. RGBA/DXT1/3/5/RG88/R8/LZ4/DDS/TGA/Spritesheets, Multi-Layer-Parallax, Partikeln, Effekten & Audio), **Presets** (Basis-Projekt + Overrides) sowie **Application-Wallpapers (`.exe`)**. Automatischer Hardware-WebVideo-Fallback bei nicht unterstützten Codecs.
+          - **100 % einstellbares Custom-Startmenü (Windows-Taste & Extra-Menü-Taste):** 5 Layouts (Vollbild, Zentriert, Links, Seitenleiste, Spotlight), eigene Größe, Farben, Transparenz, eigenes Hintergrundbild, Acryl/Glow/Rahmen, Kachelgröße & Listenansicht, Live-Rechner, Web-Suche, eigene Schnellzugriffe, angeheftete Apps, Power-Buttons sowie frei belegbare Extra-Menü-Taste inkl. Live-Tastenaufnahme.
+          - **Desktop-Verankerung („Fest im Desktop verankern“) repariert:** Funktioniert jetzt zuverlässig auf Windows 10, Windows 11 21H2–23H2 (`WorkerW`), Windows 11 24H2+ (`Progman` unter `SHELLDLL_DefView`) und Multi-Monitor-Setups – mit Live-Statusanzeige.
+          - **Auto-Updater repariert:** 3-stufige Update-Erkennung (`/releases/latest` ohne Cache + `releases.atom` ohne API-Limit + REST-Fallback), periodische 4-Stunden-Prüfung, UTF-8-Batch-Updater (`chcp 65001`) auch für Umlaute im Windows-Benutzernamen, robuste Retries und dynamische Versionsanzeige.
+          - **Performance & Bugfixes:** ~95 % weniger WinEvent-CPU-Wakeups, geschlossene Event-/Timer-/COM-Lecks (`MediaWidget`, `Taskbar`, `TaskbarHider`, `VolumeEngine`, `SettingsWindow`, `App`), eindeutige WebView2-Hosts pro Wallpaper, WASAPI-Audio-Reaktivität & Maus-Parallax.
+
+          ### Download
+          - **`FancyEngine-Setup-0.6.0.exe`** – Empfohlener 1-Klick-Installer
+          - **`FancyEngine-win-x64.zip`** – Portable / Auto-Updater-Archiv
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" FancyEngine-win-x64.zip "$SETUP_EXE" --clobber
+            gh release edit "$TAG" --title "FancyEngine $TAG" --notes-file release-notes.md --latest --prerelease=false
+          else
+            gh release create "$TAG" FancyEngine-win-x64.zip "$SETUP_EXE" \
+              --title "FancyEngine $TAG" --notes-file release-notes.md --latest
+          fi

@@ -20,9 +20,12 @@ namespace FancyEngine;
 /// </summary>
 public static class WallpaperEngine
 {
-    public static readonly string[] VideoExt = [".mp4", ".m4v", ".wmv", ".mov", ".avi", ".mkv"];
+    public static readonly string[] VideoExt = [".mp4", ".m4v", ".wmv", ".mov", ".avi", ".mkv", ".webm", ".ogv", ".flv", ".ts"];
+    public static readonly string[] WebVideoExt = [".webm", ".ogv", ".gif"];
     public static readonly string[] ImageExt = [".jpg", ".jpeg", ".png", ".bmp", ".webp", ".jfif"];
     public static readonly string[] WebExt = [".html", ".htm", ".fancyweb"];
+
+    static readonly System.Collections.Generic.HashSet<string> WebFallbackVideos = new(StringComparer.OrdinalIgnoreCase);
 
     static IVideoSurface? _window;
     static string? _applied;
@@ -36,15 +39,43 @@ public static class WallpaperEngine
     public static string ActiveSourceLabel { get; private set; } = "";
 
     public static bool IsVideo(string path) => VideoExt.Contains(Path.GetExtension(path).ToLowerInvariant());
+    public static bool IsWebVideo(string path) => WebVideoExt.Contains(Path.GetExtension(path).ToLowerInvariant()) || WebFallbackVideos.Contains(path);
     public static bool IsImage(string path) => ImageExt.Contains(Path.GetExtension(path).ToLowerInvariant());
+    public static bool IsApplicationWallpaper(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        if (Path.GetFileName(path).Equals(SceneWallpaper.ManifestFileName, StringComparison.OrdinalIgnoreCase))
+        {
+            var m = WebWallpaperWindow.TryReadManifest(path);
+            return string.Equals(m?.Type, "application", StringComparison.OrdinalIgnoreCase);
+        }
+        return false;
+    }
     public static bool IsWebOrScene(string? path)
     {
         if (string.IsNullOrWhiteSpace(path)) return false;
+        if (IsApplicationWallpaper(path)) return false;
         if (path.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
             path.StartsWith("http://", StringComparison.OrdinalIgnoreCase)) return true;
         if (Path.GetFileName(path).Equals(SceneWallpaper.ManifestFileName, StringComparison.OrdinalIgnoreCase)) return true;
         if (WebExt.Contains(Path.GetExtension(path).ToLowerInvariant())) return true;
+        if (IsWebVideo(path)) return true;
         return Directory.Exists(path) && File.Exists(Path.Combine(path, SceneWallpaper.ManifestFileName));
+    }
+
+    /// <summary>Falls WPF MediaElement ein Video nicht dekodieren kann (z. B. AV1/HEVC/VP9/10-Bit), automatisch nahtlos an WebView2 übergeben!</summary>
+    public static void FallbackToWebVideo(string file)
+    {
+        if (string.IsNullOrWhiteSpace(file) || !WebFallbackVideos.Add(file)) return;
+        Application.Current?.Dispatcher.BeginInvoke(() =>
+        {
+            if (string.Equals(_applied, file, StringComparison.OrdinalIgnoreCase))
+            {
+                StopVideo();
+                _applied = null;
+                Apply();
+            }
+        });
     }
 
     public static bool EntryExists(string? path)
@@ -69,12 +100,20 @@ public static class WallpaperEngine
     public static string? GetKindBadge(string? path)
     {
         if (string.IsNullOrWhiteSpace(path)) return null;
-        if (IsVideo(path)) return "VIDEO";
         if (Path.GetFileName(path).Equals(SceneWallpaper.ManifestFileName, StringComparison.OrdinalIgnoreCase))
         {
             var m = WebWallpaperWindow.TryReadManifest(path);
-            return string.Equals(m?.Type, "scene", StringComparison.OrdinalIgnoreCase) ? "SZENE" : "WEB";
+            return m?.Type?.ToLowerInvariant() switch
+            {
+                "scene" => "SZENE",
+                "video-web" => "VIDEO",
+                "gif" => "GIF",
+                "application" => "APP",
+                _ => "WEB"
+            };
         }
+        if (path.EndsWith(".gif", StringComparison.OrdinalIgnoreCase)) return "GIF";
+        if (IsVideo(path)) return "VIDEO";
         if (IsWebOrScene(path)) return "WEB";
         return null;
     }
@@ -314,6 +353,21 @@ public static class WallpaperEngine
             return;
         }
 
+        if (IsApplicationWallpaper(file))
+        {
+            if (_window is not AppWallpaperWindow)
+            {
+                StopVideo();
+                _window = new AppWallpaperWindow();
+                _window.Closed += OnWindowClosed;
+                if (_window is Window w) w.Show();
+            }
+            _window.Play(file, EffectiveMuted(), Math.Clamp(Config.Current.WallpaperVolume, 0, 1));
+            _applied = file;
+            WallpaperAudioDucking.Sync(hasVideo: true);
+            return;
+        }
+
         if (IsWebOrScene(file))
         {
             if (_window is not WebWallpaperWindow)
@@ -345,7 +399,7 @@ public static class WallpaperEngine
 
         if (IsVideo(file))
         {
-            if (_window is WebWallpaperWindow) StopVideo();
+            if (_window is WebWallpaperWindow or AppWallpaperWindow) StopVideo();
             if (_window == null)
             {
                 // Fest im Desktop: echtes Kindfenster unter den Symbolen, sonst eigenes Fenster ganz unten
@@ -409,6 +463,7 @@ public static class WallpaperEngine
             Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         }
         StopVideo();
+        WallpaperAudioDucking.Shutdown();
     }
 
     /// <summary>Video-Fenster schließen; das nächste Apply baut es neu (z. B. eingebettet, sobald der Desktop da ist).</summary>
@@ -465,6 +520,7 @@ public sealed class VideoWallpaperWindow : Window, IVideoSurface
         Stretch = Stretch.UniformToFill, ScrubbingEnabled = false, IsMuted = true
     };
     bool _paused;
+    string? _currentFile;
 
     public VideoWallpaperWindow()
     {
@@ -479,7 +535,11 @@ public sealed class VideoWallpaperWindow : Window, IVideoSurface
         Width = Height = 10;
 
         _video.MediaEnded += (_, _) => { _video.Position = TimeSpan.Zero; _video.Play(); }; // Endlosschleife
-        _video.MediaFailed += (_, e) => Config.Log(e.ErrorException);
+        _video.MediaFailed += (_, e) =>
+        {
+            Config.Log(e.ErrorException);
+            if (_currentFile != null) WallpaperEngine.FallbackToWebVideo(_currentFile);
+        };
         _video.MediaOpened += (_, _) =>
         {
             if (Environment.GetEnvironmentVariable("FANCYENGINE_TRACE") == "1" || Environment.GetEnvironmentVariable("NOVASHELL_TRACE") == "1")
@@ -533,9 +593,10 @@ public sealed class VideoWallpaperWindow : Window, IVideoSurface
 
     public void Play(string file, bool muted, double volume)
     {
+        _currentFile = file;
         _video.IsMuted = muted;
         _video.Volume = Math.Clamp(volume, 0, 1);
-        var uri = new Uri(file);
+        var uri = new Uri(Path.GetFullPath(file), UriKind.Absolute);
         if (_video.Source != uri)
         {
             Background = WallpaperPoster.Brush(file); // Standbild, bis das erste Videobild da ist – nie schwarz
@@ -798,6 +859,13 @@ internal static class WallpaperAudioDucking
         catch { }
         return false;
     }
+
+    public static void Shutdown()
+    {
+        _timer?.Stop();
+        try { _enum?.Dispose(); } catch { }
+        _enum = null;
+    }
 }
 
 /// <summary>
@@ -816,15 +884,20 @@ public sealed class EmbeddedVideo : IVideoSurface
         Stretch = Stretch.UniformToFill, ScrubbingEnabled = false, IsMuted = true
     };
     bool _paused, _closed;
+    string? _currentFile;
     public event EventHandler? Closed;
 
-    EmbeddedVideo(IntPtr desktop)
+    EmbeddedVideo(DesktopLayer.EmbedTarget target)
     {
-        var b = WF.Screen.PrimaryScreen!.Bounds;
-        // WPF entfernt "layered" bei eigenen Fenstern wieder -> schlanker Win32-Container mit dem Stil, WPF-Inhalt darin
-        _host = new LayeredHost(desktop, b);
+        var b = Native.PrimaryScreenBounds();
+        // Multi-Monitor-Koordinaten sauber in Client-Koordinaten des Desktop-Hosts umrechnen!
+        var pt = new Native.POINT { x = b.Left, y = b.Top };
+        Native.ScreenToClient(target.Parent, ref pt);
+        var localRect = new System.Drawing.Rectangle(pt.x, pt.y, b.Width, b.Height);
+
+        _host = new LayeredHost(target.Parent, localRect, useLayered: target.Is24H2);
         _host.Destroyed += Finish; // Explorer neu gestartet -> Fenster ist mit dem Desktop verschwunden
-        DesktopLayer.DetachInput(desktop);
+        DesktopLayer.DetachInput(target.Parent);
         var p = new HwndSourceParameters("FancyEngine Video")
         {
             ParentWindow = _host.Handle,
@@ -835,7 +908,11 @@ public sealed class EmbeddedVideo : IVideoSurface
         _src = new HwndSource(p) { RootVisual = _root };
 
         _video.MediaEnded += (_, _) => { _video.Position = TimeSpan.Zero; _video.Play(); };
-        _video.MediaFailed += (_, e) => Config.Log(e.ErrorException);
+        _video.MediaFailed += (_, e) =>
+        {
+            Config.Log(e.ErrorException);
+            if (_currentFile != null) WallpaperEngine.FallbackToWebVideo(_currentFile);
+        };
         DesktopLayer.CoveredChanged += OnCovered;
         Microsoft.Win32.SystemEvents.PowerModeChanged += OnPower;
         DesktopLayer.KeepBelowIcons(_host.Handle);
@@ -843,17 +920,18 @@ public sealed class EmbeddedVideo : IVideoSurface
 
     public static EmbeddedVideo? TryCreate()
     {
-        var host = DesktopLayer.EmbedHostHandle();
-        if (host == IntPtr.Zero) return null;
-        try { return new EmbeddedVideo(host); }
+        var target = DesktopLayer.EmbedHostTarget();
+        if (target == null) return null;
+        try { return new EmbeddedVideo(target); }
         catch (Exception ex) { Config.Log(ex); return null; }
     }
 
     public void Play(string file, bool muted, double volume)
     {
+        _currentFile = file;
         _video.IsMuted = muted;
         _video.Volume = Math.Clamp(volume, 0, 1);
-        var uri = new Uri(file);
+        var uri = new Uri(Path.GetFullPath(file), UriKind.Absolute);
         if (_video.Source != uri)
         {
             _root.Background = WallpaperPoster.Brush(file); // Standbild, bis das erste Videobild da ist – nie schwarz
@@ -918,16 +996,17 @@ internal sealed class LayeredHost : WF.NativeWindow
 {
     public event Action? Destroyed;
 
-    public LayeredHost(IntPtr parent, System.Drawing.Rectangle b)
+    public LayeredHost(IntPtr parent, System.Drawing.Rectangle b, bool useLayered = true)
     {
         CreateHandle(new WF.CreateParams
         {
             Caption = "FancyEngine Wallpaper", Parent = parent,
             X = b.X, Y = b.Y, Width = b.Width, Height = b.Height,
             Style = Native.WS_CHILD | 0x10000000 /* WS_VISIBLE */ | 0x04000000 /* WS_CLIPSIBLINGS */ | 0x02000000 /* WS_CLIPCHILDREN */,
-            ExStyle = Native.WS_EX_LAYERED | Native.WS_EX_NOACTIVATE | Native.WS_EX_TOOLWINDOW,
+            ExStyle = (useLayered ? Native.WS_EX_LAYERED : 0) | Native.WS_EX_NOACTIVATE | Native.WS_EX_TOOLWINDOW,
         });
-        Native.SetLayeredWindowAttributes(Handle, 0, 255, 0x2 /* LWA_ALPHA */);
+        if (useLayered)
+            Native.SetLayeredWindowAttributes(Handle, 0, 255, 0x2 /* LWA_ALPHA */);
     }
 
     protected override void WndProc(ref WF.Message m)

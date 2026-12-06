@@ -1,28 +1,38 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Specialized;
+using System.Data;
 using System.Globalization;
+using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using WF = System.Windows.Forms;
 
 namespace FancyEngine;
 
 /// <summary>
-/// Startmenü im Vollbild: Glas über dem weichgezeichneten Desktop, angeheftete Apps, alle Apps als Kacheln,
-/// Schnellzugriff und Mitteilungen. Win-Taste (falls eingestellt) oder Strg+Alt+Leertaste.
+/// 100 % konfigurierbares Custom-Startmenü (Windows-Taste, Extra-Menü-Taste oder Strg+Alt+Leertaste):
+/// 5 Layout-Modi (Vollbild, Win11-Mitte, Klassisch-Links, Seitenleiste, Spotlight), eigene Farben/Bilder/Acryl,
+/// Live-Rechner, Websuche, Befehle, Schnellzugriff-Orte, CPU/RAM-Monitor, eigene angeheftete Apps &amp; Mitteilungen.
 /// </summary>
 public partial class LauncherWindow : Window
 {
-    const double TileWidth = 120; // Kachel + Rand
+    static readonly Regex MathExprRx = new(@"^[\d\s\+\-\*\/\(\)\.,%]+$", RegexOptions.Compiled);
+
     List<AppEntry> _all = new();
     readonly DispatcherTimer _clock = new() { Interval = TimeSpan.FromSeconds(1) };
     bool _syncingDnd;
+    long _cpuIdle, _cpuTotal;
+    Action? _smartAction;
+    string? _loadedBgImage;
 
     public LauncherWindow()
     {
@@ -36,47 +46,52 @@ public partial class LauncherWindow : Window
         NotificationCenter.Items.CollectionChanged += OnNotesChanged;
         NotificationCenter.StatusChanged += UpdateNotesState;
 
-        SourceInitialized += (_, _) =>
+        SourceInitialized += (_, _) => Native.AddExStyle(this, Native.WS_EX_TOOLWINDOW);
+        Deactivated += (_, _) =>
         {
-            Native.AddExStyle(this, Native.WS_EX_TOOLWINDOW);
-            // Acryl: der Desktop dahinter wird weichgezeichnet (ABGR, dunkles Violett)
-            Native.SetAccent(Native.Handle(this), 4 /* ACCENT_ENABLE_ACRYLICBLURBEHIND */, 0x991E0E14);
+            if (Config.Current.Launcher.CloseOnOutsideClick) HideLauncher();
         };
-        Deactivated += (_, _) => HideLauncher();
         PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { HideLauncher(); e.Handled = true; } };
-        _clock.Tick += (_, _) => UpdateClock();
+        Closed += (_, _) =>
+        {
+            _clock.Stop();
+            NotificationCenter.Items.CollectionChanged -= OnNotesChanged;
+            NotificationCenter.StatusChanged -= UpdateNotesState;
+        };
+        _clock.Tick += (_, _) => { UpdateClock(); UpdateSysStats(); };
     }
 
     public async void ShowLauncher()
     {
-        // Ganzer Hauptbildschirm (physische Pixel, unabhängig von der Skalierung)
-        var scr = WF.Screen.PrimaryScreen!.Bounds;
+        var scr = Native.PrimaryScreenBounds();
+        var cfg = Config.Current.Launcher;
+
+        ApplyCustomization(cfg);
+
         Root.Opacity = 0;
         Show();
         Native.PlaceOn(this, scr);
+        ApplyWindowBackdrop(cfg);
 
-        int h = DateTime.Now.Hour;
-        var greet = h < 5 ? "Gute Nacht" : h < 11 ? "Guten Morgen" : h < 18 ? "Guten Tag" : "Guten Abend";
-        Greeting.Text = $"{greet}, {Environment.UserName}";
+        Greeting.Text = Txt.Expand(string.IsNullOrWhiteSpace(cfg.GreetingFormat) ? "{greeting}, {user}" : cfg.GreetingFormat);
         UpdateClock();
+        UpdateSysStats();
         _clock.Start();
+
         Search.Text = "";
         _syncingDnd = true;
         DndToggle.IsChecked = Config.Current.NotificationsDoNotDisturb;
         _syncingDnd = false;
         UpdateNotesState();
         LoadPinned();
+        LoadQuickPlaces();
 
         Native.ForceForeground(this);
-        Search.Focus();
+        if (cfg.ShowSearch) Search.Focus();
 
-        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-        Root.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(170)));
-        var zoom = new DoubleAnimation(0.965, 1, TimeSpan.FromMilliseconds(260)) { EasingFunction = ease };
-        Zoom.BeginAnimation(ScaleTransform.ScaleXProperty, zoom);
-        Zoom.BeginAnimation(ScaleTransform.ScaleYProperty, zoom);
+        PlayOpenAnimation(cfg.AnimationStyle);
 
-        if (_all.Count == 0)
+        if (_all.Count == 0 && cfg.ShowAllApps)
         {
             SectionTitle.Text = "APPS WERDEN GELADEN …";
             try { _all = await AppIndex.GetAsync(); }
@@ -91,6 +106,201 @@ public partial class LauncherWindow : Window
         Hide();
     }
 
+    void ApplyCustomization(LauncherSettings cfg)
+    {
+        var wa = SystemParameters.WorkArea;
+        var mode = (cfg.LayoutMode ?? "fullscreen").ToLowerInvariant();
+        bool isFull = mode == "fullscreen";
+        bool isSpotlight = mode == "spotlight";
+        bool isSidebar = mode == "sidebar";
+
+        // ---- Größe, Position & Eckenradius ----
+        double radius = isFull ? 0 : Math.Clamp(cfg.CornerRadius, 0, 38);
+        MenuCard.CornerRadius = new CornerRadius(radius);
+
+        if (isFull)
+        {
+            MenuCard.HorizontalAlignment = HorizontalAlignment.Stretch;
+            MenuCard.VerticalAlignment = VerticalAlignment.Stretch;
+            MenuCard.Width = double.NaN;
+            MenuCard.Height = double.NaN;
+            MenuCard.Margin = new Thickness(0);
+            Body.MaxWidth = 1240;
+            Body.Margin = new Thickness(56, 40, 56, 30);
+        }
+        else if (isSidebar)
+        {
+            MenuCard.HorizontalAlignment = HorizontalAlignment.Left;
+            MenuCard.VerticalAlignment = VerticalAlignment.Stretch;
+            MenuCard.Width = Math.Clamp(cfg.Width, 340, Math.Min(760, wa.Width - 24));
+            MenuCard.Height = double.NaN;
+            MenuCard.Margin = new Thickness(12, 12, 0, 12);
+            Body.MaxWidth = double.PositiveInfinity;
+            Body.Margin = new Thickness(20, 20, 20, 18);
+        }
+        else if (isSpotlight)
+        {
+            MenuCard.HorizontalAlignment = HorizontalAlignment.Center;
+            MenuCard.VerticalAlignment = VerticalAlignment.Center;
+            MenuCard.Width = Math.Clamp(cfg.Width, 480, Math.Min(980, wa.Width - 40));
+            MenuCard.Height = Math.Clamp(cfg.Height, 360, Math.Min(740, wa.Height - 40));
+            MenuCard.Margin = new Thickness(0);
+            Body.MaxWidth = double.PositiveInfinity;
+            Body.Margin = new Thickness(24, 20, 24, 18);
+        }
+        else // "center" (Win11) oder "left" (Klassisch)
+        {
+            MenuCard.HorizontalAlignment = mode == "left" ? HorizontalAlignment.Left : HorizontalAlignment.Center;
+            MenuCard.VerticalAlignment = VerticalAlignment.Bottom;
+            MenuCard.Width = Math.Clamp(cfg.Width, 520, Math.Min(1400, wa.Width - 28));
+            MenuCard.Height = Math.Clamp(cfg.Height, 440, Math.Min(920, wa.Height - 28));
+            MenuCard.Margin = new Thickness(mode == "left" ? 14 : 0, 0, 0, 14);
+            Body.MaxWidth = double.PositiveInfinity;
+            Body.Margin = new Thickness(24, 20, 24, 18);
+        }
+
+        // ---- Hintergrundfarbe, Deckkraft, Bild & Glow ----
+        var bgCol = Theme.TryParse(cfg.BackgroundColor, out var parsed) ? parsed : Color.FromRgb(0x14, 0x0E, 0x1E);
+        byte alpha = (byte)Math.Clamp(Math.Round(Math.Clamp(cfg.BackgroundOpacity, 0.30, 1.0) * 255), 76, 255);
+        if (string.Equals(cfg.BackdropMode, "solid", StringComparison.OrdinalIgnoreCase)) alpha = 255;
+
+        MenuCard.Background = new SolidColorBrush(Color.FromArgb(alpha, bgCol.R, bgCol.G, bgCol.B));
+        if (cfg.AccentBorder)
+            MenuCard.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
+        else
+            MenuCard.BorderBrush = new SolidColorBrush(Color.FromArgb(0x2E, 255, 255, 255));
+        MenuCard.BorderThickness = new Thickness(isFull ? 0 : (cfg.AccentBorder ? 1.5 : 1));
+
+        GlowTop.Visibility = GlowBottom.Visibility = cfg.ShowAccentGlow ? Visibility.Visible : Visibility.Collapsed;
+
+        // Eigenes Hintergrundbild
+        bool useImg = string.Equals(cfg.BackdropMode, "image", StringComparison.OrdinalIgnoreCase)
+                      && !string.IsNullOrWhiteSpace(cfg.BackgroundImage) && File.Exists(cfg.BackgroundImage);
+        if (useImg)
+        {
+            if (!string.Equals(_loadedBgImage, cfg.BackgroundImage, StringComparison.OrdinalIgnoreCase))
+            {
+                _loadedBgImage = cfg.BackgroundImage;
+                try
+                {
+                    var bi = new BitmapImage();
+                    bi.BeginInit();
+                    bi.CacheOption = BitmapCacheOption.OnLoad;
+                    bi.DecodePixelWidth = 1600;
+                    bi.UriSource = new Uri(Path.GetFullPath(cfg.BackgroundImage!), UriKind.Absolute);
+                    bi.EndInit();
+                    bi.Freeze();
+                    CustomBgImage.Source = bi;
+                }
+                catch { CustomBgImage.Source = null; }
+            }
+            CustomBgImage.Opacity = Math.Clamp(cfg.BackgroundImageOpacity, 0.1, 1.0);
+            CustomBgImage.Visibility = Visibility.Visible;
+            CustomBgScrim.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            CustomBgImage.Visibility = Visibility.Collapsed;
+            CustomBgScrim.Visibility = Visibility.Collapsed;
+        }
+
+        // ---- Module ein-/ausblenden ----
+        HeaderRow.Visibility = cfg.ShowHeader ? Visibility.Visible : Visibility.Collapsed;
+        ClockText.Visibility = cfg.ShowClock ? Visibility.Visible : Visibility.Collapsed;
+        SearchRow.Visibility = cfg.ShowSearch ? Visibility.Visible : Visibility.Collapsed;
+        PlacesBar.Visibility = cfg.ShowQuickPlaces && !isSpotlight ? Visibility.Visible : Visibility.Collapsed;
+
+        bool showRight = cfg.ShowRightPanel && !isSidebar && !isSpotlight
+                         && (cfg.ShowQuickActions || cfg.ShowSystemStats || cfg.ShowNotifications);
+        RightPanel.Visibility = showRight ? Visibility.Visible : Visibility.Collapsed;
+        RightColDef.Width = showRight ? new GridLength(isFull ? 350 : 300) : new GridLength(0);
+
+        QuickActionsCard.Visibility = cfg.ShowQuickActions ? Visibility.Visible : Visibility.Collapsed;
+        SysStatsCard.Visibility = cfg.ShowSystemStats ? Visibility.Visible : Visibility.Collapsed;
+        NotificationsCard.Visibility = cfg.ShowNotifications ? Visibility.Visible : Visibility.Collapsed;
+
+        FooterRow.Visibility = cfg.ShowFooter ? Visibility.Visible : Visibility.Collapsed;
+        UserProfilePanel.Visibility = cfg.ShowUserProfile ? Visibility.Visible : Visibility.Collapsed;
+        BtnPowerLock.Visibility = cfg.ShowPowerLock ? Visibility.Visible : Visibility.Collapsed;
+        BtnPowerSignOut.Visibility = cfg.ShowPowerSignOut ? Visibility.Visible : Visibility.Collapsed;
+        BtnPowerSleep.Visibility = cfg.ShowPowerSleep ? Visibility.Visible : Visibility.Collapsed;
+        BtnPowerRestart.Visibility = cfg.ShowPowerRestart ? Visibility.Visible : Visibility.Collapsed;
+        BtnPowerShutdown.Visibility = cfg.ShowPowerShutdown ? Visibility.Visible : Visibility.Collapsed;
+        bool anyPower = cfg.ShowPowerLock || cfg.ShowPowerSignOut || cfg.ShowPowerSleep || cfg.ShowPowerRestart || cfg.ShowPowerShutdown;
+        PowerPill.Visibility = anyPower ? Visibility.Visible : Visibility.Collapsed;
+
+        // ---- Kachelgröße & Ansicht (Kacheln vs. Liste) ----
+        bool listMode = string.Equals(cfg.AppsViewMode, "list", StringComparison.OrdinalIgnoreCase) || isSidebar || isSpotlight;
+        var tileStyleKey = (cfg.TileSize ?? "medium").ToLowerInvariant() switch
+        {
+            "small" => "TileItemSmall",
+            "large" => "TileItemLarge",
+            _ => "TileItemMedium"
+        };
+        Pinned.ItemContainerStyle = (Style)FindResource(tileStyleKey);
+        Pinned.ItemTemplate = (DataTemplate)FindResource("TileTemplate");
+        Pinned.ItemsPanel = (ItemsPanelTemplate)FindResource("WrapItems");
+
+        List.ItemContainerStyle = (Style)FindResource(listMode ? "ListRowItem" : tileStyleKey);
+        List.ItemTemplate = (DataTemplate)FindResource(listMode ? "ListRowTemplate" : "TileTemplate");
+        List.ItemsPanel = (ItemsPanelTemplate)FindResource(listMode ? "StackItems" : "WrapItems");
+        List.Visibility = cfg.ShowAllApps ? Visibility.Visible : Visibility.Collapsed;
+        SectionTitle.Visibility = cfg.ShowAllApps ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    void ApplyWindowBackdrop(LauncherSettings cfg)
+    {
+        var hwnd = Native.Handle(this);
+        bool fullAcrylic = string.Equals(cfg.LayoutMode, "fullscreen", StringComparison.OrdinalIgnoreCase)
+                           && string.Equals(cfg.BackdropMode, "acrylic", StringComparison.OrdinalIgnoreCase);
+        if (fullAcrylic)
+        {
+            var bg = Theme.TryParse(cfg.BackgroundColor, out var c) ? c : Color.FromRgb(0x14, 0x0E, 0x1E);
+            byte a = (byte)Math.Clamp(Math.Round(Math.Clamp(cfg.BackgroundOpacity, 0.3, 0.95) * 200), 60, 210);
+            uint abgr = (uint)(a << 24 | bg.B << 16 | bg.G << 8 | bg.R);
+            Native.SetAccent(hwnd, 4 /* ACCENT_ENABLE_ACRYLICBLURBEHIND */, abgr);
+        }
+        else
+        {
+            Native.SetAccent(hwnd, 0, 0);
+        }
+    }
+
+    void PlayOpenAnimation(string? style)
+    {
+        var anim = (style ?? "zoom").ToLowerInvariant();
+        Root.BeginAnimation(OpacityProperty, null);
+        Zoom.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+        Zoom.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+        Slide.BeginAnimation(TranslateTransform.XProperty, null);
+        Slide.BeginAnimation(TranslateTransform.YProperty, null);
+        Zoom.ScaleX = Zoom.ScaleY = 1;
+        Slide.X = Slide.Y = 0;
+
+        if (anim == "none")
+        {
+            Root.Opacity = 1;
+            return;
+        }
+
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        Root.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160)));
+        if (anim == "zoom")
+        {
+            var z = new DoubleAnimation(0.95, 1, TimeSpan.FromMilliseconds(220)) { EasingFunction = ease };
+            Zoom.BeginAnimation(ScaleTransform.ScaleXProperty, z);
+            Zoom.BeginAnimation(ScaleTransform.ScaleYProperty, z);
+        }
+        else if (anim == "slide-up")
+        {
+            Slide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(36, 0, TimeSpan.FromMilliseconds(230)) { EasingFunction = ease });
+        }
+        else if (anim == "slide-left")
+        {
+            Slide.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(-42, 0, TimeSpan.FromMilliseconds(230)) { EasingFunction = ease });
+        }
+    }
+
     void UpdateClock()
     {
         var now = DateTime.Now;
@@ -98,19 +308,93 @@ public partial class LauncherWindow : Window
         DateText.Text = now.ToString("dddd, d. MMMM yyyy", CultureInfo.CurrentCulture);
     }
 
+    void UpdateSysStats()
+    {
+        if (!Config.Current.Launcher.ShowSystemStats || RightPanel.Visibility != Visibility.Visible) return;
+        if (GetSystemTimes(out var idle, out var kernel, out var user))
+        {
+            long i = idle, t = kernel + user;
+            long di = i - _cpuIdle, dt = t - _cpuTotal;
+            if (_cpuTotal != 0 && dt > 0)
+            {
+                double cpu = Math.Clamp(1 - (double)di / dt, 0, 1);
+                CpuValText.Text = $"{cpu * 100:0} %";
+                CpuBar.Width = 118 * cpu;
+            }
+            _cpuIdle = i; _cpuTotal = t;
+        }
+        var mem = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf<MEMORYSTATUSEX>() };
+        if (GlobalMemoryStatusEx(ref mem) && mem.ullTotalPhys > 0)
+        {
+            double used = (mem.ullTotalPhys - mem.ullAvailPhys) / 1073741824.0;
+            double total = mem.ullTotalPhys / 1073741824.0;
+            RamValText.Text = $"{used:0.0}/{total:0} GB";
+            RamBar.Width = 118 * Math.Clamp(used / total, 0, 1);
+        }
+    }
+
+    List<DockItem> GetPinnedSource()
+    {
+        var cfg = Config.Current.Launcher;
+        if (cfg.PinnedApps == null)
+        {
+            cfg.PinnedApps = Config.Current.DockItems
+                .Select(d => new DockItem { Name = d.Name, Path = d.Path, Args = d.Args }).ToList();
+        }
+        return cfg.PinnedApps;
+    }
+
     void LoadPinned()
     {
-        Pinned.ItemsSource = Config.Current.DockItems
+        var src = GetPinnedSource();
+        Pinned.ItemsSource = src
             .Select(d => new AppEntry(d.Name, d.Path) { Icon = IconLoader.Load(Environment.ExpandEnvironmentVariables(d.Path), 48) })
             .ToList();
     }
 
+    void LoadQuickPlaces()
+    {
+        PlacesBar.Children.Clear();
+        var cfg = Config.Current.Launcher;
+        if (!cfg.ShowQuickPlaces) return;
+        cfg.QuickPlaces ??= LauncherSettings.DefaultQuickPlaces();
+        foreach (var place in cfg.QuickPlaces)
+        {
+            var b = new Button
+            {
+                Content = place.Name,
+                Style = (Style)Application.Current.FindResource("FlatButton"),
+                Padding = new Thickness(11, 5, 11, 5),
+                FontSize = 12,
+                Margin = new Thickness(0, 0, 6, 6),
+                ToolTip = place.Path
+            };
+            var captured = place;
+            b.Click += (_, _) => { HideLauncher(); Launch.Start(captured.Path, captured.Args); };
+            PlacesBar.Children.Add(b);
+        }
+    }
+
     void Filter()
     {
+        var cfg = Config.Current.Launcher;
         var q = Search.Text.Trim();
         Placeholder.Visibility = q.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         bool searching = q.Length > 0;
-        Pinned.Visibility = PinnedTitle.Visibility = searching || Pinned.Items.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        Pinned.Visibility = PinnedTitle.Visibility =
+            (!cfg.ShowPinned || searching || Pinned.Items.Count == 0) ? Visibility.Collapsed : Visibility.Visible;
+
+        // Smart-Bar: Live-Rechner, Befehle & Websuche
+        UpdateSmartBar(q, cfg);
+
+        if (!cfg.ShowAllApps && !searching)
+        {
+            List.ItemsSource = null;
+            return;
+        }
+
+        List.Visibility = Visibility.Visible;
+        SectionTitle.Visibility = Visibility.Visible;
 
         IEnumerable<AppEntry> r = _all;
         if (searching)
@@ -126,22 +410,107 @@ public partial class LauncherWindow : Window
         }
     }
 
+    void UpdateSmartBar(string q, LauncherSettings cfg)
+    {
+        _smartAction = null;
+        SmartBar.Visibility = Visibility.Collapsed;
+        if (string.IsNullOrWhiteSpace(q)) return;
+
+        // 1) Live-Rechner (z. B. "128*4" oder "(45+15)/2")
+        if (cfg.EnableCalculator && q.Length >= 3 && MathExprRx.IsMatch(q) && q.Any(c => c is '+' or '-' or '*' or '/'))
+        {
+            try
+            {
+                var expr = q.Replace(',', '.');
+                var val = new DataTable().Compute(expr, null);
+                if (val is IConvertible conv)
+                {
+                    var dec = Convert.ToDecimal(conv);
+                    string res = dec.ToString("0.######", CultureInfo.CurrentCulture);
+                    SmartBarText.Text = $"= {res}";
+                    SmartBarHint.Text = "Klicken / Enter kopiert Ergebnis";
+                    _smartAction = () =>
+                    {
+                        try { Clipboard.SetText(res); } catch { }
+                        HideLauncher();
+                    };
+                    SmartBar.Visibility = Visibility.Visible;
+                    return;
+                }
+            }
+            catch { }
+        }
+
+        // 2) Schnellbefehle
+        var lower = q.ToLowerInvariant();
+        (string Label, Action Act)? cmd = lower switch
+        {
+            "settings" or "einstellungen" => ("FancyEngine-Einstellungen öffnen", () => { HideLauncher(); App.Current.OpenSettings(); }),
+            "discord" => ("Discord-Widget ein-/ausschalten", () => { HideLauncher(); ToggleDiscordWidget(); }),
+            "rgb" => ("PC-Beleuchtung (RGB) öffnen", () => { HideLauncher(); App.Current.OpenSettings(page: "rgb"); }),
+            "lock" or "sperren" => ("PC jetzt sperren", () => { HideLauncher(); App.Current.Lock(); }),
+            "sleep" or "standby" => ("Energie sparen (Standby)", () => { HideLauncher(); WF.Application.SetSuspendState(WF.PowerState.Suspend, false, false); }),
+            "restart" or "neustart" => ("PC neu starten", () => Power("neu starten", "/r /t 0")),
+            "shutdown" or "herunterfahren" => ("PC herunterfahren", () => Power("herunterfahren", "/s /t 0")),
+            "cmd" or "terminal" => ("Terminal / Eingabeaufforderung öffnen", () => { HideLauncher(); Launch.Start("cmd.exe"); }),
+            "explorer" => ("Windows Explorer öffnen", () => { HideLauncher(); Launch.Start("explorer.exe"); }),
+            _ => null
+        };
+        if (cmd != null)
+        {
+            SmartBarText.Text = "⚡ " + cmd.Value.Label;
+            SmartBarHint.Text = "Enter / Klicken";
+            _smartAction = cmd.Value.Act;
+            SmartBar.Visibility = Visibility.Visible;
+            return;
+        }
+
+        // 3) Direkte Web-Suche (bei "g ...", "yt ..." oder wenn keine App passt)
+        if (cfg.EnableWebSearch)
+        {
+            if (lower.StartsWith("yt ") && q.Length > 3)
+            {
+                var term = q[3..].Trim();
+                SmartBarText.Text = $"▶ Auf YouTube suchen: „{term}“";
+                SmartBarHint.Text = "Im Browser öffnen";
+                _smartAction = () => { HideLauncher(); Launch.Start("https://www.youtube.com/results?search_query=" + Uri.EscapeDataString(term)); };
+                SmartBar.Visibility = Visibility.Visible;
+                return;
+            }
+            if ((lower.StartsWith("g ") && q.Length > 2) || !_all.Any(a => a.Name.Contains(q, StringComparison.CurrentCultureIgnoreCase)))
+            {
+                var term = lower.StartsWith("g ") ? q[2..].Trim() : q;
+                SmartBarText.Text = $"🌐 Im Web suchen: „{term}“";
+                SmartBarHint.Text = "Enter / Klicken";
+                _smartAction = () => { HideLauncher(); Launch.Start("https://www.google.com/search?q=" + Uri.EscapeDataString(term)); };
+                SmartBar.Visibility = Visibility.Visible;
+            }
+        }
+    }
+
+    void SmartBar_Click(object sender, MouseButtonEventArgs e) => _smartAction?.Invoke();
+
     void Search_TextChanged(object sender, TextChangedEventArgs e) => Filter();
 
     void Search_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         int count = List.Items.Count;
-        int cols = Math.Max(1, (int)(List.ActualWidth / TileWidth));
+        double tileW = Config.Current.Launcher.TileSize switch { "small" => 94, "large" => 138, _ => 116 };
+        bool listMode = string.Equals(Config.Current.Launcher.AppsViewMode, "list", StringComparison.OrdinalIgnoreCase);
+        int cols = listMode ? 1 : Math.Max(1, (int)(List.ActualWidth / tileW));
         int i = List.SelectedIndex;
         int Move(int d) => Math.Clamp(i < 0 ? 0 : i + d, 0, count - 1);
         switch (e.Key)
         {
-            case Key.Right when count > 0: Select(Move(1)); break;
-            case Key.Left when count > 0 && Search.Text.Length == 0: Select(Move(-1)); break;
+            case Key.Right when !listMode && count > 0: Select(Move(1)); break;
+            case Key.Left when !listMode && count > 0 && Search.Text.Length == 0: Select(Move(-1)); break;
             case Key.Down when count > 0: Select(i < 0 ? 0 : Move(cols)); break;
             case Key.Up when count > 0: Select(Move(-cols)); break;
             case Key.Enter:
-                if ((List.SelectedItem ?? (count > 0 ? List.Items[0] : null)) is AppEntry a) Open(a);
+                if (List.SelectedItem is AppEntry sel) Open(sel);
+                else if (_smartAction != null && count == 0) _smartAction();
+                else if (count > 0 && List.Items[0] is AppEntry first) Open(first);
+                else _smartAction?.Invoke();
                 break;
             default: return;
         }
@@ -162,7 +531,7 @@ public partial class LauncherWindow : Window
 
     void Root_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        // Klick ins Leere schließt das Startmenü
+        if (!Config.Current.Launcher.CloseOnOutsideClick) return;
         if (e.OriginalSource == Root || e.OriginalSource is System.Windows.Shapes.Ellipse) HideLauncher();
     }
 
@@ -172,11 +541,37 @@ public partial class LauncherWindow : Window
         Launch.Start(a.Target);
     }
 
+    void PinLauncher_Click(object sender, RoutedEventArgs e)
+    {
+        if (List.SelectedItem is not AppEntry a) return;
+        var list = GetPinnedSource();
+        if (!list.Any(x => string.Equals(x.Path, a.Target, StringComparison.OrdinalIgnoreCase)))
+        {
+            list.Add(new DockItem { Name = a.Name, Path = a.Target });
+            try { Config.Save(); } catch { }
+            LoadPinned();
+            Filter();
+        }
+    }
+
+    void UnpinLauncher_Click(object sender, RoutedEventArgs e)
+    {
+        if (Pinned.SelectedItem is not AppEntry a) return;
+        var list = GetPinnedSource();
+        list.RemoveAll(x => string.Equals(x.Path, a.Target, StringComparison.OrdinalIgnoreCase));
+        try { Config.Save(); } catch { }
+        LoadPinned();
+        Filter();
+    }
+
+    void PinPinnedToDock_Click(object sender, RoutedEventArgs e)
+    {
+        if (Pinned.SelectedItem is AppEntry a) App.Current.PinToDock(a.Name, a.Target);
+    }
+
     void Pin_Click(object sender, RoutedEventArgs e)
     {
         if (List.SelectedItem is AppEntry a) App.Current.PinToDock(a.Name, a.Target);
-        LoadPinned();
-        Filter();
     }
 
     void Desktop_Click(object sender, RoutedEventArgs e)
@@ -199,7 +594,7 @@ public partial class LauncherWindow : Window
 
     void Note_Click(object sender, MouseButtonEventArgs e)
     {
-        if (e.OriginalSource is DependencyObject d && FindParent<Button>(d) != null) return; // ✕ gedrückt
+        if (e.OriginalSource is DependencyObject d && FindParent<Button>(d) != null) return;
         if (sender is FrameworkElement { Tag: NoteItem n })
         {
             HideLauncher();
@@ -230,8 +625,19 @@ public partial class LauncherWindow : Window
         try { Config.Save(); } catch (Exception ex) { Config.Log(ex); }
     }
 
+    static void ToggleDiscordWidget()
+    {
+        var w = Config.Current.Widget("discord");
+        w.Enabled = !w.Enabled;
+        try { Config.Save(); } catch { }
+        App.Current.ApplySettings();
+    }
+
     void Arrange_Click(object sender, RoutedEventArgs e) { HideLauncher(); App.Current.SetEditMode(true); }
     void Wallpaper_Click(object sender, RoutedEventArgs e) { HideLauncher(); App.Current.OpenSettings(page: "wallpaper"); }
+    void Discord_Click(object sender, RoutedEventArgs e) { HideLauncher(); ToggleDiscordWidget(); }
+    void Volume_Click(object sender, RoutedEventArgs e) { HideLauncher(); App.Current.OpenSettings(page: "volume"); }
+    void StartMenuCfg_Click(object sender, RoutedEventArgs e) { HideLauncher(); App.Current.OpenSettings(page: "startmenu"); }
     void Settings_Click(object sender, RoutedEventArgs e) { HideLauncher(); App.Current.OpenSettings(); }
     void Lock_Click(object sender, RoutedEventArgs e) { HideLauncher(); App.Current.Lock(); }
     void SignOut_Click(object sender, RoutedEventArgs e) => Power("abmelden", "/l");
@@ -247,8 +653,19 @@ public partial class LauncherWindow : Window
     void Power(string what, string args)
     {
         HideLauncher();
-        if (MessageBox.Show($"Wirklich {what}? Nicht gespeicherte Arbeit geht verloren.", "FancyEngine",
+        if (!Config.Current.Launcher.ConfirmPowerActions ||
+            MessageBox.Show($"Wirklich {what}? Nicht gespeicherte Arbeit geht verloren.", "FancyEngine",
                 MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
             Launch.Run("shutdown.exe", args);
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct MEMORYSTATUSEX
+    {
+        public uint dwLength, dwMemoryLoad;
+        public ulong ullTotalPhys, ullAvailPhys, ullTotalPageFile, ullAvailPageFile, ullTotalVirtual, ullAvailVirtual, ullAvailExtendedVirtual;
+    }
+
+    [DllImport("kernel32.dll")] static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX m);
+    [DllImport("kernel32.dll")] static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
 }
