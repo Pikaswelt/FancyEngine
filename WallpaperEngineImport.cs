@@ -78,6 +78,7 @@ public sealed class WallpaperEngineConfigSnapshot
     public double? Volume { get; init; }
     public bool? PauseWhenCovered { get; init; }
     public bool? PauseOnBatterySaver { get; init; }
+    public Dictionary<string, string> WallpaperPropertiesByPath { get; init; } = new(StringComparer.OrdinalIgnoreCase);
 
     public bool HasAnySetting =>
         !string.IsNullOrEmpty(ActiveWallpaperFile) ||
@@ -279,7 +280,7 @@ public static class WallpaperEngineImporter
 
             try
             {
-                string? importedPath = await ImportSingleItemAsync(item, usePreviewOnly, ffmpegExe, steamLibraries, pct, i + 1, toProcess.Count, progress, result, ct);
+                string? importedPath = await ImportSingleItemAsync(item, usePreviewOnly, ffmpegExe, steamLibraries, configSnapshot, pct, i + 1, toProcess.Count, progress, result, ct);
                 if (string.IsNullOrEmpty(importedPath))
                 {
                     result.FailedCount++;
@@ -374,6 +375,7 @@ public static class WallpaperEngineImporter
         bool usePreviewOnly,
         string? ffmpegExe,
         List<string> steamLibraries,
+        WallpaperEngineConfigSnapshot? configSnapshot,
         double pct, int idx, int total,
         IProgress<(double Percent, string Status)>? progress,
         WallpaperEngineImportResult result,
@@ -390,15 +392,17 @@ public static class WallpaperEngineImporter
             return target;
         }
 
+        var effectivePropsJson = item.PresetPropertiesJson ?? LookupConfigPropertiesForItem(item, configSnapshot);
+
         switch (item.Kind)
         {
             case WallpaperEngineItemKind.Web:
                 progress?.Report((pct, $"Konvertiere Web-Wallpaper {idx}/{total}: {item.Title} …"));
-                return await SceneWallpaper.ImportWebAsync(item.FolderPath, item.Title, item.RelativeFile, item.PreviewPath, ct, item.Id, item.PresetPropertiesJson);
+                return await SceneWallpaper.ImportWebAsync(item.FolderPath, item.Title, item.RelativeFile, item.PreviewPath, ct, item.Id, effectivePropsJson);
 
             case WallpaperEngineItemKind.Scene:
                 progress?.Report((pct, $"Konvertiere Szene {idx}/{total}: {item.Title} …"));
-                return await SceneWallpaper.ImportSceneAsync(item.FolderPath, item.Title, item.RelativeFile, item.PreviewPath, ct, item.Id, item.PresetPropertiesJson, steamLibraries);
+                return await SceneWallpaper.ImportSceneAsync(item.FolderPath, item.Title, item.RelativeFile, item.PreviewPath, ct, item.Id, effectivePropsJson, steamLibraries);
 
             case WallpaperEngineItemKind.Application:
                 progress?.Report((pct, $"Konvertiere App-Wallpaper {idx}/{total}: {item.Title} …"));
@@ -421,21 +425,21 @@ public static class WallpaperEngineImporter
                             MediaPath = baseItem.MediaPath,
                             RelativeFile = baseItem.RelativeFile,
                             PreviewPath = item.PreviewPath ?? baseItem.PreviewPath,
-                            PresetPropertiesJson = item.PresetPropertiesJson,
+                            PresetPropertiesJson = effectivePropsJson,
                             Kind = baseItem.Kind,
                             SourceLabel = item.SourceLabel,
                             FileSizeBytes = baseItem.FileSizeBytes
                         };
-                        return await ImportSingleItemAsync(mergedItem, false, ffmpegExe, steamLibraries, pct, idx, total, progress, result, ct);
+                        return await ImportSingleItemAsync(mergedItem, false, ffmpegExe, steamLibraries, configSnapshot, pct, idx, total, progress, result, ct);
                     }
                 }
                 // Fallback falls Basisprojekt nicht lokal installiert: Szene/Preview aus dem Preset-Ordner
                 if (File.Exists(Path.Combine(item.FolderPath, "scene.json")) ||
                     Directory.EnumerateFiles(item.FolderPath, "*.pkg").Any() ||
                     Directory.EnumerateFiles(item.FolderPath, "*.mpkg").Any())
-                    return await SceneWallpaper.ImportSceneAsync(item.FolderPath, item.Title, item.RelativeFile, item.PreviewPath, ct, item.Id, item.PresetPropertiesJson, steamLibraries);
+                    return await SceneWallpaper.ImportSceneAsync(item.FolderPath, item.Title, item.RelativeFile, item.PreviewPath, ct, item.Id, effectivePropsJson, steamLibraries);
                 if (!string.IsNullOrEmpty(item.PreviewPath) && File.Exists(item.PreviewPath))
-                    return await ImportSingleItemAsync(item, true, ffmpegExe, steamLibraries, pct, idx, total, progress, result, ct);
+                    return await ImportSingleItemAsync(item, true, ffmpegExe, steamLibraries, configSnapshot, pct, idx, total, progress, result, ct);
                 return null;
             }
 
@@ -501,7 +505,7 @@ public static class WallpaperEngineImporter
 
             default:
                 if (!string.IsNullOrEmpty(item.PreviewPath) && File.Exists(item.PreviewPath))
-                    return await ImportSingleItemAsync(item, true, ffmpegExe, steamLibraries, pct, idx, total, progress, result, ct);
+                    return await ImportSingleItemAsync(item, true, ffmpegExe, steamLibraries, configSnapshot, pct, idx, total, progress, result, ct);
                 return null;
         }
     }
@@ -722,12 +726,14 @@ public static class WallpaperEngineImporter
             if (type == "preset" || root.TryGetProperty("preset", out _))
             {
                 kind = WallpaperEngineItemKind.Preset;
-                presetBaseRef = GetString(root, "file") ?? GetStringOrNumber(root, "workshopid");
+                presetBaseRef = GetString(root, "file") ?? GetStringOrNumber(root, "dependency") ?? GetStringOrNumber(root, "workshopid");
                 if (root.TryGetProperty("preset", out var pObj) && pObj.ValueKind == JsonValueKind.Object)
                 {
-                    presetBaseRef ??= GetString(pObj, "file") ?? GetStringOrNumber(pObj, "workshopid");
+                    presetBaseRef ??= GetString(pObj, "file") ?? GetStringOrNumber(pObj, "dependency") ?? GetStringOrNumber(pObj, "workshopid");
                     if (pObj.TryGetProperty("properties", out var pp) && pp.ValueKind == JsonValueKind.Object)
                         presetPropsJson = pp.GetRawText();
+                    else if (presetPropsJson == null)
+                        presetPropsJson = pObj.GetRawText();
                 }
                 if (presetPropsJson == null && root.TryGetProperty("general", out var g) && g.TryGetProperty("properties", out var gp) && gp.ValueKind == JsonValueKind.Object)
                     presetPropsJson = gp.GetRawText();
@@ -933,6 +939,47 @@ public static class WallpaperEngineImporter
                 }
             }
 
+            var wpPropsByPath = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+            void CollectWProperties(JsonElement wpRoot)
+            {
+                if (wpRoot.ValueKind != JsonValueKind.Object) return;
+                foreach (var entry in wpRoot.EnumerateObject())
+                {
+                    if (entry.Value.ValueKind != JsonValueKind.Object) continue;
+                    var normKey = NormalizePath(entry.Name);
+                    if (string.IsNullOrEmpty(normKey)) continue;
+                    // WE speichert pro Monitor ("Monitor0": { ... }) oder direkt { "prop": val }
+                    JsonElement propsObj = entry.Value;
+                    if (propsObj.TryGetProperty("properties", out var innerProps) && innerProps.ValueKind == JsonValueKind.Object)
+                        propsObj = innerProps;
+                    else
+                    {
+                        foreach (var sub in propsObj.EnumerateObject())
+                        {
+                            if (sub.Name.StartsWith("Monitor", StringComparison.OrdinalIgnoreCase) && sub.Value.ValueKind == JsonValueKind.Object)
+                            {
+                                propsObj = sub.Value;
+                                break;
+                            }
+                        }
+                    }
+                    if (propsObj.ValueKind == JsonValueKind.Object)
+                    {
+                        wpPropsByPath[normKey] = propsObj.GetRawText();
+                        var dirKey = Path.GetDirectoryName(normKey);
+                        if (!string.IsNullOrEmpty(dirKey))
+                            wpPropsByPath.TryAdd(dirKey, propsObj.GetRawText());
+                    }
+                }
+            }
+
+            if (userNode.Value.TryGetProperty("wproperties", out var topWp))
+                CollectWProperties(topWp);
+            if (userNode.Value.TryGetProperty("general", out var genWp) && genWp.ValueKind == JsonValueKind.Object &&
+                genWp.TryGetProperty("wproperties", out var nestedWp))
+                CollectWProperties(nestedWp);
+
             return new WallpaperEngineConfigSnapshot
             {
                 ConfigPath = configPath,
@@ -940,7 +987,8 @@ public static class WallpaperEngineImporter
                 Muted = muted,
                 Volume = volume,
                 PauseWhenCovered = pauseCovered,
-                PauseOnBatterySaver = pauseBattery
+                PauseOnBatterySaver = pauseBattery,
+                WallpaperPropertiesByPath = wpPropsByPath
             };
         }
         catch (Exception ex)
@@ -948,6 +996,18 @@ public static class WallpaperEngineImporter
             Config.Log(ex);
             return null;
         }
+    }
+
+    static string? LookupConfigPropertiesForItem(WallpaperEngineItem item, WallpaperEngineConfigSnapshot? cfg)
+    {
+        if (cfg == null || cfg.WallpaperPropertiesByPath.Count == 0) return null;
+        var normProj = NormalizePath(Path.Combine(item.FolderPath, "project.json"));
+        if (normProj != null && cfg.WallpaperPropertiesByPath.TryGetValue(normProj, out var p1)) return p1;
+        var normMedia = NormalizePath(item.MediaPath);
+        if (normMedia != null && cfg.WallpaperPropertiesByPath.TryGetValue(normMedia, out var p2)) return p2;
+        var normFolder = NormalizePath(item.FolderPath)?.TrimEnd('\\');
+        if (normFolder != null && cfg.WallpaperPropertiesByPath.TryGetValue(normFolder, out var p3)) return p3;
+        return null;
     }
 
     // ---------- Existing Lookup ----------

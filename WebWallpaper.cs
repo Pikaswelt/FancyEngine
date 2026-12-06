@@ -12,6 +12,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
+using Windows.Media.Control;
 
 namespace FancyEngine;
 
@@ -53,6 +54,7 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
     bool _suspended;
     bool _audioSubscribedByPage;
     bool _audioStartedByMe;
+    bool _mediaSubscribedByPage;
     bool _bridgeBusy;
     int _lastCursorX = int.MinValue, _lastCursorY = int.MinValue;
     string? _pendingTarget;
@@ -60,6 +62,11 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
     double _volume = 0.65;
     string? _loadedTarget;
     DateTime _loadedWriteUtc;
+    GlobalSystemMediaTransportControlsSessionManager? _mediaMgr;
+    GlobalSystemMediaTransportControlsSession? _mediaSession;
+    string _lastMediaTrackKey = "";
+    int _lastMediaState = -1;
+    DateTime _lastTimelinePushUtc = DateTime.MinValue;
 
     static float[] BuildHann(int n)
     {
@@ -109,6 +116,7 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
             }
             DesktopLayer.CoveredChanged -= OnCovered;
             Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPower;
+            DetachMediaBridge();
             DesktopLayer.Detach(this);
             try { _web.Dispose(); } catch { }
         };
@@ -142,7 +150,8 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
             {
                 try
                 {
-                    if (e.TryGetWebMessageAsString() == "fe:audio-register")
+                    var msg = e.TryGetWebMessageAsString();
+                    if (msg == "fe:audio-register")
                     {
                         _audioSubscribedByPage = true;
                         if (!DesktopLayer.Covered)
@@ -151,11 +160,16 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
                             _audioStartedByMe = true;
                         }
                     }
+                    else if (msg == "fe:media-register")
+                    {
+                        _mediaSubscribedByPage = true;
+                        _ = EnsureMediaBridgeAsync();
+                    }
                 }
                 catch { }
             };
 
-            // Vollständige Wallpaper-Engine-Kompatibilitäts-Bridge (Audio-Spektrum, Maus-Parallax, Properties, Volume, Pause)
+            // Vollständige Wallpaper-Engine-Kompatibilitäts-Bridge (Audio-Spektrum, Media-SMTC, Maus-Parallax, Properties, Volume, Pause)
             string initMuted = _muted ? "true" : "false";
             string initVol = _volume.ToString("0.###", CultureInfo.InvariantCulture);
             await core.AddScriptToExecuteOnDocumentCreatedAsync($$"""
@@ -163,6 +177,37 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
                 window.__feMuted = {{initMuted}};
                 window.__feCursor = { nx: 0.5, ny: 0.5, x: 960, y: 540 };
                 window.__feAudioCbs = [];
+                window.__feMediaStatusCbs = [];
+                window.__feMediaPropsCbs = [];
+                window.__feMediaPlaybackCbs = [];
+                window.__feMediaTimelineCbs = [];
+                window.__feMediaThumbCbs = [];
+                window.__fePendingGeneralProps = null;
+                window.__fePendingUserProps = null;
+                window.__fePropsDelivered = false;
+                window.PLAYBACK_STOPPED = 0;
+                window.PLAYBACK_PLAYING = 1;
+                window.PLAYBACK_PAUSED = 2;
+                window.__feDeliverProps = function(gen, user) {
+                  if (gen) window.__fePendingGeneralProps = gen;
+                  if (user) window.__fePendingUserProps = user;
+                  const l = window.wallpaperPropertyListener;
+                  if (!l) return false;
+                  try { if (window.__fePendingGeneralProps && l.applyGeneralProperties) l.applyGeneralProperties(window.__fePendingGeneralProps); } catch (e) {}
+                  try { if (window.__fePendingUserProps && l.applyUserProperties) l.applyUserProperties(window.__fePendingUserProps); } catch (e) {}
+                  window.__fePropsDelivered = true;
+                  return true;
+                };
+                (function watchPropListener() {
+                  let tries = 0;
+                  const iv = setInterval(() => {
+                    tries++;
+                    if (window.wallpaperPropertyListener && !window.__fePropsDelivered && (window.__fePendingGeneralProps || window.__fePendingUserProps)) {
+                      window.__feDeliverProps();
+                    }
+                    if (window.__fePropsDelivered || tries > 40) clearInterval(iv);
+                  }, 150);
+                })();
                 window.__feApplyVolume = function(muted, vol) {
                   window.__feMuted = !!muted;
                   window.__feVolume = Math.max(0, Math.min(1, Number(vol) || 0));
@@ -206,11 +251,33 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
                     try { cb(arr); } catch (e) {}
                   }
                 };
+                window.__fePushMedia = function(kind, payload) {
+                  const list = kind === 'status' ? window.__feMediaStatusCbs
+                    : kind === 'props' ? window.__feMediaPropsCbs
+                    : kind === 'playback' ? window.__feMediaPlaybackCbs
+                    : kind === 'timeline' ? window.__feMediaTimelineCbs
+                    : window.__feMediaThumbCbs;
+                  for (const cb of list) { try { cb(payload); } catch (e) {} }
+                };
                 window.wallpaperRegisterAudioListener = function(cb) {
                   if (typeof cb === 'function') {
                     window.__feAudioCbs.push(cb);
                     try { window.chrome && window.chrome.webview && window.chrome.webview.postMessage('fe:audio-register'); } catch (e) {}
                   }
+                };
+                function regMedia(arr, cb) {
+                  if (typeof cb === 'function') {
+                    arr.push(cb);
+                    try { window.chrome && window.chrome.webview && window.chrome.webview.postMessage('fe:media-register'); } catch (e) {}
+                  }
+                }
+                window.wallpaperRegisterMediaStatusListener = cb => regMedia(window.__feMediaStatusCbs, cb);
+                window.wallpaperRegisterMediaPropertiesListener = cb => regMedia(window.__feMediaPropsCbs, cb);
+                window.wallpaperRegisterMediaPlaybackListener = cb => regMedia(window.__feMediaPlaybackCbs, cb);
+                window.wallpaperRegisterMediaTimelineListener = cb => regMedia(window.__feMediaTimelineCbs, cb);
+                window.wallpaperRegisterMediaThumbnailListener = cb => regMedia(window.__feMediaThumbCbs, cb);
+                window.wallpaperRequestRandomFileForProperty = function(prop, cb) {
+                  if (typeof cb === 'function') try { cb(prop, ''); } catch (e) {}
                 };
                 """);
 
@@ -289,6 +356,9 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
         _loadedTarget = target;
         _loadedWriteUtc = File.Exists(target) ? File.GetLastWriteTimeUtc(target) : DateTime.MinValue;
         _audioSubscribedByPage = false;
+        _mediaSubscribedByPage = false;
+        _lastMediaTrackKey = "";
+        _lastMediaState = -1;
         var core = _web.CoreWebView2;
         core.IsMuted = _muted;
 
@@ -368,8 +438,18 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
         catch (Exception ex) { Config.Log(ex); }
     }
 
-    static string EscapeRelativeUrlPath(string rel) =>
-        string.Join("/", rel.Split('/', StringSplitOptions.RemoveEmptyEntries).Select(Uri.EscapeDataString));
+    static string EscapeRelativeUrlPath(string rel)
+    {
+        string pathPart = rel;
+        string suffix = "";
+        int qIdx = rel.IndexOfAny(['?', '#']);
+        if (qIdx >= 0)
+        {
+            pathPart = rel[..qIdx];
+            suffix = rel[qIdx..];
+        }
+        return string.Join("/", pathPart.Split('/', StringSplitOptions.RemoveEmptyEntries).Select(Uri.EscapeDataString)) + suffix;
+    }
 
     async Task PushLiveBridgeAsync()
     {
@@ -407,9 +487,199 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
 
             if (sb.Length > 0)
                 await _web.CoreWebView2.ExecuteScriptAsync(sb.ToString());
+
+            // 3) Media-Timeline jede Sekunde aktualisieren, wenn Seite Media-Listener nutzt
+            if (_mediaSubscribedByPage && _mediaSession != null && (DateTime.UtcNow - _lastTimelinePushUtc).TotalMilliseconds >= 1000)
+            {
+                _lastTimelinePushUtc = DateTime.UtcNow;
+                await PushMediaTimelineAsync();
+            }
         }
         catch { }
         finally { _bridgeBusy = false; }
+    }
+
+    // ---------- Wallpaper Engine Media Integration (Windows SMTC) ----------
+    async Task EnsureMediaBridgeAsync()
+    {
+        try
+        {
+            if (_mediaMgr == null)
+            {
+                _mediaMgr = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
+                _mediaMgr.SessionsChanged += OnMediaSessionsChanged;
+                _mediaMgr.CurrentSessionChanged += OnMediaCurrentSessionChanged;
+            }
+            await PushMediaEventAsync("status", new { enabled = true });
+            PickMediaSession();
+        }
+        catch
+        {
+            await PushMediaEventAsync("status", new { enabled = false });
+        }
+    }
+
+    void OnMediaSessionsChanged(GlobalSystemMediaTransportControlsSessionManager sender, SessionsChangedEventArgs args) =>
+        Dispatcher.BeginInvoke(PickMediaSession);
+
+    void OnMediaCurrentSessionChanged(GlobalSystemMediaTransportControlsSessionManager sender, CurrentSessionChangedEventArgs args) =>
+        Dispatcher.BeginInvoke(PickMediaSession);
+
+    void PickMediaSession()
+    {
+        if (_mediaMgr == null || !_mediaSubscribedByPage) return;
+        var pick = _mediaMgr.GetCurrentSession() ?? _mediaMgr.GetSessions().FirstOrDefault();
+        if (pick?.SourceAppUserModelId != _mediaSession?.SourceAppUserModelId)
+        {
+            if (_mediaSession != null)
+            {
+                _mediaSession.MediaPropertiesChanged -= OnMediaPropsChanged;
+                _mediaSession.PlaybackInfoChanged -= OnMediaPlaybackChanged;
+                _mediaSession.TimelinePropertiesChanged -= OnMediaTimelineChanged;
+            }
+            _mediaSession = pick;
+            _lastMediaTrackKey = "";
+            _lastMediaState = -1;
+            if (_mediaSession != null)
+            {
+                _mediaSession.MediaPropertiesChanged += OnMediaPropsChanged;
+                _mediaSession.PlaybackInfoChanged += OnMediaPlaybackChanged;
+                _mediaSession.TimelinePropertiesChanged += OnMediaTimelineChanged;
+            }
+        }
+        _ = PushFullMediaStateAsync();
+    }
+
+    void OnMediaPropsChanged(GlobalSystemMediaTransportControlsSession s, MediaPropertiesChangedEventArgs e) =>
+        Dispatcher.BeginInvoke(() => _ = PushFullMediaStateAsync());
+
+    void OnMediaPlaybackChanged(GlobalSystemMediaTransportControlsSession s, PlaybackInfoChangedEventArgs e) =>
+        Dispatcher.BeginInvoke(() => _ = PushMediaPlaybackAsync());
+
+    void OnMediaTimelineChanged(GlobalSystemMediaTransportControlsSession s, TimelinePropertiesChangedEventArgs e) =>
+        Dispatcher.BeginInvoke(() => _ = PushMediaTimelineAsync());
+
+    async Task PushFullMediaStateAsync()
+    {
+        if (!_mediaSubscribedByPage || !_ready || _web.CoreWebView2 == null) return;
+        var s = _mediaSession;
+        if (s == null)
+        {
+            await PushMediaEventAsync("playback", new { state = 0 });
+            return;
+        }
+        try
+        {
+            var p = await s.TryGetMediaPropertiesAsync();
+            if (p != null)
+            {
+                string key = $"{p.Title}|{p.Artist}|{p.AlbumTitle}";
+                if (key != _lastMediaTrackKey)
+                {
+                    _lastMediaTrackKey = key;
+                    await PushMediaEventAsync("props", new
+                    {
+                        title = p.Title ?? "",
+                        artist = p.Artist ?? "",
+                        subTitle = p.Subtitle ?? "",
+                        albumTitle = p.AlbumTitle ?? "",
+                        albumArtist = p.AlbumArtist ?? "",
+                        genres = p.Genres != null ? string.Join(", ", p.Genres) : "",
+                        contentType = "music"
+                    });
+                    if (p.Thumbnail != null)
+                    {
+                        try
+                        {
+                            using var stream = await p.Thumbnail.OpenReadAsync();
+                            using var netStream = stream.AsStreamForRead();
+                            using var ms = new MemoryStream();
+                            await netStream.CopyToAsync(ms);
+                            var b64 = Convert.ToBase64String(ms.ToArray());
+                            var mime = string.IsNullOrWhiteSpace(stream.ContentType) ? "image/png" : stream.ContentType;
+                            await PushMediaEventAsync("thumb", new
+                            {
+                                thumbnail = $"data:{mime};base64,{b64}",
+                                primaryColor = "#ffffff",
+                                secondaryColor = "#cccccc",
+                                tertiaryColor = "#888888",
+                                textColor = "#ffffff",
+                                highContrastColor = "#ffffff"
+                            });
+                        }
+                        catch { }
+                    }
+                }
+            }
+            await PushMediaPlaybackAsync();
+            await PushMediaTimelineAsync();
+        }
+        catch { }
+    }
+
+    async Task PushMediaPlaybackAsync()
+    {
+        var s = _mediaSession;
+        if (s == null || !_mediaSubscribedByPage) return;
+        try
+        {
+            var st = s.GetPlaybackInfo()?.PlaybackStatus;
+            int code = st == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing ? 1
+                : (st == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Paused ? 2 : 0);
+            if (code != _lastMediaState)
+            {
+                _lastMediaState = code;
+                await PushMediaEventAsync("playback", new { state = code });
+            }
+        }
+        catch { }
+    }
+
+    async Task PushMediaTimelineAsync()
+    {
+        var s = _mediaSession;
+        if (s == null || !_mediaSubscribedByPage) return;
+        try
+        {
+            var tl = s.GetTimelineProperties();
+            if (tl == null) return;
+            double dur = Math.Max(0, (tl.EndTime - tl.StartTime).TotalSeconds);
+            double pos = Math.Clamp((tl.Position - tl.StartTime).TotalSeconds, 0, Math.Max(0, dur));
+            await PushMediaEventAsync("timeline", new { position = pos, duration = dur });
+        }
+        catch { }
+    }
+
+    async Task PushMediaEventAsync(string kind, object payload)
+    {
+        if (!_ready || _suspended || _web.CoreWebView2 == null) return;
+        try
+        {
+            var json = JsonSerializer.Serialize(payload);
+            await _web.CoreWebView2.ExecuteScriptAsync($"window.__fePushMedia&&window.__fePushMedia({JsonSerializer.Serialize(kind)},{json});");
+        }
+        catch { }
+    }
+
+    void DetachMediaBridge()
+    {
+        try
+        {
+            if (_mediaSession != null)
+            {
+                _mediaSession.MediaPropertiesChanged -= OnMediaPropsChanged;
+                _mediaSession.PlaybackInfoChanged -= OnMediaPlaybackChanged;
+                _mediaSession.TimelinePropertiesChanged -= OnMediaTimelineChanged;
+                _mediaSession = null;
+            }
+            if (_mediaMgr != null)
+            {
+                _mediaMgr.SessionsChanged -= OnMediaSessionsChanged;
+                _mediaMgr.CurrentSessionChanged -= OnMediaCurrentSessionChanged;
+                _mediaMgr = null;
+            }
+        }
+        catch { }
     }
 
     float[] Compute128BandSpectrum()
@@ -461,18 +731,23 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
         if (!_ready || _web.CoreWebView2 == null || string.IsNullOrWhiteSpace(target)) return;
         try
         {
-            await _web.CoreWebView2.ExecuteScriptAsync(
-                "try { if (window.wallpaperPropertyListener && window.wallpaperPropertyListener.applyGeneralProperties) window.wallpaperPropertyListener.applyGeneralProperties({ fps: 60 }); } catch(e) {}");
+            var lang = CultureInfo.CurrentUICulture.Name.ToLowerInvariant();
+            var genJson = JsonSerializer.Serialize(new { fps = 60, language = lang });
 
             var dir = Directory.Exists(target) ? target : Path.GetDirectoryName(target);
-            if (string.IsNullOrEmpty(dir)) return;
+            if (string.IsNullOrEmpty(dir))
+            {
+                await _web.CoreWebView2.ExecuteScriptAsync($"window.__feDeliverProps&&window.__feDeliverProps({genJson},null);");
+                return;
+            }
 
+            var parseOpts = new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true };
             var merged = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
 
             var proj = Path.Combine(dir, "project.json");
             if (File.Exists(proj))
             {
-                using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(proj));
+                using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(proj), parseOpts);
                 if (doc.RootElement.TryGetProperty("general", out var gen) &&
                     gen.TryGetProperty("properties", out var props) &&
                     props.ValueKind == JsonValueKind.Object)
@@ -482,24 +757,30 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
                 }
             }
 
-            // Preset- / Benutzer-Überschreibungen aus fancy.wallpaper.json anwenden
+            // Preset- / Benutzer-Überschreibungen aus fancy.wallpaper.json anwenden (immer im { value: ... } WE-Format)
             var mf = TryReadManifest(target);
             if (!string.IsNullOrWhiteSpace(mf?.UserPropertiesJson))
             {
-                using var udoc = JsonDocument.Parse(mf.UserPropertiesJson);
+                using var udoc = JsonDocument.Parse(mf.UserPropertiesJson, parseOpts);
                 if (udoc.RootElement.ValueKind == JsonValueKind.Object)
                 {
                     foreach (var p in udoc.RootElement.EnumerateObject())
-                        merged[p.Name] = p.Value.Clone();
+                    {
+                        if (p.Value.ValueKind == JsonValueKind.Object && p.Value.TryGetProperty("value", out _))
+                        {
+                            merged[p.Name] = p.Value.Clone();
+                        }
+                        else
+                        {
+                            using var wrapped = JsonDocument.Parse($"{{\"value\":{p.Value.GetRawText()}}}");
+                            merged[p.Name] = wrapped.RootElement.Clone();
+                        }
+                    }
                 }
             }
 
-            if (merged.Count > 0)
-            {
-                var propsJson = JsonSerializer.Serialize(merged);
-                await _web.CoreWebView2.ExecuteScriptAsync(
-                    $"try {{ if (window.wallpaperPropertyListener && window.wallpaperPropertyListener.applyUserProperties) window.wallpaperPropertyListener.applyUserProperties({propsJson}); }} catch(e) {{}}");
-            }
+            var propsJson = merged.Count > 0 ? JsonSerializer.Serialize(merged) : "null";
+            await _web.CoreWebView2.ExecuteScriptAsync($"window.__feDeliverProps&&window.__feDeliverProps({genJson},{propsJson});");
         }
         catch { }
     }
