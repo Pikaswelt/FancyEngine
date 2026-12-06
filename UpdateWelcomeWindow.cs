@@ -308,7 +308,7 @@ public sealed class UpdateWelcomeWindow : Window
 
         var weBtn = new Button
         {
-            Style = (Style)Application.Current.FindResource("SecondaryButton"),
+            Style = (Style)Application.Current.FindResource("FlatButton"),
             Content = "Wallpaper Engine 1-Klick-Import öffnen →",
             HorizontalAlignment = HorizontalAlignment.Left,
             Margin = new Thickness(0, 8, 0, 0),
@@ -320,7 +320,7 @@ public sealed class UpdateWelcomeWindow : Window
 
         var customBtn = new Button
         {
-            Style = (Style)Application.Current.FindResource("SecondaryButton"),
+            Style = (Style)Application.Current.FindResource("FlatButton"),
             Content = "Eigenes Bild wählen …",
             Margin = new Thickness(0, 0, 10, 0),
             Padding = new Thickness(14, 10, 14, 10)
@@ -340,7 +340,7 @@ public sealed class UpdateWelcomeWindow : Window
 
         var skipBtn = new Button
         {
-            Style = (Style)Application.Current.FindResource("SecondaryButton"),
+            Style = (Style)Application.Current.FindResource("FlatButton"),
             Content = "Schlichtes Dunkel",
             Margin = new Thickness(0, 0, 10, 0),
             Padding = new Thickness(14, 10, 14, 10)

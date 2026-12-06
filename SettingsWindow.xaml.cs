@@ -364,8 +364,8 @@ public partial class SettingsWindow : Window
             {
                 Margin = new Thickness(6), Padding = new Thickness(18, 16, 18, 16), CornerRadius = new CornerRadius(14),
                 Cursor = Cursors.Hand,
-                Background = (Brush)FindResource("CardBrush"),
-                BorderBrush = (Brush)FindResource("CardBorderBrush"),
+                Background = (Brush)FindResource("CardGlassBrush"),
+                BorderBrush = (Brush)FindResource("CardEdgeBrush"),
                 BorderThickness = new Thickness(1),
                 Child = stack
             };

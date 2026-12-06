@@ -143,11 +143,11 @@
 
           <!-- Aktionsbuttons -->
           <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,22,0,0">
-            <Button x:Name="WeSyncCancelBtn" Style="{StaticResource SecondaryButton}" Content="Abbrechen"
+            <Button x:Name="WeSyncCancelBtn" Style="{StaticResource FlatButton}" Content="Abbrechen"
                     Padding="18,10" Click="WeSyncCancel_Click"/>
             <Button x:Name="WeSyncGalleryBtn" Style="{StaticResource AccentButton}" Content="Zur Hintergrund-Galerie"
                     Padding="18,10" Margin="0,0,10,0" Visibility="Collapsed" Click="WeSyncGallery_Click"/>
-            <Button x:Name="WeSyncCloseBtn" Style="{StaticResource SecondaryButton}" Content="Schließen"
+            <Button x:Name="WeSyncCloseBtn" Style="{StaticResource FlatButton}" Content="Schließen"
                     Padding="18,10" Visibility="Collapsed" Click="WeSyncClose_Click"/>
           </StackPanel>
         </StackPanel>
