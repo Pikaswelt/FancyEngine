@@ -580,14 +580,20 @@ public partial class App : Application
     public void OpenSettings(string? page = null)
     {
         if (IsLocked) return;
+        bool wasMinimized = false;
         if (_settings == null)
         {
             _settings = new SettingsWindow();
             _settings.Closed += (_, _) => { _settings = null; Dispatcher.BeginInvoke(Native.TrimMemory, DispatcherPriority.ApplicationIdle); };
             _settings.Show();
         }
+        else if (_settings.WindowState == WindowState.Minimized)
+        {
+            _settings.WindowState = WindowState.Normal;
+            wasMinimized = true;
+        }
         if (page != null) _settings.ShowPage(page);
-        if (_settings.WindowState == WindowState.Minimized) _settings.WindowState = WindowState.Normal;
+        if (wasMinimized) _settings.PlaySlideIn();
         Native.ForceForeground(_settings);
     }
 

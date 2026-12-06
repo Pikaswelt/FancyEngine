@@ -81,6 +81,47 @@ public partial class SettingsWindow : Window
         ShowPage("home");
         SyncEditMode();
         ApplyAppBackdrop();
+        Loaded += (_, _) => PlaySlideIn();
+    }
+
+    /// <summary>Slidet das Einstellungsfenster sanft von der linken Bildschirmseite in die Mitte.</summary>
+    public void PlaySlideIn()
+    {
+        var wa = SystemParameters.WorkArea;
+        double w = ActualWidth > 100 ? ActualWidth : Width;
+        double h = ActualHeight > 100 ? ActualHeight : Height;
+        double centerX = wa.Left + Math.Max(0, (wa.Width - w) / 2);
+        double centerY = wa.Top + Math.Max(0, (wa.Height - h) / 2);
+        double startX = wa.Left - Math.Min(w * 0.42, 360);
+
+        BeginAnimation(LeftProperty, null);
+        BeginAnimation(OpacityProperty, null);
+        Top = centerY;
+        Left = startX;
+        Opacity = 0;
+
+        var slideAnim = new System.Windows.Media.Animation.DoubleAnimation(startX, centerX, TimeSpan.FromMilliseconds(360))
+        {
+            EasingFunction = new System.Windows.Media.Animation.QuarticEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut }
+        };
+        slideAnim.Completed += (_, _) =>
+        {
+            BeginAnimation(LeftProperty, null);
+            Left = centerX;
+        };
+
+        var fadeAnim = new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(240))
+        {
+            EasingFunction = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut }
+        };
+        fadeAnim.Completed += (_, _) =>
+        {
+            BeginAnimation(OpacityProperty, null);
+            Opacity = 1;
+        };
+
+        BeginAnimation(LeftProperty, slideAnim);
+        BeginAnimation(OpacityProperty, fadeAnim);
     }
 
     public void ApplyAppBackdrop()
@@ -762,6 +803,112 @@ public partial class SettingsWindow : Window
             rows.Add(g);
         }
         p.Children.Add(Card(rows.ToArray()));
+
+        // ---- Website als Desktop-App hinzufügen ----
+        p.Children.Add(Section("Website als App hinzufügen"));
+        var webUrlBox = new TextBox { VerticalAlignment = VerticalAlignment.Center };
+        var webUrlHint = new TextBlock
+        {
+            Text = "Website-URL eingeben (z. B. youtube.com oder https://twitch.tv)",
+            Foreground = Subtle, FontSize = 13, IsHitTestVisible = false,
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 12, 0)
+        };
+        webUrlBox.TextChanged += (_, _) => webUrlHint.Visibility = string.IsNullOrEmpty(webUrlBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+        var webUrlWrap = new Grid { Children = { webUrlBox, webUrlHint } };
+
+        var webNameBox = new TextBox { Width = 170, VerticalAlignment = VerticalAlignment.Center };
+        var webNameHint = new TextBlock
+        {
+            Text = "Name (optional)",
+            Foreground = Subtle, FontSize = 13, IsHitTestVisible = false,
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 8, 0)
+        };
+        webNameBox.TextChanged += (_, _) => webNameHint.Visibility = string.IsNullOrEmpty(webNameBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+        var webNameWrap = new Grid { Margin = new Thickness(8, 0, 8, 0), Children = { webNameBox, webNameHint } };
+
+        var webMsg = new TextBlock { FontSize = 12, Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x6B)), Margin = new Thickness(2, 6, 0, 0), Visibility = Visibility.Collapsed };
+
+        void AddWebsiteShortcut(string rawUrl, string? customName = null)
+        {
+            var u = (rawUrl ?? "").Trim();
+            if (string.IsNullOrWhiteSpace(u))
+            {
+                webMsg.Text = "Bitte zuerst eine Website-URL eingeben (z. B. youtube.com).";
+                webMsg.Visibility = Visibility.Visible;
+                return;
+            }
+            if (!u.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !u.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                u = "https://" + u;
+            if (!Uri.TryCreate(u, UriKind.Absolute, out var uri) || string.IsNullOrWhiteSpace(uri.Host) || !uri.Host.Contains('.'))
+            {
+                webMsg.Text = "Bitte eine gültige Website-Adresse eingeben (z. B. https://youtube.com).";
+                webMsg.Visibility = Visibility.Visible;
+                return;
+            }
+
+            var label = (customName ?? "").Trim();
+            if (string.IsNullOrEmpty(label))
+            {
+                var host = uri.Host.StartsWith("www.", StringComparison.OrdinalIgnoreCase) ? uri.Host[4..] : uri.Host;
+                var dot = host.IndexOf('.');
+                var stem = dot > 0 ? host[..dot] : host;
+                label = stem.Length > 0 ? char.ToUpper(stem[0]) + stem[1..] : host;
+            }
+
+            webMsg.Visibility = Visibility.Collapsed;
+            App.Current.AddDesktopApp(label, uri.ToString());
+        }
+
+        var addWebBtn = Btn("Auf Desktop legen", () => AddWebsiteShortcut(webUrlBox.Text, webNameBox.Text), accent: true);
+        webUrlBox.KeyDown += (_, e) => { if (e.Key == Key.Enter) AddWebsiteShortcut(webUrlBox.Text, webNameBox.Text); };
+        webNameBox.KeyDown += (_, e) => { if (e.Key == Key.Enter) AddWebsiteShortcut(webUrlBox.Text, webNameBox.Text); };
+
+        var webInputRow = new Grid { Margin = new Thickness(0, 6, 0, 10) };
+        webInputRow.ColumnDefinitions.Add(new ColumnDefinition());
+        webInputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        webInputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        webInputRow.Children.Add(webUrlWrap);
+        Grid.SetColumn(webNameWrap, 1);
+        webInputRow.Children.Add(webNameWrap);
+        Grid.SetColumn(addWebBtn, 2);
+        webInputRow.Children.Add(addWebBtn);
+
+        var quickSites = new WrapPanel { Margin = new Thickness(0, 2, 0, 4) };
+        foreach (var (sName, sUrl) in new (string, string)[]
+                 {
+                     ("YouTube", "https://www.youtube.com"),
+                     ("Twitch", "https://www.twitch.tv"),
+                     ("ChatGPT", "https://chatgpt.com"),
+                     ("GitHub", "https://github.com"),
+                     ("Netflix", "https://www.netflix.com"),
+                     ("Discord Web", "https://discord.com/app"),
+                     ("Spotify Web", "https://open.spotify.com"),
+                 })
+        {
+            var siteChip = new Border
+            {
+                CornerRadius = new CornerRadius(9), Padding = new Thickness(10, 5, 10, 5), Margin = new Thickness(0, 0, 8, 8),
+                Cursor = Cursors.Hand, Background = new SolidColorBrush(Color.FromArgb(0x16, 255, 255, 255)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(0x22, 255, 255, 255)), BorderThickness = new Thickness(1),
+                ToolTip = $"{sUrl} auf den Desktop legen",
+                Child = new TextBlock { Text = "+ " + sName, Foreground = Brushes.White, FontSize = 12 }
+            };
+            var capName = sName; var capUrl = sUrl;
+            siteChip.MouseLeftButtonUp += (_, _) => AddWebsiteShortcut(capUrl, capName);
+            quickSites.Children.Add(siteChip);
+        }
+
+        var webBlock = new StackPanel
+        {
+            Children =
+            {
+                Row("Website auf dem Homescreen ablegen", "Öffnet beim Klick direkt im Browser – das Website-Icon (Favicon) wird automatisch geladen", null, "\uE774"),
+                webInputRow,
+                quickSites,
+                webMsg
+            }
+        };
+        p.Children.Add(Card(webBlock));
 
         // ---- Von deinem bisherigen Desktop ----
         var folder = ShellSettings.DesktopFolderItems()

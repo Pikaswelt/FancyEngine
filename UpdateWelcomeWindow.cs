@@ -141,8 +141,8 @@ public sealed class UpdateWelcomeWindow : Window
 
         var badge = new Border
         {
-            CornerRadius = new CornerRadius(99),
-            Padding = new Thickness(11, 4, 11, 4),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(12, 5, 12, 5),
             HorizontalAlignment = HorizontalAlignment.Left,
             Margin = new Thickness(0, 0, 0, 10),
             Background = new SolidColorBrush(Color.FromArgb(0x38, 0x38, 0xC6, 0xF4)),

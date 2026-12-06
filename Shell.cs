@@ -5,6 +5,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -100,12 +101,107 @@ public static class Launch
 public static class IconLoader
 {
     static readonly ConcurrentDictionary<string, ImageSource?> Cache = new();
+    static readonly ConcurrentDictionary<string, byte> FaviconInFlight = new(StringComparer.OrdinalIgnoreCase);
+    static readonly HttpClient FaviconHttp = new() { Timeout = TimeSpan.FromSeconds(10) };
+
+    public static bool IsWebUrl(string? target) =>
+        !string.IsNullOrWhiteSpace(target) &&
+        (target.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+         target.StartsWith("http://", StringComparison.OrdinalIgnoreCase));
 
     public static ImageSource? Load(string target, int size)
     {
+        if (IsWebUrl(target))
+            return LoadWebFavicon(target);
         // Immer mindestens 256px anfordern und einmal cachen -> gestochen scharfes Downscaling ohne Pixelkanten
         int req = Math.Max(size, 256);
         return Cache.GetOrAdd("i" + req + "|" + target, _ => LoadCore(target, req, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK));
+    }
+
+    static ImageSource? LoadWebFavicon(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || string.IsNullOrWhiteSpace(uri.Host))
+            return null;
+
+        var host = uri.Host.ToLowerInvariant();
+        var cacheKey = "web|" + host;
+        if (Cache.TryGetValue(cacheKey, out var cached) && cached != null)
+            return cached;
+
+        var favDir = Path.Combine(Config.Dir, "Favicons");
+        var safeHost = new string(host.Select(c => char.IsLetterOrDigit(c) || c == '.' || c == '-' ? c : '_').ToArray());
+        var localFile = Path.Combine(favDir, safeHost + ".png");
+
+        if (File.Exists(localFile))
+        {
+            var bmp = LoadLocalBitmap(localFile);
+            if (bmp != null)
+            {
+                Cache[cacheKey] = bmp;
+                return bmp;
+            }
+        }
+
+        // Im Hintergrund hochauflösendes Favicon laden und danach Desktop/Settings aktualisieren
+        if (FaviconInFlight.TryAdd(host, 0))
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    Directory.CreateDirectory(favDir);
+                    byte[]? data = null;
+                    foreach (var favUrl in new[]
+                             {
+                                 $"https://www.google.com/s2/favicons?domain={Uri.EscapeDataString(host)}&sz=128",
+                                 $"https://{host}/favicon.ico"
+                             })
+                    {
+                        try
+                        {
+                            var bytes = await FaviconHttp.GetByteArrayAsync(favUrl);
+                            if (bytes.Length >= 64) { data = bytes; break; }
+                        }
+                        catch { }
+                    }
+
+                    if (data != null)
+                    {
+                        var tmp = localFile + ".tmp";
+                        await File.WriteAllBytesAsync(tmp, data);
+                        File.Move(tmp, localFile, overwrite: true);
+                        var bmp = LoadLocalBitmap(localFile);
+                        if (bmp != null)
+                        {
+                            Cache[cacheKey] = bmp;
+                            Application.Current?.Dispatcher.BeginInvoke(() =>
+                            {
+                                App.Current.ApplySettings();
+                            });
+                        }
+                    }
+                }
+                catch { }
+                finally { FaviconInFlight.TryRemove(host, out _); }
+            });
+        }
+        return null;
+    }
+
+    static BitmapImage? LoadLocalBitmap(string path)
+    {
+        try
+        {
+            var bmp = new BitmapImage();
+            bmp.BeginInit();
+            bmp.CacheOption = BitmapCacheOption.OnLoad;
+            bmp.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
+            bmp.UriSource = new Uri(path, UriKind.Absolute);
+            bmp.EndInit();
+            bmp.Freeze();
+            return bmp;
+        }
+        catch { return null; }
     }
 
     /// <summary>Vorschaubild (z. B. erstes Bild eines Videos) statt Icon.</summary>

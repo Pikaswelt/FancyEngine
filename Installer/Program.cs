@@ -110,9 +110,17 @@ sealed class SetupWindow : Window
 
         var logo = new Border
         {
-            Width = 44, Height = 44, CornerRadius = new CornerRadius(12),
-            Background = new LinearGradientBrush(Color.FromRgb(0x38, 0xC6, 0xF4), Color.FromRgb(0xBF, 0x5A, 0xF2), 45),
-            Child = new TextBlock { Text = "F", Foreground = Brushes.White, FontSize = 22, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
+            Width = 44, Height = 44, CornerRadius = new CornerRadius(10),
+            Background = new SolidColorBrush(Color.FromArgb(0x18, 255, 255, 255)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x30, 255, 255, 255)),
+            BorderThickness = new Thickness(1),
+            Child = new Image
+            {
+                Source = new BitmapImage(new Uri("pack://application:,,,/app.ico")),
+                Width = 34, Height = 34,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            }
         };
 
         var titleRow = new StackPanel
