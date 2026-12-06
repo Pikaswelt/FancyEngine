@@ -36,6 +36,7 @@ public sealed class WallpaperEngineItem
     public string? PreviewPath { get; init; }
     public string? PresetBaseRef { get; init; }
     public string? PresetPropertiesJson { get; init; }
+    public string? AppArguments { get; init; }
     public required WallpaperEngineItemKind Kind { get; init; }
     public required string SourceLabel { get; init; }
     public long FileSizeBytes { get; init; }
@@ -406,7 +407,7 @@ public static class WallpaperEngineImporter
 
             case WallpaperEngineItemKind.Application:
                 progress?.Report((pct, $"Konvertiere App-Wallpaper {idx}/{total}: {item.Title} …"));
-                return await SceneWallpaper.ImportApplicationAsync(item.FolderPath, item.Title, item.RelativeFile, item.PreviewPath, ct, item.Id);
+                return await SceneWallpaper.ImportApplicationAsync(item.FolderPath, item.Title, item.RelativeFile, item.PreviewPath, ct, item.Id, item.AppArguments);
 
             case WallpaperEngineItemKind.Preset:
             {
@@ -706,6 +707,7 @@ public static class WallpaperEngineImporter
             var type = (GetString(root, "type") ?? "").Trim().ToLowerInvariant();
             var relFile = GetString(root, "file");
             var relPreview = GetString(root, "preview");
+            var appArgs = GetString(root, "arguments");
 
             string? previewPath = ResolveRelativeFile(folder, relPreview);
             if (previewPath == null)
@@ -785,11 +787,6 @@ public static class WallpaperEngineImporter
                                   ?? Directory.EnumerateFiles(folder, "*.mpkg", SearchOption.AllDirectories).FirstOrDefault()
                                   ?? (File.Exists(Path.Combine(folder, "scene.json")) ? Path.Combine(folder, "scene.json") : jsonPath);
                 }
-                else if (type == "application" || Directory.EnumerateFiles(folder, "*.exe", SearchOption.AllDirectories).Any())
-                {
-                    kind = WallpaperEngineItemKind.Application;
-                    mediaPath ??= Directory.EnumerateFiles(folder, "*.exe", SearchOption.AllDirectories).FirstOrDefault() ?? jsonPath;
-                }
                 else if (type == "video")
                 {
                     var vid = Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories)
@@ -801,6 +798,11 @@ public static class WallpaperEngineImporter
                         mediaPath = vid;
                         kind = ClassifyFile(vid);
                     }
+                }
+                else if (type == "application" || Directory.EnumerateFiles(folder, "*.exe", SearchOption.AllDirectories).Any())
+                {
+                    kind = WallpaperEngineItemKind.Application;
+                    mediaPath ??= Directory.EnumerateFiles(folder, "*.exe", SearchOption.AllDirectories).FirstOrDefault() ?? jsonPath;
                 }
                 else
                 {
@@ -831,6 +833,7 @@ public static class WallpaperEngineImporter
                 PreviewPath = previewPath,
                 PresetBaseRef = presetBaseRef,
                 PresetPropertiesJson = presetPropsJson,
+                AppArguments = appArgs,
                 Kind = kind,
                 SourceLabel = sourceLabel,
                 FileSizeBytes = size
@@ -949,7 +952,7 @@ public static class WallpaperEngineImporter
                     if (entry.Value.ValueKind != JsonValueKind.Object) continue;
                     var normKey = NormalizePath(entry.Name);
                     if (string.IsNullOrEmpty(normKey)) continue;
-                    // WE speichert pro Monitor ("Monitor0": { ... }) oder direkt { "prop": val }
+                    // WE speichert pro Monitor ("Monitor0" oder "\\.\DISPLAY1": { ... }) oder direkt { "prop": val }
                     JsonElement propsObj = entry.Value;
                     if (propsObj.TryGetProperty("properties", out var innerProps) && innerProps.ValueKind == JsonValueKind.Object)
                         propsObj = innerProps;
@@ -957,7 +960,10 @@ public static class WallpaperEngineImporter
                     {
                         foreach (var sub in propsObj.EnumerateObject())
                         {
-                            if (sub.Name.StartsWith("Monitor", StringComparison.OrdinalIgnoreCase) && sub.Value.ValueKind == JsonValueKind.Object)
+                            if ((sub.Name.StartsWith("Monitor", StringComparison.OrdinalIgnoreCase) ||
+                                 sub.Name.StartsWith(@"\\.\DISPLAY", StringComparison.OrdinalIgnoreCase) ||
+                                 sub.Name.StartsWith("DISPLAY", StringComparison.OrdinalIgnoreCase)) &&
+                                sub.Value.ValueKind == JsonValueKind.Object)
                             {
                                 propsObj = sub.Value;
                                 break;
@@ -1242,7 +1248,7 @@ public static class WallpaperEngineImporter
 
                     var meta = await FetchSteamWorkshopMetaAsync(wsId, ct);
                     var title = string.IsNullOrWhiteSpace(meta.Title) ? $"Workshop_{wsId}" : meta.Title;
-                    var downloadUrl = !string.IsNullOrWhiteSpace(meta.FileUrl) ? meta.FileUrl : meta.PreviewUrl;
+                    var downloadUrl = !string.IsNullOrWhiteSpace(meta.FileUrl) ? meta.FileUrl : null;
 
                     if (!string.IsNullOrWhiteSpace(downloadUrl))
                     {
@@ -1252,11 +1258,6 @@ public static class WallpaperEngineImporter
                         {
                             result.ImportedCount++;
                             result.ActiveWallpaperSet = WallpaperEngine.GetDisplayName(saved);
-                            if (string.IsNullOrWhiteSpace(meta.FileUrl) && steamOpened < 3)
-                            {
-                                steamOpened++;
-                                try { Process.Start(new ProcessStartInfo($"steam://url/CommunityFilePage/{wsId}") { UseShellExecute = true })?.Dispose(); } catch { }
-                            }
                             continue;
                         }
                     }
@@ -1267,7 +1268,7 @@ public static class WallpaperEngineImporter
                         try { Process.Start(new ProcessStartInfo($"steam://url/CommunityFilePage/{wsId}") { UseShellExecute = true })?.Dispose(); } catch { }
                     }
                     result.FailedCount++;
-                    result.Errors.Add($"Workshop #{wsId}: Noch nicht lokal über Steam heruntergeladen (Steam-Seite zum Abonnieren wurde geöffnet).");
+                    result.Errors.Add($"Workshop #{wsId} („{title}“): Noch nicht lokal über Steam heruntergeladen – bitte in Steam abonnieren und anschließend 1-Klick-Sync starten.");
                     continue;
                 }
 

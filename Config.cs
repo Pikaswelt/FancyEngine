@@ -286,10 +286,33 @@ public sealed class ShellSettings
     public bool TitlebarAccentBorder { get; set; } = true;
     public Dictionary<string, TaskbarAppearance> TaskbarStates { get; set; } = TaskbarAppearance.Defaults();
 
+    // Fenster-Intro-Swipe (Einblend-Animation beim Öffnen & Wiederherstellen)
+    public bool WindowSwipeOwnEnabled { get; set; } = true;
+    /// <summary>Intro-Swipe auch für alle anderen Windows-Fenster aktivieren.</summary>
+    public bool WindowSwipeExternalEnabled { get; set; }
+    /// <summary>Auch Vollbild- und maximierte Fenster per Swipe einblenden.</summary>
+    public bool WindowSwipeIncludeFullscreen { get; set; } = true;
+    /// <summary>Auch schwebende Bild-in-Bild-Fenster (PiP) per Swipe einblenden.</summary>
+    public bool WindowSwipeIncludePip { get; set; } = true;
+    /// <summary>Geschwindigkeit / Dauer in Millisekunden (120 bis 1500 ms).</summary>
+    public double WindowSwipeDurationMs { get; set; } = 620;
+    /// <summary>Richtung: left, right, top, bottom, random</summary>
+    public string WindowSwipeDirection { get; set; } = "left";
+    /// <summary>Swipe-Weite in Prozent der Bildschirmgröße (10 bis 100 %).</summary>
+    public double WindowSwipeDistancePercent { get; set; } = 40;
+    /// <summary>Animationskurve: smooth, snappy, bounce, linear</summary>
+    public string WindowSwipeEasing { get; set; } = "smooth";
+    /// <summary>Sanft einblenden (Opacity 0 → 1) bei FancyEngine-Fenstern.</summary>
+    public bool WindowSwipeFade { get; set; } = true;
+
     // Start-Animation
     public bool BootAnimation { get; set; } = true;
     /// <summary>"classic" = 1:1 Intro (Video oder Welle) mit Balken-Wipe rein &amp; raus · "stripe" = Streifen-Logo</summary>
     public string BootStyle { get; set; } = "classic";
+    /// <summary>Balken-Wipe beim Standard-Intro ein-/ausschalten.</summary>
+    public bool BootWipeEnabled { get; set; } = true;
+    /// <summary>Richtung des Intro-Wipes: left, right, top, bottom</summary>
+    public string BootWipeDirection { get; set; } = "left";
     /// <summary>Dauer des Balken-Übergangs (Links->Rechts / Rechts->Links) in Sekunden (0,2 bis 2,0 s).</summary>
     public double BootWipeSeconds { get; set; } = 0.72;
     /// <summary>Maximale Gesamtdauer des Intros in Sekunden (gilt auch für eigene Videos).</summary>

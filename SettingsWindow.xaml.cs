@@ -83,48 +83,12 @@ public partial class SettingsWindow : Window
         ShowPage("home");
         SyncEditMode();
         ApplyAppBackdrop();
-        Loaded += (_, _) => PlaySlideIn();
+        Loaded += (_, _) => PlaySlideIn(centerOnWorkArea: true);
     }
 
-    /// <summary>Slidet das Einstellungsfenster sanft von der linken Bildschirmseite in die Mitte.</summary>
-    public void PlaySlideIn()
-    {
-        var wa = SystemParameters.WorkArea;
-        double w = ActualWidth > 100 ? ActualWidth : Width;
-        double h = ActualHeight > 100 ? ActualHeight : Height;
-        double centerX = wa.Left + Math.Max(0, (wa.Width - w) / 2);
-        double centerY = wa.Top + Math.Max(0, (wa.Height - h) / 2);
-        double startX = wa.Left - Math.Min(w * 0.65, 560);
-
-        BeginAnimation(LeftProperty, null);
-        BeginAnimation(OpacityProperty, null);
-        Top = centerY;
-        Left = startX;
-        Opacity = 0;
-
-        var slideAnim = new System.Windows.Media.Animation.DoubleAnimation(startX, centerX, TimeSpan.FromMilliseconds(620))
-        {
-            EasingFunction = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut }
-        };
-        slideAnim.Completed += (_, _) =>
-        {
-            BeginAnimation(LeftProperty, null);
-            Left = centerX;
-        };
-
-        var fadeAnim = new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(420))
-        {
-            EasingFunction = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut }
-        };
-        fadeAnim.Completed += (_, _) =>
-        {
-            BeginAnimation(OpacityProperty, null);
-            Opacity = 1;
-        };
-
-        BeginAnimation(LeftProperty, slideAnim);
-        BeginAnimation(OpacityProperty, fadeAnim);
-    }
+    /// <summary>Slidet das Einstellungsfenster entsprechend den Intro-Swipe-Einstellungen ein.</summary>
+    public void PlaySlideIn(bool centerOnWorkArea = true) =>
+        WindowSwipeEngine.AnimateWpf(this, centerOnWorkArea);
 
     public void ApplyAppBackdrop()
     {
@@ -2881,6 +2845,36 @@ public partial class SettingsWindow : Window
             Row("Eigene Leistenfarbe", "Hex-Wert, z. B. #17171D", barColor),
             Row("Akzent-Rand am aktiven Fenster", "Dünner Rand in deiner Akzentfarbe – inaktive Fenster werden gedimmt", Toggle(s.TitlebarAccentBorder, v => s.TitlebarAccentBorder = v))));
 
+        // ---- Fenster-Intro-Swipe (Einblend-Animation) ----
+        p.Children.Add(Section("Fenster-Intro-Swipe (Einblend-Animation)"));
+        p.Children.Add(Card(
+            Row("FancyEngine Intro-Swipe",
+                "Slidet FancyEngine-Fenster (Einstellungen, Update-Hinweise) beim Öffnen und Wiederherstellen elegant ins Bild",
+                Toggle(s.WindowSwipeOwnEnabled, v => s.WindowSwipeOwnEnabled = v), "\uE73E"),
+            Row("Auch für alle anderen Fenster aktivieren",
+                "Animiert zusätzlich alle Windows-Programme (Explorer, Browser, Discord, Spiele usw.) beim Öffnen und Wiederherstellen",
+                Toggle(s.WindowSwipeExternalEnabled, v => s.WindowSwipeExternalEnabled = v), "\uE737"),
+            Row("Auch Vollbild- & maximierte Fenster",
+                "Maximierte Fenster und rahmenlose Vollbild-Apps ebenfalls mit einbeziehen",
+                Toggle(s.WindowSwipeIncludeFullscreen, v => s.WindowSwipeIncludeFullscreen = v), "\uE740"),
+            Row("Auch Bild-in-Bild-Fenster (PiP)",
+                "Schwebende Mini-Player und Bild-in-Bild-Fenster (z. B. Browser-PiP) ebenfalls animieren",
+                Toggle(s.WindowSwipeIncludePip, v => s.WindowSwipeIncludePip = v), "\uE8A7"),
+            Row("Richtung", "Aus welcher Bildschirmseite die Fenster einswipen",
+                Segmented([("left", "Links"), ("right", "Rechts"), ("top", "Oben"), ("bottom", "Unten"), ("random", "Zufall")],
+                    (s.WindowSwipeDirection ?? "left").ToLowerInvariant(), v => s.WindowSwipeDirection = v, "look"), "\uE72A"),
+            Row("Geschwindigkeit", "Dauer der Swipe-Animation (120 ms = blitzschnell · 1500 ms = langsam & filmisch)",
+                SliderBox(120, 1500, s.WindowSwipeDurationMs, v => $"{v:0} ms", v => s.WindowSwipeDurationMs = Math.Round(v), snap: 20), "\uEC4A"),
+            Row("Swipe-Weite", "Wie weit das Fenster vor dem Einswipen versetzt startet (% des Bildschirms)",
+                SliderBox(10, 100, s.WindowSwipeDistancePercent, v => $"{v:0} %", v => s.WindowSwipeDistancePercent = Math.Round(v), snap: 5), "\uE76F"),
+            Row("Animations-Stil", "Bewegungskurve beim Einblenden",
+                Segmented([("smooth", "Sanft"), ("snappy", "Knackig"), ("bounce", "Federnd"), ("linear", "Linear")],
+                    (s.WindowSwipeEasing ?? "smooth").ToLowerInvariant(), v => s.WindowSwipeEasing = v, "look"), "\uE945"),
+            Row("Sanft einblenden (Fade)", "FancyEngine-Fenster zusätzlich weich von 0 % auf 100 % Deckkraft einblenden",
+                Toggle(s.WindowSwipeFade, v => s.WindowSwipeFade = v), "\uE706"),
+            Row("Vorschau", "Testet die aktuellen Swipe-Einstellungen sofort an diesem Fenster",
+                Btn("Jetzt testen", () => { SaveNow(); PlaySlideIn(centerOnWorkArea: false); }, accent: true), "\uE768")));
+
         var fonts = new WrapPanel { Margin = new Thickness(0, 4, 0, 12) };
         var installed = new HashSet<string>(Fonts.SystemFontFamilies.Select(f => f.Source), StringComparer.OrdinalIgnoreCase);
         foreach (var f in FontChoices.Where(installed.Contains))
@@ -3044,10 +3038,17 @@ public partial class SettingsWindow : Window
             Row("Stil", "Standard = 1:1 dein Intro (Video oder Welle) mit Balken-Wipe rein & raus · Streifen-Logo = kompaktes Logo-Banner",
                 Segmented([("classic", "Standard + Balken-Wipe"), ("stripe", "Streifen-Logo")],
                     s.BootStyle == "stripe" ? "stripe" : "classic", v => s.BootStyle = v, "boot"), "\uE790"),
+            Row("Intro-Swipe / Balken-Wipe", "Wischt das Intro beim Start und Ende mit dem leuchtenden Akzent-Streifen rein und raus",
+                Toggle(s.BootWipeEnabled, v => s.BootWipeEnabled = v), "\uE73E"),
+            Row("Swipe-Richtung (Start-Intro)", "Aus welcher Richtung der Intro-Balken bzw. das Streifen-Banner wischt",
+                Segmented([("left", "Links"), ("right", "Rechts"), ("top", "Oben"), ("bottom", "Unten")],
+                    (s.BootWipeDirection ?? "left").ToLowerInvariant(), v => s.BootWipeDirection = v, "boot"), "\uE72A"),
             Row("Balken-Geschwindigkeit", "Wie schnell der leuchtende Balken rein- und rausfährt (0,2 s = sehr schnell · 2,0 s = langsam)",
                 Buttons(
                     SliderBox(0.2, 2.0, s.BootWipeSeconds, v => $"{v:0.00} s", v => s.BootWipeSeconds = Math.Round(v, 2), snap: 0.05),
                     Btn("Testen", () => { SaveNow(); App.Current.PlayBoot(null); }, accent: true)), "\uEC4A"),
+            Row("Fenster-Intro-Swipe (alle Fenster)", "Swipe-Animation für FancyEngine- & alle anderen Windows-Fenster einstellen",
+                Btn("Zu Aussehen →", () => ShowPage("look")), "\uE737"),
             Row("Maximale Dauer", "Danach wird das Intro ausgeblendet (für Wellen-Intro & eigene Videos)",
                 SliderBox(1, 30, s.BootMaxSeconds, v => $"{v:0} s", v => s.BootMaxSeconds = v, snap: 1), ""),
             Row("Name", "Großer Schriftzug in der Animation", Input(s.Title, v => s.Title = v.Trim().Length > 0 ? v.Trim() : "FancyEngine"), ""),

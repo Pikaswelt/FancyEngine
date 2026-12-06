@@ -175,7 +175,22 @@ public sealed class StripeIntroWindow : Window
         UpdateLayout();
 
         double w = ActualWidth > 100 ? ActualWidth : SystemParameters.PrimaryScreenWidth;
-        _stripeSlide.X = -w - 80;
+        double h = ActualHeight > 100 ? ActualHeight : SystemParameters.PrimaryScreenHeight;
+        string dir = (Config.Current.BootWipeDirection ?? "left").Trim().ToLowerInvariant();
+        double speedScale = Math.Clamp(Config.Current.BootWipeSeconds, 0.2, 2.0) / 0.72;
+        double slideInDur = Math.Clamp(0.44 * speedScale, 0.16, 1.4);
+        double slideOutDur = Math.Clamp(0.46 * speedScale, 0.16, 1.4);
+
+        var (enterFrom, exitTo, useY) = dir switch
+        {
+            "right" => (w + 80, -w - 100, false),
+            "top" => (-h * 0.65 - 120, h * 0.65 + 140, true),
+            "bottom" => (h * 0.65 + 120, -h * 0.65 - 140, true),
+            _ => (-w - 80, w + 100, false)
+        };
+
+        _stripeSlide.X = useY ? 0 : enterFrom;
+        _stripeSlide.Y = useY ? enterFrom : 0;
         _sheenMove.X = -w * 0.55;
 
         var easeOut = new QuarticEase { EasingMode = EasingMode.EaseOut };
@@ -185,10 +200,18 @@ public sealed class StripeIntroWindow : Window
         // 1) Hintergrund sanft abdunkeln (0.00 -> 0.24 s)
         _backdrop.BeginAnimation(OpacityProperty, Anim(0, 1, 0.0, 0.24, easeOut));
 
-        // 2) Streifen fegt von links in die Mitte (0.04 -> 0.48 s)
-        _stripeSlide.BeginAnimation(TranslateTransform.XProperty, Anim(-w - 80, 0, 0.04, 0.44, easeOut));
+        // 2) Streifen fegt in die Mitte
+        if (Config.Current.BootWipeEnabled)
+            _stripeSlide.BeginAnimation(useY ? TranslateTransform.YProperty : TranslateTransform.XProperty,
+                Anim(enterFrom, 0, 0.04, slideInDur, easeOut));
+        else
+        {
+            _stripeSlide.X = 0;
+            _stripeSlide.Y = 0;
+            _stripeHost.BeginAnimation(OpacityProperty, Anim(0, 1, 0.0, 0.22, easeOut));
+        }
 
-        // 3) Logo-Badge & Schriftzug erscheinen sauber (0.28 -> 0.72 s)
+        // 3) Logo-Badge & Schriftzug erscheinen sauber
         _badge.BeginAnimation(OpacityProperty, Anim(0, 1, 0.28, 0.30, easeOut));
         _badgeScale.BeginAnimation(ScaleTransform.ScaleXProperty, Anim(0.74, 1, 0.28, 0.42, popOut));
         _badgeScale.BeginAnimation(ScaleTransform.ScaleYProperty, Anim(0.74, 1, 0.28, 0.42, popOut));
@@ -196,15 +219,25 @@ public sealed class StripeIntroWindow : Window
         _textStack.BeginAnimation(OpacityProperty, Anim(0, 1, 0.36, 0.34, easeOut));
         _textSlide.BeginAnimation(TranslateTransform.XProperty, Anim(28, 0, 0.36, 0.42, easeOut));
 
-        // 4) Edler Lichtreflex wischt über das Logo (0.62 -> 1.12 s)
+        // 4) Edler Lichtreflex wischt über das Logo
         _sheen.BeginAnimation(OpacityProperty, Anim(1, 1, 0.62, 0.50));
         _sheenMove.BeginAnimation(TranslateTransform.XProperty, Anim(-w * 0.55, w * 0.55, 0.62, 0.50, new CubicEase { EasingMode = EasingMode.EaseInOut }));
 
-        // 5) Streifen zieht nach rechts wieder raus & enthüllt FancyEngine (1.32 -> 1.78 s)
-        var exit = Anim(0, w + 100, 1.32, 0.46, easeIn);
-        exit.Completed += (_, _) => FinishNow();
-        _stripeSlide.BeginAnimation(TranslateTransform.XProperty, exit);
-        _backdrop.BeginAnimation(OpacityProperty, Anim(1, 0, 1.38, 0.36, easeIn));
+        // 5) Streifen zieht wieder raus & enthüllt FancyEngine
+        double exitBegin = Math.Max(1.10, 0.88 + slideInDur);
+        if (Config.Current.BootWipeEnabled)
+        {
+            var exit = Anim(0, exitTo, exitBegin, slideOutDur, easeIn);
+            exit.Completed += (_, _) => FinishNow();
+            _stripeSlide.BeginAnimation(useY ? TranslateTransform.YProperty : TranslateTransform.XProperty, exit);
+        }
+        else
+        {
+            var fadeOut = Anim(1, 0, exitBegin, 0.34, easeIn);
+            fadeOut.Completed += (_, _) => FinishNow();
+            _stripeHost.BeginAnimation(OpacityProperty, fadeOut);
+        }
+        _backdrop.BeginAnimation(OpacityProperty, Anim(1, 0, exitBegin + 0.06, 0.36, easeIn));
     }
 
     static DoubleAnimation Anim(double from, double to, double beginSec, double durSec, IEasingFunction? ease = null)

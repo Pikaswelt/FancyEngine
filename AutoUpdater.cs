@@ -79,7 +79,7 @@ public static class AutoUpdater
                 return NormalizeVersion(v);
         }
         catch { }
-        return new Version(0, 6, 4, 0);
+        return new Version(0, 6, 5, 0);
     }
 
     static Version NormalizeVersion(Version v) =>
@@ -691,6 +691,7 @@ sealed class UpdatePromptWindow : Window
         };
 
         AutoUpdater.StatusChanged += SyncStatus;
+        Loaded += (_, _) => WindowSwipeEngine.AnimateWpf(this, centerOnWorkArea: true);
         Closed += (_, _) => AutoUpdater.StatusChanged -= SyncStatus;
     }
 

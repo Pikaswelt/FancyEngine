@@ -271,6 +271,7 @@ public partial class App : Application
         TaskbarEngine.Apply();
         TaskbarHider.Apply();
         TitlebarEngine.Apply();
+        WindowSwipeEngine.Apply();
 
         _kb!.WinKeyMode = s.Launcher.WinKeyMode;
         _kb.ExtraMenuKeyEnabled = s.Launcher.ExtraMenuKeyEnabled;
@@ -581,7 +582,7 @@ public partial class App : Application
             wasMinimized = true;
         }
         if (page != null) _settings.ShowPage(page);
-        if (wasMinimized) _settings.PlaySlideIn();
+        if (wasMinimized) _settings.PlaySlideIn(centerOnWorkArea: false);
         Native.ForceForeground(_settings);
     }
 
@@ -672,6 +673,7 @@ public partial class App : Application
         NotificationCenter.Stop();
         TaskbarHider.Stop();          // Taskleiste wieder einblenden
         TitlebarEngine.Stop();        // Titelleisten wieder normal
+        WindowSwipeEngine.Stop();     // Fenster-Swipe-Hooks lösen
         TaskbarEngine.Stop();         // Taskleiste wieder normal
         WallpaperEngine.Shutdown();
         DesktopLayer.RestoreIcons(); // Windows-Symbole wieder einblenden

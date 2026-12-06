@@ -138,7 +138,7 @@ public sealed class AppWallpaperWindow : Window, IVideoSurface
 
             var psi = new ProcessStartInfo(exePath)
             {
-                WorkingDirectory = workDir,
+                WorkingDirectory = Path.GetDirectoryName(exePath) ?? workDir,
                 Arguments = string.IsNullOrWhiteSpace(extraArgs)
                     ? $"-parentHWND {hostHwnd.ToInt64()} -popupwindow"
                     : extraArgs,
@@ -150,9 +150,9 @@ public sealed class AppWallpaperWindow : Window, IVideoSurface
             if (proc == null) return;
             _childProc = proc;
 
-            // Bis zu 8 Sekunden auf das Hauptfenster warten
+            // Bis zu 15 Sekunden auf das Hauptfenster warten (auch Launcher/Splash-Apps)
             IntPtr found = IntPtr.Zero;
-            for (int i = 0; i < 80 && !ct.IsCancellationRequested; i++)
+            for (int i = 0; i < 150 && !ct.IsCancellationRequested; i++)
             {
                 if (proc.HasExited) return;
                 found = FindMainWindowForProcess(proc.Id);

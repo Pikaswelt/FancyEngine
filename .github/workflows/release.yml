@@ -60,17 +60,21 @@ jobs:
         run: |
           SETUP_EXE="setup-out/FancyEngine-Setup-${VER}.exe"
           cat <<'EOF' > release-notes.md
-          ## FancyEngine v0.6.4
+          ## FancyEngine v0.6.5
 
-          ### Neu & Verbessert — 1:1 Wallpaper-Engine-Konverter (`ConverterVersion = 6`)
-          - **Puppet-Warp & Skelett-Animationen (`.mdl`):** Vollständiger Binary-Parser (`MDLV`/`MDLS`/`MDAT`/`MDLA`, Standard- & Alt-Format) + WebGL2-Vertex-Skinning mit Multi-Layer-Quaternion-Blending (`animationlayers`, `loop`/`mirror`/`single`) – animierte Charaktere, Haare, Kleidung & Atmung laufen jetzt 1:1 statt starr zu bleiben.
-          - **Alle fehlenden WE-Effekte & Postprocessing:** `opacity` (Alpha-Masken-Cutout + `INVERT`), `blend` (zweite Textur + 10 Blend-Modi + Maske), `tint`, `color`/`localcontrast`, `colorkey`, `reflection`, `refraction`, `transform`, `cursorripple`, `effect.json`/Material-Defaults, echte `util/effect`/`composelayer`/`copybackground`-Postprocess-Ebenen über Scene-FBO sowie globales `bloom` und `camerashake`.
-          - **Szenen-Bewegungen, Äste & Details repariert:** Korrekte Richtungen bei `Scroll` (ohne Scheren an weichen Masken), Flowmaps (`waterflow` erkennt Slot-1-Flowmaps & trennt `timemask`), `waterwaves` mit Richtungsrotation, `pulse` mit `bounds`/`phase`/`PULSEALPHA`/`PULSECOLOR`, 13-Tap-Gaussian-`blur`, natürliche `foliagesway`/`shake`-Amplituden, gepoolte FBOs ohne GPU-Textur-Thrashing & exakte 2D-Bezier-Keyframes (Newton-Raphson).
-          - **1:1 Partikel-Engine:** Crash bei texturlosen Partikel-Materials behoben, echte Spawn-Rate (`rate`/`instantaneous`, bis 512 Partikel), `distancemin`, `turbulentvelocityrandom` mit Richtung/Kegel, `colorchange`/`alphachange`/`sizechange` (`starttime`/`endtime`), `oscillate*`, `vortex`, Maus-`controlpointattract`, `spritetrail`/`rope` (Regen/Funken) & 3D-X/Y-Flutter.
-          - **SceneScript & Web-API-Parität:** Eingebaute SceneScript-Runtime (Uhren, Datum, Audio-Skripte, dynamische Layer), Z-sortierte Texte, vollständige Web-Media-Integration über Windows SMTC (`wallpaperRegisterMedia*Listener`), Preset-`dependency`-Auflösung, `wproperties`-Übernahme aus WE `config.json`, PoT-Cropping für PNG/JPG/DDS/TGA-`.tex` & `.png/.jpg`→`.tex`-Auflösung.
+          ### Neu: Konfigurierbarer Fenster-Intro-Swipe
+          - **Intro-Swipe an-/ausschaltbar & global nutzbar (`Aussehen` → „Fenster-Intro-Swipe“):** Die Einblend-Swipe-Animation für FancyEngine-Fenster lässt sich jetzt ein-/ausschalten und optional **für alle anderen Windows-Fenster** (Explorer, Browser, Discord, Spiele usw.) beim Öffnen und Wiederherstellen aktivieren.
+          - **Vollbild-, Maximierte & Bild-in-Bild-Fenster:** Eigene Schalter für maximierte/Vollbild-Apps sowie schwebende Bild-in-Bild-Fenster (PiP).
+          - **Voll anpassbar:** Richtung (Links, Rechts, Oben, Unten, Zufall), Geschwindigkeit (120–1500 ms), Swipe-Weite (10–100 %), Animations-Stil (Sanft, Knackig, Federnd, Linear), Fade-Einblendung & Live-Vorschau.
+          - **Start-Intro-Wipe:** Auch der Balken-Wipe bzw. das Streifen-Banner unter „Start-Animation“ kann ein-/ausgeschaltet und in alle 4 Richtungen konfiguriert werden.
+
+          ### Verbessert: 1:1 Wallpaper-Engine-Konverter (`ConverterVersion = 7`)
+          - **Neue WE-Effekte & verbesserte Shader:** `depthparallax` (3D-Tiefen-Parallax), `edgeglow`/`outline` (Sobel-Kantenglühung), `fisheye`, `swirl`, `scanlines`/`crt`, `filmgrain`, `pixelate`/`mosaic`, `radialblur`, `glint`/`shine`, mehrstufige FBM-`fire`/`clouds`, radiale `godrays`, 12-Tap-`bloom`, maskiertes UV-`spin` sowie WebGL2-Blendmodi `darken`, `lighten` & `subtract`.
+          - **Texturen & Container:** `RG88`-Maskenkorrektur (kein Quadrieren/Ausnullen mehr), `DX10`-DDS-Header + `RGBA16F` + BGRA-Swap + 24-Bit-DDS, Graustufen-TGA (`3`/`11`), WebP-PoT-Cropping und >2-GB-PKG-Unterstützung.
+          - **Szene, Partikel, SceneScript & Web-API:** Versteckte/0-Alpha-Ebenen bleiben für `thisScene.getLayer` erhalten, `import`-Strip + `WEMath`/`WEColor`/live `getLayer` + `cursorLeftDown` in SceneScript, Multi-Emitter & `maxcount` ab 1 ohne Zwangsdrift, Eltern-Rotation/Skalierung für Partikel, `Text`-Parallax/Padding/Wrapping, echtes Stereo-L/R-128-Band-Audio, SMTC-Thumbnail-Farben, `wallpaperRequestRandomFileForProperty` für `directory`-Properties, WE-`DISPLAY`-Keys in `config.json` & App-`arguments`.
 
           ### Download
-          - **`FancyEngine-Setup-0.6.4.exe`** – Empfohlener 1-Klick-Installer
+          - **`FancyEngine-Setup-0.6.5.exe`** – Empfohlener 1-Klick-Installer
           - **`FancyEngine-win-x64.zip`** – Portable / Auto-Updater-Archiv
           EOF
 

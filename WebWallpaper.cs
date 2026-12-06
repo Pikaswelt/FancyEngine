@@ -45,8 +45,10 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
 
     readonly WebView2 _web = new() { DefaultBackgroundColor = System.Drawing.Color.Black };
     readonly DispatcherTimer _bridgeTimer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(33) };
-    readonly float[] _audioSamples = new float[2048];
-    readonly NAudio.Dsp.Complex[] _fft = new NAudio.Dsp.Complex[2048];
+    readonly float[] _audioLeft = new float[2048];
+    readonly float[] _audioRight = new float[2048];
+    readonly NAudio.Dsp.Complex[] _fftL = new NAudio.Dsp.Complex[2048];
+    readonly NAudio.Dsp.Complex[] _fftR = new NAudio.Dsp.Complex[2048];
     static readonly float[] HannWindow = BuildHann(2048);
 
     bool _ready;
@@ -65,6 +67,7 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
     GlobalSystemMediaTransportControlsSessionManager? _mediaMgr;
     GlobalSystemMediaTransportControlsSession? _mediaSession;
     string _lastMediaTrackKey = "";
+    string _lastMediaThumbKey = "";
     int _lastMediaState = -1;
     DateTime _lastTimelinePushUtc = DateTime.MinValue;
 
@@ -184,6 +187,7 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
                 window.__feMediaThumbCbs = [];
                 window.__fePendingGeneralProps = null;
                 window.__fePendingUserProps = null;
+                window.__feDirFiles = {};
                 window.__fePropsDelivered = false;
                 window.PLAYBACK_STOPPED = 0;
                 window.PLAYBACK_PLAYING = 1;
@@ -191,13 +195,28 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
                 window.__feDeliverProps = function(gen, user) {
                   if (gen) window.__fePendingGeneralProps = gen;
                   if (user) window.__fePendingUserProps = user;
-                  const l = window.wallpaperPropertyListener;
+                  const l = window.__fePropListenerValue || window.wallpaperPropertyListener;
                   if (!l) return false;
                   try { if (window.__fePendingGeneralProps && l.applyGeneralProperties) l.applyGeneralProperties(window.__fePendingGeneralProps); } catch (e) {}
                   try { if (window.__fePendingUserProps && l.applyUserProperties) l.applyUserProperties(window.__fePendingUserProps); } catch (e) {}
                   window.__fePropsDelivered = true;
                   return true;
                 };
+                try {
+                  let _propListener = window.wallpaperPropertyListener;
+                  Object.defineProperty(window, 'wallpaperPropertyListener', {
+                    configurable: true,
+                    enumerable: true,
+                    get() { return _propListener; },
+                    set(v) {
+                      _propListener = v;
+                      window.__fePropListenerValue = v;
+                      if (v && (window.__fePendingGeneralProps || window.__fePendingUserProps)) {
+                        setTimeout(() => window.__feDeliverProps(), 0);
+                      }
+                    }
+                  });
+                } catch (e) {}
                 (function watchPropListener() {
                   let tries = 0;
                   const iv = setInterval(() => {
@@ -205,7 +224,7 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
                     if (window.wallpaperPropertyListener && !window.__fePropsDelivered && (window.__fePendingGeneralProps || window.__fePendingUserProps)) {
                       window.__feDeliverProps();
                     }
-                    if (window.__fePropsDelivered || tries > 40) clearInterval(iv);
+                    if (window.__fePropsDelivered || tries > 120) clearInterval(iv);
                   }, 150);
                 })();
                 window.__feApplyVolume = function(muted, vol) {
@@ -242,8 +261,10 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
                   window.__feCursor = { nx, ny, x, y };
                   try {
                     const ev = new MouseEvent('mousemove', { clientX: x, clientY: y, screenX: x, screenY: y, bubbles: true });
+                    const el = document.elementFromPoint ? document.elementFromPoint(x, y) : null;
+                    if (el && el.dispatchEvent) el.dispatchEvent(ev);
+                    else document.dispatchEvent(ev);
                     window.dispatchEvent(ev);
-                    document.dispatchEvent(ev);
                   } catch (e) {}
                 };
                 window.__fePushAudio = function(arr) {
@@ -277,7 +298,14 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
                 window.wallpaperRegisterMediaTimelineListener = cb => regMedia(window.__feMediaTimelineCbs, cb);
                 window.wallpaperRegisterMediaThumbnailListener = cb => regMedia(window.__feMediaThumbCbs, cb);
                 window.wallpaperRequestRandomFileForProperty = function(prop, cb) {
-                  if (typeof cb === 'function') try { cb(prop, ''); } catch (e) {}
+                  let picked = '';
+                  try {
+                    const list = window.__feDirFiles && window.__feDirFiles[prop];
+                    if (Array.isArray(list) && list.length > 0) {
+                      picked = list[Math.floor(Math.random() * list.length)] || '';
+                    }
+                  } catch (e) {}
+                  if (typeof cb === 'function') try { cb(prop, picked); } catch (e) {}
                 };
                 """);
 
@@ -358,6 +386,7 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
         _audioSubscribedByPage = false;
         _mediaSubscribedByPage = false;
         _lastMediaTrackKey = "";
+        _lastMediaThumbKey = "";
         _lastMediaState = -1;
         var core = _web.CoreWebView2;
         core.IsMuted = _muted;
@@ -587,28 +616,31 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
                         genres = p.Genres != null ? string.Join(", ", p.Genres) : "",
                         contentType = "music"
                     });
-                    if (p.Thumbnail != null)
+                }
+                if (p.Thumbnail != null && key != _lastMediaThumbKey)
+                {
+                    _lastMediaThumbKey = key;
+                    try
                     {
-                        try
+                        using var stream = await p.Thumbnail.OpenReadAsync();
+                        using var netStream = stream.AsStreamForRead();
+                        using var ms = new MemoryStream();
+                        await netStream.CopyToAsync(ms);
+                        var bytes = ms.ToArray();
+                        var b64 = Convert.ToBase64String(bytes);
+                        var mime = string.IsNullOrWhiteSpace(stream.ContentType) ? "image/png" : stream.ContentType;
+                        var (cPrimary, cSecondary, cTertiary, cText, cContrast) = ExtractThumbnailColors(bytes);
+                        await PushMediaEventAsync("thumb", new
                         {
-                            using var stream = await p.Thumbnail.OpenReadAsync();
-                            using var netStream = stream.AsStreamForRead();
-                            using var ms = new MemoryStream();
-                            await netStream.CopyToAsync(ms);
-                            var b64 = Convert.ToBase64String(ms.ToArray());
-                            var mime = string.IsNullOrWhiteSpace(stream.ContentType) ? "image/png" : stream.ContentType;
-                            await PushMediaEventAsync("thumb", new
-                            {
-                                thumbnail = $"data:{mime};base64,{b64}",
-                                primaryColor = "#ffffff",
-                                secondaryColor = "#cccccc",
-                                tertiaryColor = "#888888",
-                                textColor = "#ffffff",
-                                highContrastColor = "#ffffff"
-                            });
-                        }
-                        catch { }
+                            thumbnail = $"data:{mime};base64,{b64}",
+                            primaryColor = cPrimary,
+                            secondaryColor = cSecondary,
+                            tertiaryColor = cTertiary,
+                            textColor = cText,
+                            highContrastColor = cContrast
+                        });
                     }
+                    catch { }
                 }
             }
             await PushMediaPlaybackAsync();
@@ -682,15 +714,58 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
         catch { }
     }
 
+    static (string Primary, string Secondary, string Tertiary, string Text, string Contrast) ExtractThumbnailColors(byte[] imageBytes)
+    {
+        try
+        {
+            using var ms = new MemoryStream(imageBytes);
+            using var bmp = new System.Drawing.Bitmap(ms);
+            int w = bmp.Width, h = bmp.Height;
+            if (w <= 0 || h <= 0) return ("#ffffff", "#cccccc", "#888888", "#ffffff", "#ffffff");
+            int stepX = Math.Max(1, w / 16), stepY = Math.Max(1, h / 16);
+            long rSum = 0, gSum = 0, bSum = 0, cnt = 0;
+            int bestSat = -1;
+            System.Drawing.Color vibrant = System.Drawing.Color.White;
+            for (int y = 0; y < h; y += stepY)
+            for (int x = 0; x < w; x += stepX)
+            {
+                var px = bmp.GetPixel(x, y);
+                rSum += px.R; gSum += px.G; bSum += px.B; cnt++;
+                int max = Math.Max(px.R, Math.Max(px.G, px.B));
+                int min = Math.Min(px.R, Math.Min(px.G, px.B));
+                int sat = max - min;
+                if (sat > bestSat && max > 40) { bestSat = sat; vibrant = px; }
+            }
+            if (cnt == 0) return ("#ffffff", "#cccccc", "#888888", "#ffffff", "#ffffff");
+            var avg = System.Drawing.Color.FromArgb((int)(rSum / cnt), (int)(gSum / cnt), (int)(bSum / cnt));
+            var pri = bestSat > 24 ? vibrant : avg;
+            var sec = avg;
+            var ter = System.Drawing.Color.FromArgb(Math.Clamp(avg.R / 2, 0, 255), Math.Clamp(avg.G / 2, 0, 255), Math.Clamp(avg.B / 2, 0, 255));
+            double lum = (0.299 * pri.R + 0.587 * pri.G + 0.114 * pri.B) / 255.0;
+            string txt = lum > 0.62 ? "#111111" : "#ffffff";
+            string hi = lum > 0.62 ? "#000000" : "#ffffff";
+            static string Hex(System.Drawing.Color c) => $"#{c.R:X2}{c.G:X2}{c.B:X2}";
+            return (Hex(pri), Hex(sec), Hex(ter), txt, hi);
+        }
+        catch
+        {
+            return ("#ffffff", "#cccccc", "#888888", "#ffffff", "#ffffff");
+        }
+    }
+
     float[] Compute128BandSpectrum()
     {
-        int n = AudioMonitor.Instance.CopyLatest(_audioSamples);
+        int n = AudioMonitor.Instance.CopyLatestStereo(_audioLeft, _audioRight);
         for (int i = 0; i < 2048; i++)
         {
-            _fft[i].X = i < n ? _audioSamples[i] * HannWindow[i] : 0;
-            _fft[i].Y = 0;
+            float w = HannWindow[i];
+            _fftL[i].X = i < n ? _audioLeft[i] * w : 0;
+            _fftL[i].Y = 0;
+            _fftR[i].X = i < n ? _audioRight[i] * w : 0;
+            _fftR[i].Y = 0;
         }
-        NAudio.Dsp.FastFourierTransform.FFT(true, 11, _fft);
+        NAudio.Dsp.FastFourierTransform.FFT(true, 11, _fftL);
+        NAudio.Dsp.FastFourierTransform.FFT(true, 11, _fftR);
 
         var outArr = new float[128];
         double binHz = AudioMonitor.Instance.SampleRate / 2048.0;
@@ -701,15 +776,16 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
             double f1 = lo * Math.Pow(hi / lo, (b + 1) / 64.0);
             int i0 = Math.Max(1, (int)(f0 / binHz));
             int i1 = Math.Min(1023, Math.Max(i0, (int)(f1 / binHz)));
-            double peak = 0;
+            double peakL = 0, peakR = 0;
             for (int i = i0; i <= i1; i++)
             {
-                double mag = Math.Sqrt(_fft[i].X * _fft[i].X + _fft[i].Y * _fft[i].Y);
-                if (mag > peak) peak = mag;
+                double magL = Math.Sqrt(_fftL[i].X * _fftL[i].X + _fftL[i].Y * _fftL[i].Y);
+                double magR = Math.Sqrt(_fftR[i].X * _fftR[i].X + _fftR[i].Y * _fftR[i].Y);
+                if (magL > peakL) peakL = magL;
+                if (magR > peakR) peakR = magR;
             }
-            float val = (float)Math.Clamp(peak * 14.0, 0, 1.5);
-            outArr[b] = val;
-            outArr[64 + b] = val;
+            outArr[b] = (float)Math.Clamp(peakL * 14.0, 0, 1.5);
+            outArr[64 + b] = (float)Math.Clamp(peakR * 14.0, 0, 1.5);
         }
         return outArr;
     }
@@ -732,7 +808,14 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
         try
         {
             var lang = CultureInfo.CurrentUICulture.Name.ToLowerInvariant();
-            var genJson = JsonSerializer.Serialize(new { fps = 60, language = lang });
+            var scr = Native.PrimaryScreenBounds();
+            var genJson = JsonSerializer.Serialize(new
+            {
+                fps = 60,
+                language = lang,
+                audioprocessing = true,
+                resolution = new { width = scr.Width, height = scr.Height }
+            });
 
             var dir = Directory.Exists(target) ? target : Path.GetDirectoryName(target);
             if (string.IsNullOrEmpty(dir))
@@ -757,7 +840,7 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
                 }
             }
 
-            // Preset- / Benutzer-Überschreibungen aus fancy.wallpaper.json anwenden (immer im { value: ... } WE-Format)
+            // Preset- / Benutzer-Überschreibungen anwenden, dabei project.json-Metadaten (type, min, max, options) erhalten
             var mf = TryReadManifest(target);
             if (!string.IsNullOrWhiteSpace(mf?.UserPropertiesJson))
             {
@@ -766,18 +849,58 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
                 {
                     foreach (var p in udoc.RootElement.EnumerateObject())
                     {
-                        if (p.Value.ValueKind == JsonValueKind.Object && p.Value.TryGetProperty("value", out _))
+                        JsonElement valEl = p.Value.ValueKind == JsonValueKind.Object && p.Value.TryGetProperty("value", out var innerV)
+                            ? innerV : p.Value;
+                        if (merged.TryGetValue(p.Name, out var existingObj) && existingObj.ValueKind == JsonValueKind.Object)
+                        {
+                            var dict = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
+                            foreach (var ep in existingObj.EnumerateObject()) dict[ep.Name] = ep.Value.Clone();
+                            dict["value"] = valEl.Clone();
+                            using var rebuilt = JsonDocument.Parse(JsonSerializer.Serialize(dict));
+                            merged[p.Name] = rebuilt.RootElement.Clone();
+                        }
+                        else if (p.Value.ValueKind == JsonValueKind.Object && p.Value.TryGetProperty("value", out _))
                         {
                             merged[p.Name] = p.Value.Clone();
                         }
                         else
                         {
-                            using var wrapped = JsonDocument.Parse($"{{\"value\":{p.Value.GetRawText()}}}");
+                            using var wrapped = JsonDocument.Parse($"{{\"value\":{valEl.GetRawText()}}}");
                             merged[p.Name] = wrapped.RootElement.Clone();
                         }
                     }
                 }
             }
+
+            // Directory-Properties für wallpaperRequestRandomFileForProperty auflösen
+            var dirFilesMap = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            var host = VirtualHostForDir(dir);
+            foreach (var (propName, propEl) in merged)
+            {
+                if (propEl.ValueKind != JsonValueKind.Object) continue;
+                var pType = propEl.TryGetProperty("type", out var tEl) && tEl.ValueKind == JsonValueKind.String ? tEl.GetString() : null;
+                if (!string.Equals(pType, "directory", StringComparison.OrdinalIgnoreCase)) continue;
+                var pVal = propEl.TryGetProperty("value", out var vEl) && vEl.ValueKind == JsonValueKind.String ? vEl.GetString() : null;
+                string searchDir = !string.IsNullOrWhiteSpace(pVal) && Directory.Exists(pVal)
+                    ? pVal
+                    : (!string.IsNullOrWhiteSpace(pVal) && Directory.Exists(Path.Combine(dir, pVal.Replace('/', '\\').TrimStart('\\')))
+                        ? Path.Combine(dir, pVal.Replace('/', '\\').TrimStart('\\'))
+                        : dir);
+                try
+                {
+                    var files = Directory.EnumerateFiles(searchDir)
+                        .Where(f => WallpaperEngine.IsImage(f) || WallpaperEngine.IsVideo(f) || f.EndsWith(".gif", StringComparison.OrdinalIgnoreCase))
+                        .Take(256)
+                        .Select(f => f.StartsWith(dir, StringComparison.OrdinalIgnoreCase)
+                            ? $"https://{host}/{EscapeRelativeUrlPath(Path.GetRelativePath(dir, f).Replace('\\', '/'))}"
+                            : new Uri(f).AbsoluteUri)
+                        .ToList();
+                    if (files.Count > 0) dirFilesMap[propName] = files;
+                }
+                catch { }
+            }
+            if (dirFilesMap.Count > 0)
+                await _web.CoreWebView2.ExecuteScriptAsync($"window.__feDirFiles={JsonSerializer.Serialize(dirFilesMap)};");
 
             var propsJson = merged.Count > 0 ? JsonSerializer.Serialize(merged) : "null";
             await _web.CoreWebView2.ExecuteScriptAsync($"window.__feDeliverProps&&window.__feDeliverProps({genJson},{propsJson});");

@@ -154,13 +154,46 @@ public partial class BootWindow : Window
         }, DispatcherPriority.Render);
     }
 
-    void StyleWipeBar()
+    void StyleWipeBar(bool vertical)
     {
         var c = Theme.Accent;
         var hi = Color.FromRgb(
             (byte)Math.Min(255, c.R + (255 - c.R) * 0.50),
             (byte)Math.Min(255, c.G + (255 - c.G) * 0.50),
             (byte)Math.Min(255, c.B + (255 - c.B) * 0.50));
+
+        if (vertical)
+        {
+            WipeBar.Width = double.NaN;
+            WipeBar.Height = 170;
+            WipeBar.HorizontalAlignment = HorizontalAlignment.Stretch;
+            WipeBar.VerticalAlignment = VerticalAlignment.Top;
+            WipeAccentBand.Width = double.NaN;
+            WipeAccentBand.Height = 22;
+            WipeAccentBand.HorizontalAlignment = HorizontalAlignment.Stretch;
+            WipeAccentBand.VerticalAlignment = VerticalAlignment.Center;
+            WipeCore.Width = double.NaN;
+            WipeCore.Height = 4;
+            WipeCore.HorizontalAlignment = HorizontalAlignment.Stretch;
+            WipeCore.VerticalAlignment = VerticalAlignment.Center;
+        }
+        else
+        {
+            WipeBar.Width = 170;
+            WipeBar.Height = double.NaN;
+            WipeBar.HorizontalAlignment = HorizontalAlignment.Left;
+            WipeBar.VerticalAlignment = VerticalAlignment.Stretch;
+            WipeAccentBand.Width = 22;
+            WipeAccentBand.Height = double.NaN;
+            WipeAccentBand.HorizontalAlignment = HorizontalAlignment.Center;
+            WipeAccentBand.VerticalAlignment = VerticalAlignment.Stretch;
+            WipeCore.Width = 4;
+            WipeCore.Height = double.NaN;
+            WipeCore.HorizontalAlignment = HorizontalAlignment.Center;
+            WipeCore.VerticalAlignment = VerticalAlignment.Stretch;
+        }
+
+        var endPt = vertical ? new Point(0, 1) : new Point(1, 0);
 
         // Weicher, breiter Lichtschein (rein per Gradient -> 120 FPS ohne DropShadow-Last)
         WipeOuterGlow.Background = Theme.Frozen(new LinearGradientBrush(
@@ -173,7 +206,7 @@ public partial class BootWindow : Window
                 new(Color.FromArgb(0xAA, c.R, c.G, c.B), 0.56),
                 new(Color.FromArgb(0x40, c.R, c.G, c.B), 0.72),
                 new(Color.FromArgb(0x00, c.R, c.G, c.B), 1.00),
-            }, new Point(0, 0), new Point(1, 0)));
+            }, new Point(0, 0), endPt));
 
         // Klar sichtbarer, edler Haupt-Balken in Akzentfarbe
         WipeAccentBand.Background = Theme.Frozen(new LinearGradientBrush(
@@ -184,7 +217,7 @@ public partial class BootWindow : Window
                 new(Color.FromArgb(0xFF, hi.R, hi.G, hi.B), 0.50),
                 new(Color.FromArgb(0xF0, c.R, c.G, c.B), 0.75),
                 new(Color.FromArgb(0x00, c.R, c.G, c.B), 1.0),
-            }, new Point(0, 0), new Point(1, 0)));
+            }, new Point(0, 0), endPt));
     }
 
     void StopWipe()
@@ -202,24 +235,69 @@ public partial class BootWindow : Window
 
     /// <summary>
     /// Frame-exakter Wipe (native Monitor-Hz, z. B. 120/180 FPS):
-    /// Balken-Mitte und Video-Kante (RevealClip) teilen sich in jedem einzelnen Frame exakt dieselbe X-Koordinate -> 0 px Lücke!
+    /// Balken-Mitte und Video-Kante (RevealClip) teilen sich in jedem einzelnen Frame exakt dieselbe Koordinate -> 0 px Lücke!
     /// </summary>
     void RunWipe(bool wipeIn, Action? onDone)
     {
         StopWipe();
-        StyleWipeBar();
         double w = ActualWidth > 100 ? ActualWidth : SystemParameters.PrimaryScreenWidth;
         double h = ActualHeight > 100 ? ActualHeight : SystemParameters.PrimaryScreenHeight;
-        double halfBar = WipeBar.Width / 2.0;
+
+        if (!Config.Current.BootWipeEnabled)
+        {
+            RevealClip.BeginAnimation(RectangleGeometry.RectProperty, null);
+            RevealClip.Rect = wipeIn ? new Rect(0, 0, w, h) : new Rect(0, 0, 0, 0);
+            WipeBar.Visibility = Visibility.Collapsed;
+            onDone?.Invoke();
+            return;
+        }
+
+        string dir = (Config.Current.BootWipeDirection ?? "left").Trim().ToLowerInvariant();
+        if (dir is not ("left" or "right" or "top" or "bottom")) dir = "left";
+        bool vertical = dir is "top" or "bottom";
+
+        StyleWipeBar(vertical);
+        double halfBar = (vertical ? WipeBar.Height : WipeBar.Width) / 2.0;
         double dur = WipeSeconds;
 
         RevealClip.BeginAnimation(RectangleGeometry.RectProperty, null);
         WipeBarX.BeginAnimation(TranslateTransform.XProperty, null);
+        WipeBarX.BeginAnimation(TranslateTransform.YProperty, null);
         WipeBar.BeginAnimation(OpacityProperty, null);
 
-        double startX = wipeIn ? 0 : w;
-        RevealClip.Rect = new Rect(0, 0, startX, h);
-        WipeBarX.X = startX - halfBar;
+        void ApplyProgress(double eased)
+        {
+            if (dir == "left")
+            {
+                double x = wipeIn ? eased * w : (1.0 - eased) * w;
+                RevealClip.Rect = new Rect(0, 0, Math.Max(0, x), h);
+                WipeBarX.X = x - halfBar;
+                WipeBarX.Y = 0;
+            }
+            else if (dir == "right")
+            {
+                double x = wipeIn ? (1.0 - eased) * w : eased * w;
+                RevealClip.Rect = new Rect(x, 0, Math.Max(0, w - x), h);
+                WipeBarX.X = x - halfBar;
+                WipeBarX.Y = 0;
+            }
+            else if (dir == "top")
+            {
+                double y = wipeIn ? eased * h : (1.0 - eased) * h;
+                RevealClip.Rect = new Rect(0, 0, w, Math.Max(0, y));
+                WipeBarX.X = 0;
+                WipeBarX.Y = y - halfBar;
+            }
+            else // bottom
+            {
+                double y = wipeIn ? (1.0 - eased) * h : eased * h;
+                RevealClip.Rect = new Rect(0, y, w, Math.Max(0, h - y));
+                WipeBarX.X = 0;
+                WipeBarX.Y = y - halfBar;
+            }
+        }
+
+        ApplyProgress(0);
         WipeBar.Opacity = 0;
         WipeBar.Visibility = Visibility.Visible;
 
@@ -228,11 +306,7 @@ public partial class BootWindow : Window
         {
             double raw = Math.Clamp(_wipeWatch.Elapsed.TotalSeconds / dur, 0, 1);
             double eased = EaseCubicInOut(raw);
-            double x = wipeIn ? eased * w : (1.0 - eased) * w;
-
-            // Exakt dieselbe X-Position für Video-Kante und Balken-Mitte -> absolut nahtlos ohne Lücke!
-            RevealClip.Rect = new Rect(0, 0, x, h);
-            WipeBarX.X = x - halfBar;
+            ApplyProgress(eased);
 
             // Sanftes Ein-/Ausblenden des Balkens an den äußersten Bildschirmkanten
             double edgeFade = Math.Min(Math.Min(raw / 0.08, (1.0 - raw) / 0.10), 1.0);
@@ -241,7 +315,7 @@ public partial class BootWindow : Window
             if (raw >= 1.0)
             {
                 StopWipe();
-                RevealClip.Rect = new Rect(0, 0, wipeIn ? w : 0, h);
+                RevealClip.Rect = wipeIn ? new Rect(0, 0, w, h) : new Rect(0, 0, 0, 0);
                 WipeBar.Visibility = Visibility.Collapsed;
                 onDone?.Invoke();
             }

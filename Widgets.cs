@@ -524,6 +524,8 @@ public sealed class AudioMonitor : IMMNotificationClient
     public static AudioMonitor Instance { get; } = new();
 
     readonly float[] _ring = new float[4096];
+    readonly float[] _ringL = new float[4096];
+    readonly float[] _ringR = new float[4096];
     readonly object _lock = new();
     int _pos;
     long _lastLoud;
@@ -596,11 +598,15 @@ public sealed class AudioMonitor : IMMNotificationClient
         {
             for (int i = 0; i + ch <= f.Length; i += ch)
             {
+                float l = f[i];
+                float r = ch > 1 ? f[i + 1] : l;
                 float m = 0;
                 for (int c = 0; c < ch; c++) m += f[i + c];
                 m /= ch;
                 if (Math.Abs(m) > 0.0003f) loud = true; // auch sehr leise Musik erkennen
                 _ring[_pos] = m;
+                _ringL[_pos] = l;
+                _ringR[_pos] = r;
                 _pos = (_pos + 1) % _ring.Length;
             }
         }
@@ -614,6 +620,22 @@ public sealed class AudioMonitor : IMMNotificationClient
         {
             int start = (_pos - n + _ring.Length) % _ring.Length;
             for (int i = 0; i < n; i++) dest[i] = _ring[(start + i) % _ring.Length];
+        }
+        return n;
+    }
+
+    public int CopyLatestStereo(float[] left, float[] right)
+    {
+        int n = Math.Min(Math.Min(left.Length, right.Length), _ring.Length);
+        lock (_lock)
+        {
+            int start = (_pos - n + _ring.Length) % _ring.Length;
+            for (int i = 0; i < n; i++)
+            {
+                int idx = (start + i) % _ring.Length;
+                left[i] = _ringL[idx];
+                right[i] = _ringR[idx];
+            }
         }
         return n;
     }
