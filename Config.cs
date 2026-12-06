@@ -116,6 +116,9 @@ public sealed class ShellSettings
     public string Accent { get; set; } = "#38C6F4";
     public string Font { get; set; } = "Segoe UI";
     public string? ActivePreset { get; set; }
+    /// <summary>Hintergrundbild der FancyEngine-App selbst (Standard: Cosmic Obsidian Eclipse; leer "" = schlichtes Dunkel).</summary>
+    public string? AppBackdrop { get; set; } = AppBackdrops.DefaultFileName;
+    public double AppBackdropOpacity { get; set; } = 0.34;
 
     // Desktop-Widgets
     public Dictionary<string, WidgetConfig> Widgets { get; set; } = new();
@@ -173,11 +176,17 @@ public sealed class ShellSettings
     // Musik-Widget
     public bool MediaSpotifyOnly { get; set; } = true;
     public bool MediaHideWhenIdle { get; set; }
+    /// <summary>Erlaubt Klicken &amp; Ziehen auf der Song-Fortschrittsleiste zum Spulen.</summary>
+    public bool MediaAllowSeek { get; set; } = true;
+    /// <summary>Zeigt eine eigene Lautstärke-Leiste direkt im Musik-/Spotify-Widget.</summary>
+    public bool MediaShowVolumeBar { get; set; }
 
     // Taskleiste (wie TranslucentTB)
     public bool TaskbarEnabled { get; set; } = true;
     /// <summary>Auf dem leeren Desktop ausblenden, am unteren Rand wieder ausklappen.</summary>
     public bool TaskbarHideOnDesktop { get; set; } = true;
+    /// <summary>Taskleiste dauerhaft komplett ausblenden (fährt auch am unteren Rand nicht wieder ein).</summary>
+    public bool TaskbarCompletelyHidden { get; set; }
 
     // Titelleisten aller Programme
     public bool TitlebarEnabled { get; set; } = true;
@@ -241,6 +250,8 @@ public sealed class ShellSettings
 
     // System
     public bool WinKeyOpensLauncher { get; set; }
+    /// <summary>Zuletzt angezeigter Update-Willkommensbildschirm (Wallpaper-Auswahl beim 1. Start nach Update).</summary>
+    public string? LastUpdateWelcomeVersion { get; set; }
 
     public List<DockItem> DockItems { get; set; } = DefaultDockItems();
 
@@ -353,6 +364,9 @@ public static class Config
             Current = new();
         }
         if (Current.Title == "NovaShell") Current.Title = "FancyEngine";
+        // Wenn noch kein App-Hintergrund gesetzt ist (oder auf eine entfernte Datei zeigt), automatisch Standard-Bild 2 nutzen
+        if (Current.AppBackdrop == null || (Current.AppBackdrop.Length > 0 && AppBackdrops.ResolvePath(Current.AppBackdrop) == null))
+            Current.AppBackdrop = AppBackdrops.DefaultFileName;
         Current.DockItems ??= ShellSettings.DefaultDockItems();
         Current.Widgets ??= new();
         Current.DesktopApps ??= new();

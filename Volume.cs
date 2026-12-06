@@ -74,6 +74,77 @@ public static class VolumeEngine
         return true;
     });
 
+    /// <summary>Liest Lautstärke &amp; Mute einer App nach Namen (z. B. „Spotify“), sonst Gesamtlautstärke.</summary>
+    public static (float Volume, bool Muted, bool MatchedApp) GetPlayerVolume(string? appHint)
+    {
+        (float Volume, bool Muted, bool MatchedApp) res = (GetOutput(), false, false);
+        WithDefault(DataFlow.Render, d =>
+        {
+            if (!string.IsNullOrWhiteSpace(appHint))
+            {
+                var mgr = d.AudioSessionManager;
+                mgr.RefreshSessions();
+                for (int i = 0; i < mgr.Sessions.Count; i++)
+                {
+                    try
+                    {
+                        var s = mgr.Sessions[i];
+                        if (s.State == NAudio.CoreAudioApi.Interfaces.AudioSessionState.AudioSessionStateExpired) continue;
+                        var name = SessionName(s, (int)s.GetProcessID);
+                        if (name.Contains(appHint, StringComparison.OrdinalIgnoreCase))
+                        {
+                            res = (s.SimpleAudioVolume.Volume, s.SimpleAudioVolume.Mute, true);
+                            return true;
+                        }
+                    }
+                    catch { }
+                }
+            }
+            res = (d.AudioEndpointVolume.MasterVolumeLevelScalar, d.AudioEndpointVolume.Mute, false);
+            return true;
+        });
+        return res;
+    }
+
+    /// <summary>Setzt Lautstärke (und optional Mute) für eine App nach Namen (z. B. „Spotify“), sonst Gesamtlautstärke.</summary>
+    public static void SetPlayerVolume(string? appHint, float? volume, bool? mute = null) => WithDefault(DataFlow.Render, d =>
+    {
+        bool found = false;
+        if (!string.IsNullOrWhiteSpace(appHint))
+        {
+            var mgr = d.AudioSessionManager;
+            mgr.RefreshSessions();
+            for (int i = 0; i < mgr.Sessions.Count; i++)
+            {
+                try
+                {
+                    var s = mgr.Sessions[i];
+                    if (s.State == NAudio.CoreAudioApi.Interfaces.AudioSessionState.AudioSessionStateExpired) continue;
+                    var name = SessionName(s, (int)s.GetProcessID);
+                    if (!name.Contains(appHint, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (volume.HasValue)
+                    {
+                        s.SimpleAudioVolume.Volume = Math.Clamp(volume.Value, 0f, 1f);
+                        if (volume.Value > 0 && !mute.HasValue) s.SimpleAudioVolume.Mute = false;
+                    }
+                    if (mute.HasValue) s.SimpleAudioVolume.Mute = mute.Value;
+                    found = true;
+                }
+                catch { }
+            }
+        }
+        if (!found)
+        {
+            if (volume.HasValue)
+            {
+                d.AudioEndpointVolume.MasterVolumeLevelScalar = Math.Clamp(volume.Value, 0f, 1f);
+                if (volume.Value > 0 && !mute.HasValue) d.AudioEndpointVolume.Mute = false;
+            }
+            if (mute.HasValue) d.AudioEndpointVolume.Mute = mute.Value;
+        }
+        return true;
+    });
+
     /// <summary>Alle Ausgabegeräte und alle Apps darauf auf 100 % und Stummschaltung aus.</summary>
     public static int MaxAllOutputs()
     {

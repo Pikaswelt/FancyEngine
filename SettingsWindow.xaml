@@ -14,6 +14,19 @@
       <ColumnDefinition Width="*"/>
     </Grid.ColumnDefinitions>
 
+    <!-- App-Hintergrundbild (Sportwagen / Epic Backdrop) + dunkles Glas-Overlay -->
+    <Image x:Name="AppBackdropImage" Grid.ColumnSpan="2" Stretch="UniformToFill" IsHitTestVisible="False"
+           Opacity="0.34" RenderOptions.BitmapScalingMode="HighQuality"/>
+    <Border x:Name="AppBackdropScrim" Grid.ColumnSpan="2" IsHitTestVisible="False" Visibility="Collapsed">
+      <Border.Background>
+        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+          <GradientStop Color="#CC0A0A10" Offset="0"/>
+          <GradientStop Color="#990C0C14" Offset="0.5"/>
+          <GradientStop Color="#D909090E" Offset="1"/>
+        </LinearGradientBrush>
+      </Border.Background>
+    </Border>
+
     <!-- Subtiler Ambient-Glow im Hintergrund -->
     <Border Grid.ColumnSpan="2" IsHitTestVisible="False" Opacity="0.14">
       <Border.Background>
@@ -25,7 +38,7 @@
     </Border>
 
     <!-- Seitenleiste -->
-    <Border Background="#111118" BorderBrush="#1AFFFFFF" BorderThickness="0,0,1,0">
+    <Border Background="#CC111118" BorderBrush="#1AFFFFFF" BorderThickness="0,0,1,0">
       <Grid Margin="16,20,16,16">
         <Grid.RowDefinitions>
           <RowDefinition Height="Auto"/>
@@ -43,7 +56,9 @@
           </StackPanel>
         </StackPanel>
 
-        <StackPanel x:Name="Nav" Grid.Row="1" WindowChrome.IsHitTestVisibleInChrome="True"/>
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" WindowChrome.IsHitTestVisibleInChrome="True">
+          <StackPanel x:Name="Nav"/>
+        </ScrollViewer>
 
         <StackPanel Grid.Row="2" WindowChrome.IsHitTestVisibleInChrome="True">
           <Button x:Name="EditButton" Style="{StaticResource AccentButton}" Click="Edit_Click" Padding="12,10">
@@ -52,7 +67,7 @@
               <TextBlock x:Name="EditButtonText" Text="Widgets anordnen"/>
             </StackPanel>
           </Button>
-          <TextBlock Text="v0.5 · Änderungen werden sofort gespeichert" Foreground="#66FFFFFF" FontSize="11"
+          <TextBlock Text="v0.5.1 · Änderungen werden sofort gespeichert" Foreground="#66FFFFFF" FontSize="11"
                      HorizontalAlignment="Center" Margin="0,12,0,0"/>
         </StackPanel>
       </Grid>
@@ -73,6 +88,70 @@
       <ScrollViewer x:Name="Scroller" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
         <ContentControl x:Name="PageHost" Margin="40,0,40,32" MaxWidth="780" HorizontalAlignment="Stretch" Focusable="False"/>
       </ScrollViewer>
+    </Grid>
+
+    <!-- Vollbild-Overlay (im FancyEngine-Fenster) für Wallpaper Engine 1-Klick-Sync -->
+    <Grid x:Name="WeSyncOverlay" Grid.ColumnSpan="2" Visibility="Collapsed" Panel.ZIndex="99" WindowChrome.IsHitTestVisibleInChrome="True">
+      <Image Source="pack://application:,,,/Assets/wallpaper_engine_sync.jpg" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality"/>
+      <Border>
+        <Border.Background>
+          <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+            <GradientStop Color="#B8070B14" Offset="0"/>
+            <GradientStop Color="#D8080C18" Offset="0.5"/>
+            <GradientStop Color="#F2070912" Offset="1"/>
+          </LinearGradientBrush>
+        </Border.Background>
+      </Border>
+
+      <Border HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="640" MinWidth="460" Margin="32"
+              CornerRadius="20" Padding="32,28" Background="#C80C101B" BorderBrush="#40FFFFFF" BorderThickness="1">
+        <StackPanel>
+          <Border x:Name="WeSyncBadge" CornerRadius="99" Padding="12,4" HorizontalAlignment="Center" Margin="0,0,0,14"
+                  Background="#3838C6F4" BorderBrush="#8838C6F4" BorderThickness="1">
+            <TextBlock x:Name="WeSyncBadgeText" Text="WALLPAPER ENGINE SYNC" FontSize="10.5" FontWeight="Bold" Foreground="#A8EAFF"/>
+          </Border>
+
+          <TextBlock x:Name="WeSyncTitle" Text="Wird synchronisiert …" FontSize="28" FontWeight="SemiBold"
+                     Foreground="White" HorizontalAlignment="Center" TextAlignment="Center"/>
+          <TextBlock x:Name="WeSyncSubtitle" Text="Suche nach Wallpaper-Engine-Bibliotheken …" FontSize="13.5"
+                     Foreground="#CCFFFFFF" HorizontalAlignment="Center" TextAlignment="Center"
+                     TextWrapping="Wrap" Margin="0,8,0,0"/>
+
+          <!-- Fortschrittsbalken -->
+          <Grid x:Name="WeSyncBarWrap" Height="8" Margin="0,22,0,0">
+            <Border Height="8" CornerRadius="4" Background="#2EFFFFFF"/>
+            <Border x:Name="WeSyncBarFill" Height="8" CornerRadius="4" HorizontalAlignment="Left" Width="0"
+                    Background="{DynamicResource AccentBarBrush}"/>
+          </Grid>
+          <TextBlock x:Name="WeSyncPercent" Text="0 %" FontSize="12" Foreground="#AAFFFFFF"
+                     HorizontalAlignment="Right" Margin="0,6,2,0"/>
+
+          <!-- Ergebnis-Kacheln (am Ende sichtbar) -->
+          <WrapPanel x:Name="WeSyncStats" HorizontalAlignment="Center" Margin="0,16,0,0" Visibility="Collapsed"/>
+
+          <!-- Fehler- / Hinweisbox (wenn etwas schief lief) -->
+          <Border x:Name="WeSyncErrorBox" Visibility="Collapsed" Margin="0,14,0,0" CornerRadius="12" Padding="14,10"
+                  Background="#33FF453A" BorderBrush="#77FF6B6B" BorderThickness="1">
+            <StackPanel>
+              <TextBlock x:Name="WeSyncErrorHeader" Text="Was nicht geklappt hat:" FontSize="12.5" FontWeight="SemiBold"
+                         Foreground="#FFFF9A9A" Margin="0,0,0,6"/>
+              <ScrollViewer MaxHeight="130" VerticalScrollBarVisibility="Auto">
+                <TextBlock x:Name="WeSyncErrorText" FontSize="12" Foreground="#FFE6E6E6" TextWrapping="Wrap"/>
+              </ScrollViewer>
+            </StackPanel>
+          </Border>
+
+          <!-- Aktionsbuttons -->
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,22,0,0">
+            <Button x:Name="WeSyncCancelBtn" Style="{StaticResource SecondaryButton}" Content="Abbrechen"
+                    Padding="18,10" Click="WeSyncCancel_Click"/>
+            <Button x:Name="WeSyncGalleryBtn" Style="{StaticResource AccentButton}" Content="Zur Hintergrund-Galerie"
+                    Padding="18,10" Margin="0,0,10,0" Visibility="Collapsed" Click="WeSyncGallery_Click"/>
+            <Button x:Name="WeSyncCloseBtn" Style="{StaticResource SecondaryButton}" Content="Schließen"
+                    Padding="18,10" Visibility="Collapsed" Click="WeSyncClose_Click"/>
+          </StackPanel>
+        </StackPanel>
+      </Border>
     </Grid>
   </Grid>
 </Window>

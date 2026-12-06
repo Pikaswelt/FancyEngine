@@ -16,21 +16,23 @@ namespace FancyEngine;
 /// <summary>Einstellungen: Seitenleiste + Karten. Jede Änderung wird sofort angewendet und gespeichert.</summary>
 public partial class SettingsWindow : Window
 {
-    static readonly (string Key, string Glyph, string Title)[] Pages =
+    static readonly (string Key, string Glyph, string Title, string? Group)[] Pages =
     [
-        ("desktop", "", "Desktop"),
-        ("presets", "", "Homescreens"),
-        ("apps", "", "Desktop-Apps"),
-        ("dock", "", "Dock"),
-        ("wallpaper", "", "Hintergrund"),
-        ("rgb", "\uE790", "PC-Beleuchtung"),
-        ("taskbar", "", "Taskleiste"),
-        ("volume", "", "Lautstärke"),
-        ("notify", "", "Benachrichtigungen"),
-        ("look", "", "Aussehen"),
-        ("lock", "", "Sperrbildschirm"),
-        ("boot", "", "Start-Animation"),
-        ("system", "", "System"),
+        ("home",      "\uE80F", "Home",             "ÜBERSICHT"),
+        ("desktop",   "",      "Desktop",          "DESKTOP"),
+        ("presets",   "",      "Homescreens",      null),
+        ("apps",      "",      "Desktop-Apps",     null),
+        ("dock",      "",      "Dock",             null),
+        ("wallpaper", "",      "Hintergrund",      "MEDIEN & OPTIK"),
+        ("weimport",  "\uE896", "Wallpaper Engine", null),
+        ("look",      "",      "Aussehen",         null),
+        ("rgb",       "\uE790", "PC-Beleuchtung",   null),
+        ("taskbar",   "",      "Taskleiste",       "SYSTEM & AUDIO"),
+        ("volume",    "",      "Lautstärke",       null),
+        ("notify",    "",      "Benachrichtigungen", null),
+        ("lock",      "",      "Sperrbildschirm",  null),
+        ("boot",      "",      "Start-Animation",  null),
+        ("system",    "",      "System",           null),
     ];
 
     static readonly string[] Swatches =
@@ -42,7 +44,7 @@ public partial class SettingsWindow : Window
     readonly DispatcherTimer _apply = new() { Interval = TimeSpan.FromMilliseconds(70) };
     readonly DispatcherTimer _save = new() { Interval = TimeSpan.FromMilliseconds(500) };
     readonly Dictionary<string, RadioButton> _nav = new();
-    string _page = "desktop";
+    string _page = "home";
 
     public SettingsWindow()
     {
@@ -51,17 +53,42 @@ public partial class SettingsWindow : Window
 
         _apply.Tick += (_, _) => { _apply.Stop(); App.Current.ApplySettings(); };
         _save.Tick += (_, _) => { _save.Stop(); SaveNow(); };
-        Closed += (_, _) => { if (_save.IsEnabled) { _save.Stop(); SaveNow(); } };
-
-        foreach (var (key, glyph, title) in Pages)
+        Closed += (_, _) =>
         {
+            try { _ytCts?.Cancel(); } catch { }
+            try { _weCts?.Cancel(); } catch { }
+            if (_save.IsEnabled) { _save.Stop(); SaveNow(); }
+        };
+
+        foreach (var (key, glyph, title, group) in Pages)
+        {
+            if (!string.IsNullOrEmpty(group))
+            {
+                Nav.Children.Add(new TextBlock
+                {
+                    Text = group,
+                    FontSize = 10,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = new SolidColorBrush(Color.FromArgb(0x66, 255, 255, 255)),
+                    Margin = new Thickness(12, Nav.Children.Count == 0 ? 0 : 14, 0, 5)
+                });
+            }
             var rb = new RadioButton { Content = title, Tag = glyph, GroupName = "nav", Style = (Style)FindResource("NavItem") };
             rb.Checked += (_, _) => { if (_page != key || PageHost.Content == null) ShowPage(key); };
             _nav[key] = rb;
             Nav.Children.Add(rb);
         }
-        ShowPage("desktop");
+        ShowPage("home");
         SyncEditMode();
+        ApplyAppBackdrop();
+    }
+
+    public void ApplyAppBackdrop()
+    {
+        var bmp = AppBackdrops.LoadBitmap(Config.Current.AppBackdrop, decodeWidth: 1600);
+        AppBackdropImage.Source = bmp;
+        AppBackdropImage.Opacity = Math.Clamp(Config.Current.AppBackdropOpacity, 0.08, 0.85);
+        AppBackdropScrim.Visibility = bmp != null ? Visibility.Visible : Visibility.Collapsed;
     }
 
     // ---------- Navigation ----------
@@ -71,10 +98,13 @@ public partial class SettingsWindow : Window
         if (_nav.TryGetValue(key, out var rb) && rb.IsChecked != true) rb.IsChecked = true;
         PageHost.Content = key switch
         {
+            "home" => HomePage(),
+            "desktop" => DesktopPage(),
             "presets" => PresetsPage(),
             "dock" => DockPage(),
             "apps" => AppsPage(),
             "wallpaper" => WallpaperPage(),
+            "weimport" => WallpaperEngineImportPage(),
             "rgb" => RgbPage(),
             "taskbar" => TaskbarPage(),
             "notify" => NotifyPage(),
@@ -83,7 +113,7 @@ public partial class SettingsWindow : Window
             "lock" => LockPage(),
             "boot" => BootPage(),
             "system" => SystemPage(),
-            _ => DesktopPage(),
+            _ => HomePage(),
         };
         Scroller.ScrollToTop();
     }
@@ -106,6 +136,132 @@ public partial class SettingsWindow : Window
     void Min_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
     void Close_Click(object sender, RoutedEventArgs e) => Close();
 
+    void WeSyncCancel_Click(object sender, RoutedEventArgs e) => _weCts?.Cancel();
+    void WeSyncClose_Click(object sender, RoutedEventArgs e) => WeSyncOverlay.Visibility = Visibility.Collapsed;
+    void WeSyncGallery_Click(object sender, RoutedEventArgs e)
+    {
+        WeSyncOverlay.Visibility = Visibility.Collapsed;
+        ShowPage("wallpaper");
+    }
+
+    void ShowWeSyncProgress(string title, string subtitle)
+    {
+        WeSyncOverlay.Visibility = Visibility.Visible;
+        WeSyncBadge.Background = new SolidColorBrush(Color.FromArgb(0x38, 0x38, 0xC6, 0xF4));
+        WeSyncBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(0x88, 0x38, 0xC6, 0xF4));
+        WeSyncBadgeText.Foreground = new SolidColorBrush(Color.FromRgb(0xA8, 0xEA, 0xFF));
+        WeSyncBadgeText.Text = "WALLPAPER ENGINE SYNC";
+        WeSyncTitle.Text = title;
+        WeSyncSubtitle.Text = subtitle;
+        WeSyncBarWrap.Visibility = Visibility.Visible;
+        WeSyncPercent.Visibility = Visibility.Visible;
+        WeSyncBarFill.Width = 0;
+        WeSyncPercent.Text = "0 %";
+        WeSyncStats.Children.Clear();
+        WeSyncStats.Visibility = Visibility.Collapsed;
+        WeSyncErrorBox.Visibility = Visibility.Collapsed;
+        WeSyncErrorText.Text = "";
+        WeSyncCancelBtn.Visibility = Visibility.Visible;
+        WeSyncGalleryBtn.Visibility = Visibility.Collapsed;
+        WeSyncCloseBtn.Visibility = Visibility.Collapsed;
+    }
+
+    void UpdateWeSyncProgress(double percent, string status)
+    {
+        double p = Math.Clamp(percent, 0, 100);
+        WeSyncSubtitle.Text = status;
+        double maxW = WeSyncBarWrap.ActualWidth > 40 ? WeSyncBarWrap.ActualWidth : 540;
+        WeSyncBarFill.Width = (p / 100.0) * maxW;
+        WeSyncPercent.Text = $"{p:0} %";
+    }
+
+    void ShowWeSyncResult(WallpaperEngineImportResult res, bool nothingFound = false)
+    {
+        WeSyncOverlay.Visibility = Visibility.Visible;
+        WeSyncBarWrap.Visibility = Visibility.Collapsed;
+        WeSyncPercent.Visibility = Visibility.Collapsed;
+        WeSyncCancelBtn.Visibility = Visibility.Collapsed;
+        WeSyncCloseBtn.Visibility = Visibility.Visible;
+
+        bool hasErrors = res.FailedCount > 0 || res.Errors.Count > 0 || nothingFound;
+        bool hasSuccess = res.ImportedCount > 0 || res.SettingsApplied || res.SkippedExistingCount > 0;
+
+        if (res.Cancelled)
+        {
+            WeSyncBadge.Background = new SolidColorBrush(Color.FromArgb(0x40, 0xFF, 0xB0, 0x20));
+            WeSyncBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(0x90, 0xFF, 0xB0, 0x20));
+            WeSyncBadgeText.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0xDB, 0x8A));
+            WeSyncBadgeText.Text = "ABGEBROCHEN";
+            WeSyncTitle.Text = "Synchronisierung abgebrochen";
+        }
+        else if (hasSuccess && !hasErrors)
+        {
+            WeSyncBadge.Background = new SolidColorBrush(Color.FromArgb(0x40, 0x30, 0xD1, 0x58));
+            WeSyncBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(0x90, 0x30, 0xD1, 0x58));
+            WeSyncBadgeText.Foreground = new SolidColorBrush(Color.FromRgb(0x88, 0xF5, 0xA8));
+            WeSyncBadgeText.Text = "ERFOLGREICH SYNCHRONISIERT";
+            WeSyncTitle.Text = res.ImportedCount > 0
+                ? $"{res.ImportedCount} Wallpaper erfolgreich übertragen!"
+                : "Alles bereits auf dem neuesten Stand!";
+        }
+        else if (hasSuccess && hasErrors)
+        {
+            WeSyncBadge.Background = new SolidColorBrush(Color.FromArgb(0x40, 0xFF, 0xB0, 0x20));
+            WeSyncBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(0x90, 0xFF, 0xB0, 0x20));
+            WeSyncBadgeText.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0xDB, 0x8A));
+            WeSyncBadgeText.Text = "TEILWEISE ERFOLGREICH";
+            WeSyncTitle.Text = $"{res.ImportedCount} übertragen · Hinweise vorhanden";
+        }
+        else
+        {
+            WeSyncBadge.Background = new SolidColorBrush(Color.FromArgb(0x45, 0xFF, 0x45, 0x3A));
+            WeSyncBadge.BorderBrush = new SolidColorBrush(Color.FromArgb(0x99, 0xFF, 0x6B, 0x6B));
+            WeSyncBadgeText.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0xA4, 0xA0));
+            WeSyncBadgeText.Text = "SYNCHRONISIERUNG FEHLGESCHLAGEN";
+            WeSyncTitle.Text = "Es konnte nichts übertragen werden";
+        }
+
+        WeSyncSubtitle.Text = res.Summary;
+        WeSyncGalleryBtn.Visibility = (res.ImportedCount > 0 || res.SkippedExistingCount > 0) ? Visibility.Visible : Visibility.Collapsed;
+
+        // Statistik-Pills
+        WeSyncStats.Children.Clear();
+        void AddStat(string text, Color bg, Color fg)
+        {
+            WeSyncStats.Children.Add(new Border
+            {
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(12, 6, 12, 6),
+                Margin = new Thickness(4),
+                Background = new SolidColorBrush(bg),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(0x40, 255, 255, 255)),
+                BorderThickness = new Thickness(1),
+                Child = new TextBlock { Text = text, FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(fg) }
+            });
+        }
+
+        if (res.ImportedCount > 0) AddStat($"✓ {res.ImportedCount} erfolgreich", Color.FromArgb(0x44, 0x30, 0xD1, 0x58), Color.FromRgb(0x8E, 0xF7, 0xAD));
+        if (res.ConvertedWebmCount > 0) AddStat($"🎬 {res.ConvertedWebmCount} WebM→MP4", Color.FromArgb(0x44, 0x7C, 0x5C, 0xFF), Color.FromRgb(0xC9, 0xBA, 0xFF));
+        if (res.SkippedExistingCount > 0) AddStat($"• {res.SkippedExistingCount} bereits vorhanden", Color.FromArgb(0x38, 0x38, 0xC6, 0xF4), Color.FromRgb(0xA6, 0xE7, 0xFF));
+        if (res.SkippedUnsupportedCount > 0) AddStat($"• {res.SkippedUnsupportedCount} Szenen/Web übersprungen", Color.FromArgb(0x38, 0xFF, 0xB0, 0x20), Color.FromRgb(0xFF, 0xDB, 0x8A));
+        if (res.FailedCount > 0) AddStat($"✕ {res.FailedCount} fehlgeschlagen", Color.FromArgb(0x48, 0xFF, 0x45, 0x3A), Color.FromRgb(0xFF, 0xA8, 0xA4));
+        if (res.SettingsApplied) AddStat("⚙ Einstellungen übernommen", Color.FromArgb(0x38, 0x0A, 0x84, 0xFF), Color.FromRgb(0x9E, 0xCC, 0xFF));
+        WeSyncStats.Visibility = WeSyncStats.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        // Fehlerdetails anzeigen, wenn etwas schief lief
+        if (res.Errors.Count > 0)
+        {
+            WeSyncErrorHeader.Text = res.Errors.Count == 1 ? "Was nicht geklappt hat:" : $"Was nicht geklappt hat ({res.Errors.Count}):";
+            WeSyncErrorText.Text = string.Join("\n", res.Errors.Take(20).Select(e => "• " + e))
+                + (res.Errors.Count > 20 ? $"\n… und {res.Errors.Count - 20} weitere Einträge." : "");
+            WeSyncErrorBox.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            WeSyncErrorBox.Visibility = Visibility.Collapsed;
+        }
+    }
+
     void Changed()
     {
         _apply.Stop(); _apply.Start();
@@ -120,6 +276,163 @@ public partial class SettingsWindow : Window
     // =====================================================================
     //  Seiten
     // =====================================================================
+    FrameworkElement HomePage()
+    {
+        var s = Config.Current;
+        var p = Page($"Willkommen zurück, {Environment.UserName}",
+            $"FancyEngine v{AppBackdrops.CurrentUpdateTag} · Alles Wichtige auf einen Blick – klicke auf eine Karte, um direkt dorthin zu springen.");
+
+        int activeWidgets = App.WidgetTypes.Count(w => s.Widget(w.Key).Enabled);
+        var wallLib = WallpaperEngine.Library();
+        string activeWallName = WallpaperEngine.ActiveFile != null
+            ? System.IO.Path.GetFileNameWithoutExtension(WallpaperEngine.ActiveFile)
+            : "Windows-Standard";
+        string taskbarMode = s.TaskbarCompletelyHidden
+            ? "Komplett ausgeblendet"
+            : (s.TaskbarHideOnDesktop ? "Auto-Ausblenden auf Desktop" : "Immer sichtbar");
+        string backdropLabel = string.IsNullOrWhiteSpace(s.AppBackdrop)
+            ? "Schlichtes Dunkel"
+            : (AppBackdrops.All.FirstOrDefault(b => string.Equals(b.FileName, s.AppBackdrop, StringComparison.OrdinalIgnoreCase))?.Title
+               ?? System.IO.Path.GetFileNameWithoutExtension(s.AppBackdrop));
+        string rgbStatus = s.RgbEnabled
+            ? (RgbEngine.HardwareFound ? $"Aktiv ({s.RgbMode})" : "An (kein Gerät erkannt)")
+            : "Aus";
+        string boostStatus = s.SoundBoostEnabled
+            ? $"Sound-Booster: {s.SoundBoostPercent:0} %"
+            : $"Ausgabe: {Math.Round(VolumeEngine.GetOutput() * 100):0} %";
+
+        // ---- Hero-Schnellstart ----
+        var heroBtns = new WrapPanel { Margin = new Thickness(0, 6, 0, 2) };
+        void AddQuickBtn(string text, Action act, bool accent = false)
+        {
+            var b = Btn(text, act, accent: accent);
+            b.Margin = new Thickness(0, 0, 8, 8);
+            heroBtns.Children.Add(b);
+        }
+        AddQuickBtn("Wallpaper Engine 1-Klick-Sync", () => ShowPage("weimport"), accent: true);
+        AddQuickBtn(App.Current.EditMode ? "Anordnen beenden" : "Widgets anordnen", () => { App.Current.SetEditMode(!App.Current.EditMode); RefreshPage("home"); });
+        AddQuickBtn("Homescreens", () => ShowPage("presets"));
+        AddQuickBtn("App-Hintergrund wählen", () => App.Current.ShowUpdateWelcome());
+        AddQuickBtn("Intro testen", () => { SaveNow(); App.Current.PlayBoot(null); });
+
+        p.Children.Add(Card(
+            Row("Schnellstart", "Die wichtigsten Aktionen direkt mit einem Klick", null, "\uE945", heroBtns)));
+
+        // ---- 2x2 Status-Karten ----
+        p.Children.Add(Section("Übersicht"));
+        var grid = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2, Margin = new Thickness(-6, 0, -6, 8) };
+
+        Border OverviewTile(string glyph, string title, string primary, string secondary, string actionText, Action onClick, UIElement? extraVisual = null)
+        {
+            var stack = new StackPanel();
+            var topRow = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+            var iconBadge = new Border
+            {
+                Width = 36, Height = 36, CornerRadius = new CornerRadius(10), Margin = new Thickness(0, 0, 12, 0),
+                Background = (Brush)Application.Current.Resources["AccentSoftBrush"],
+                Child = new TextBlock { Text = glyph, FontFamily = (FontFamily)FindResource("IconFont"), FontSize = 16, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
+            };
+            DockPanel.SetDock(iconBadge, Dock.Left);
+            topRow.Children.Add(iconBadge);
+            topRow.Children.Add(new StackPanel
+            {
+                VerticalAlignment = VerticalAlignment.Center,
+                Children =
+                {
+                    new TextBlock { Text = title, FontSize = 12, Foreground = Subtle },
+                    new TextBlock { Text = primary, FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, TextTrimming = TextTrimming.CharacterEllipsis }
+                }
+            });
+            stack.Children.Add(topRow);
+
+            if (extraVisual != null) stack.Children.Add(extraVisual);
+
+            stack.Children.Add(new TextBlock
+            {
+                Text = secondary, FontSize = 12, Foreground = Subtle, TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 12)
+            });
+
+            var openLink = new TextBlock
+            {
+                Text = actionText + " →", FontSize = 12.5, FontWeight = FontWeights.SemiBold,
+                Foreground = (Brush)Application.Current.Resources["AccentBrush"]
+            };
+            stack.Children.Add(openLink);
+
+            var card = new Border
+            {
+                Margin = new Thickness(6), Padding = new Thickness(18, 16, 18, 16), CornerRadius = new CornerRadius(14),
+                Cursor = Cursors.Hand,
+                Background = (Brush)FindResource("CardBrush"),
+                BorderBrush = (Brush)FindResource("CardBorderBrush"),
+                BorderThickness = new Thickness(1),
+                Child = stack
+            };
+            card.MouseLeftButtonUp += (_, _) => onClick();
+            return card;
+        }
+
+        // 1) Hintergrund-Vorschau
+        UIElement? wallThumbEl = null;
+        if (WallpaperEngine.ActiveFile != null && System.IO.File.Exists(WallpaperEngine.ActiveFile))
+        {
+            var thumb = IconLoader.Thumbnail(WallpaperEngine.ActiveFile, 360);
+            if (thumb != null)
+            {
+                wallThumbEl = new Border
+                {
+                    Height = 64, CornerRadius = new CornerRadius(8), Margin = new Thickness(0, 0, 0, 10),
+                    Background = new ImageBrush(thumb) { Stretch = Stretch.UniformToFill }
+                };
+            }
+        }
+        grid.Children.Add(OverviewTile(
+            "", "Hintergrund", activeWallName,
+            $"{wallLib.Length} Hintergründe in deiner Bibliothek · {(s.WallpaperRandomEnabled ? "Zufallswechsel aktiv" : "Manuell gewählt")}",
+            "Hintergründe verwalten", () => ShowPage("wallpaper"), wallThumbEl));
+
+        // 2) Desktop & Widgets
+        grid.Children.Add(OverviewTile(
+            "", "Desktop & Widgets", $"{activeWidgets} von {App.WidgetTypes.Length} Widgets aktiv",
+            $"{s.DockItems.Count} Apps im Dock · {s.DesktopApps.Count} Desktop-Apps · Spotify-Spulen {(s.MediaAllowSeek ? "an" : "aus")}",
+            "Widgets anpassen", () => ShowPage("desktop")));
+
+        // 3) Taskleiste & Optik
+        Theme.TryParse(s.Accent, out var accCol);
+        var accentRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10),
+            Children =
+            {
+                new Border { Width = 14, Height = 14, CornerRadius = new CornerRadius(7), Background = new SolidColorBrush(accCol), Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center },
+                new TextBlock { Text = $"App-Hintergrund: {backdropLabel}", FontSize = 12, Foreground = Brushes.White, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center }
+            }
+        };
+        grid.Children.Add(OverviewTile(
+            "", "Taskleiste & Optik", taskbarMode,
+            $"Schrift: {s.Font} · Akzent: {s.Accent}",
+            "Taskleiste & Aussehen", () => ShowPage("taskbar"), accentRow));
+
+        // 4) Sound & PC-Beleuchtung
+        grid.Children.Add(OverviewTile(
+            "", "Sound & PC-Beleuchtung", boostStatus,
+            $"PC-RGB: {rgbStatus} · Ausgabegerät: {VolumeEngine.OutputName()}",
+            "Lautstärke & Booster", () => ShowPage("volume")));
+
+        p.Children.Add(grid);
+
+        // ---- System-Status ----
+        p.Children.Add(Section("System-Status"));
+        p.Children.Add(Card(
+            Row("Mit Windows starten", "Startet FancyEngine automatisch direkt nach der Anmeldung",
+                LiveToggle(Autostart.IsEnabled, v => { Autostart.Set(v); RefreshPage("home"); }), ""),
+            Row("Sperrbildschirm", Config.HasPin ? "PIN eingerichtet" : "Keine PIN eingerichtet",
+                Btn(Config.HasPin ? "Jetzt sperren" : "PIN einrichten", () => { if (Config.HasPin) { SaveNow(); App.Current.Lock(); } else ShowPage("lock"); }), "")));
+
+        return p;
+    }
+
     FrameworkElement DesktopPage()
     {
         var p = Page("Desktop", "Widgets liegen direkt auf deinem Desktop – immer hinter deinen Fenstern. Apps bleiben ganz normal im Vollbild.");
@@ -127,6 +440,8 @@ public partial class SettingsWindow : Window
         p.Children.Add(Card(
             Row("Vorgefertigte Homescreens", "Komplette Designs (Widgets, Farbe, Schrift & Layout) mit einem Klick wechseln",
                 Btn("Homescreens öffnen", () => ShowPage("presets"), accent: true), ""),
+            Row("Taskleiste komplett ausblenden", "Blendet die Windows-Taskleiste dauerhaft komplett aus – fährt auch am unteren Rand nicht wieder auf",
+                Toggle(Config.Current.TaskbarCompletelyHidden, v => { Config.Current.TaskbarCompletelyHidden = v; RefreshPage("desktop"); }), "\uE711"),
             Row("Taskleiste automatisch ausblenden", "Aus = die untere Leiste bleibt immer sichtbar · Ein = klappt auf dem Desktop animiert weg und fährt am unteren Rand wieder hoch",
                 Toggle(Config.Current.TaskbarHideOnDesktop, v => Config.Current.TaskbarHideOnDesktop = v), "\uE73F"),
             Row("Fest im Desktop verankern (experimentell)",
@@ -182,6 +497,8 @@ public partial class SettingsWindow : Window
                     break;
                 case "media":
                     rows.Add(Row("Nur Spotify", "Aus = auch andere Player (Browser, YouTube, …)", Toggle(s.MediaSpotifyOnly, v => s.MediaSpotifyOnly = v)));
+                    rows.Add(Row("In Song-Leiste spulen", "Per Klicken oder Ziehen auf der Fortschrittsleiste direkt im Song vor- und zurückspulen", Toggle(s.MediaAllowSeek, v => s.MediaAllowSeek = v)));
+                    rows.Add(Row("Lautstärke-Leiste im Widget", "Zeigt einen direkten Lautstärkeregler (inkl. Stumm & Mausrad) direkt im Spotify-Widget", Toggle(s.MediaShowVolumeBar, v => s.MediaShowVolumeBar = v)));
                     rows.Add(Row("Ausblenden, wenn nichts läuft", null, Toggle(s.MediaHideWhenIdle, v => s.MediaHideWhenIdle = v)));
                     break;
                 case "countdown":
@@ -890,6 +1207,479 @@ public partial class SettingsWindow : Window
     }
 
     // =====================================================================
+    //  Wallpaper Engine 1-Klick-Import
+    // =====================================================================
+    string? _weCustomFolder;
+    WallpaperEngineScanResult? _weScan;
+    System.Threading.CancellationTokenSource? _weCts;
+    bool _weSkipExisting = true;
+    bool _weIncludeScenePreviews;
+    bool _weApplySettings = true;
+    string? _weLastSummary;
+    bool _weLastSummaryIsError;
+
+    FrameworkElement WallpaperEngineImportPage()
+    {
+        var p = Page("Wallpaper Engine", "Übertrage alle deine Wallpaper-Engine-Videos, Bilder und Einstellungen mit einem einzigen Klick direkt in FancyEngine.");
+        _weScan ??= WallpaperEngineImporter.Scan(_weCustomFolder);
+        var scan = _weScan;
+
+        var weStatus = new TextBlock
+        {
+            FontSize = 12.5,
+            Foreground = _weLastSummaryIsError
+                ? new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x6B))
+                : new SolidColorBrush(Color.FromRgb(0x63, 0xE6, 0x8C)),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(2, 8, 0, 0),
+            Text = _weLastSummary ?? "",
+            Visibility = string.IsNullOrWhiteSpace(_weLastSummary) ? Visibility.Collapsed : Visibility.Visible
+        };
+
+        var weBarFill = new Border { Height = 6, CornerRadius = new CornerRadius(3), HorizontalAlignment = HorizontalAlignment.Left, Width = 0 };
+        weBarFill.SetResourceReference(Border.BackgroundProperty, "AccentBarBrush");
+        var weBarWrap = new Grid
+        {
+            Height = 6,
+            Margin = new Thickness(0, 10, 0, 2),
+            Visibility = Visibility.Collapsed,
+            Children =
+            {
+                new Border { Height = 6, CornerRadius = new CornerRadius(3), Background = new SolidColorBrush(Color.FromArgb(0x28, 255, 255, 255)) },
+                weBarFill
+            }
+        };
+
+        Button? transferBtn = null;
+        Button? cancelBtn = null;
+
+        int transferCount = scan.Items.Count(it =>
+            (it.IsDirectlySupported || (_weIncludeScenePreviews && it.HasPreviewFallback)) &&
+            (!_weSkipExisting || !it.AlreadyImported));
+
+        async void StartTransfer(IReadOnlyList<WallpaperEngineItem>? explicitTargets, bool applySettings)
+        {
+            if (_weCts != null) return;
+            _weCts = new System.Threading.CancellationTokenSource();
+            if (transferBtn != null)
+            {
+                transferBtn.IsEnabled = false;
+                transferBtn.Content = "Wird synchronisiert …";
+            }
+            ShowWeSyncProgress("Wird synchronisiert …", "Durchsuche Steam-Bibliotheken & Wallpaper Engine …");
+
+            var prog = new Progress<(double Percent, string Status)>(u => UpdateWeSyncProgress(u.Percent, u.Status));
+
+            var opts = new WallpaperEngineImportOptions
+            {
+                SkipExisting = _weSkipExisting,
+                IncludeScenePreviews = _weIncludeScenePreviews,
+                ApplySettingsAndActive = applySettings
+            };
+
+            WallpaperEngineImportResult? finalResult = null;
+            bool nothingFound = false;
+
+            try
+            {
+                var liveScan = explicitTargets == null
+                    ? await System.Threading.Tasks.Task.Run(() => WallpaperEngineImporter.Scan(_weCustomFolder), _weCts.Token)
+                    : scan;
+                var targets = explicitTargets ?? liveScan.Items;
+
+                if (targets.Count == 0 && !(applySettings && liveScan.ConfigSnapshot?.HasAnySetting == true))
+                {
+                    await System.Threading.Tasks.Task.Delay(450, _weCts.Token);
+                    nothingFound = true;
+                    finalResult = new WallpaperEngineImportResult
+                    {
+                        Summary = "Es wurden keine Wallpaper-Engine-Dateien zum Synchronisieren gefunden."
+                    };
+                    if (liveScan.ScannedFolders.Count == 0)
+                    {
+                        finalResult.Errors.Add("Wallpaper Engine wurde in keiner Steam-Bibliothek gefunden (erwarteter Pfad: …\\steamapps\\workshop\\content\\431960).");
+                        finalResult.Errors.Add("Lösung: Klicke auf „Ordner wählen …“ und wähle deinen Wallpaper-Engine- oder Workshop-Ordner manuell aus, oder füge unten direkt Workshop-Links ein.");
+                    }
+                    else
+                    {
+                        finalResult.Errors.Add("Wallpaper-Engine-Ordner wurden gefunden, enthalten aber noch keine heruntergeladenen Wallpaper.");
+                    }
+                }
+                else
+                {
+                    finalResult = await WallpaperEngineImporter.ImportItemsAsync(targets, liveScan.ConfigSnapshot, opts, prog, _weCts.Token);
+                    if (finalResult.ImportedCount == 0 && finalResult.SkippedExistingCount == 0 && !finalResult.SettingsApplied && !finalResult.Cancelled)
+                    {
+                        nothingFound = true;
+                        if (finalResult.SkippedUnsupportedCount > 0 && finalResult.Errors.Count == 0)
+                            finalResult.Errors.Add($"{finalResult.SkippedUnsupportedCount} Einträge sind proprietäre .pkg-Szenen oder Web-Wallpaper (keine Videos). Aktiviere „Vorschaubilder von Szenen / Web übernehmen“, um zumindest deren Vorschaubilder zu importieren.");
+                    }
+                    if (finalResult.SettingsApplied || finalResult.ImportedCount > 0)
+                        WallpaperEngine.Apply();
+                }
+
+                _weLastSummary = finalResult.Summary;
+                _weLastSummaryIsError = finalResult.Cancelled || nothingFound || (finalResult.ImportedCount == 0 && finalResult.FailedCount > 0);
+            }
+            catch (OperationCanceledException)
+            {
+                finalResult = new WallpaperEngineImportResult { Cancelled = true, Summary = "Synchronisierung wurde abgebrochen." };
+                _weLastSummary = finalResult.Summary;
+                _weLastSummaryIsError = true;
+            }
+            catch (Exception ex)
+            {
+                Config.Log(ex);
+                finalResult = new WallpaperEngineImportResult
+                {
+                    FailedCount = 1,
+                    Summary = "Bei der Synchronisierung ist ein unerwarteter Fehler aufgetreten."
+                };
+                finalResult.Errors.Add(ex.Message);
+                _weLastSummary = finalResult.Summary;
+                _weLastSummaryIsError = true;
+            }
+            finally
+            {
+                _weCts?.Dispose();
+                _weCts = null;
+                _weScan = WallpaperEngineImporter.Scan(_weCustomFolder);
+                RefreshPage("weimport");
+                if (finalResult != null)
+                    ShowWeSyncResult(finalResult, nothingFound);
+            }
+        }
+
+        string btnLabel = transferCount > 0
+            ? $"Alles mit 1 Klick übertragen ({transferCount})"
+            : "Alles mit 1 Klick übertragen";
+        transferBtn = Btn(btnLabel, () => StartTransfer(null, _weApplySettings), accent: true);
+        transferBtn.IsEnabled = _weCts == null;
+
+        cancelBtn = Btn("Abbrechen", () => _weCts?.Cancel());
+        cancelBtn.Visibility = Visibility.Collapsed;
+
+        var rescanBtn = Btn("Neu suchen", () =>
+        {
+            _weLastSummary = null;
+            _weScan = WallpaperEngineImporter.Scan(_weCustomFolder);
+            RefreshPage("weimport");
+        });
+
+        var pickFolderBtn = Btn("Ordner wählen …", () =>
+        {
+            var d = new OpenFolderDialog
+            {
+                Title = "Wallpaper-Engine- oder Steam-Workshop-Ordner (431960) wählen",
+                InitialDirectory = _weCustomFolder ?? scan.ScannedFolders.FirstOrDefault() ?? Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86)
+            };
+            if (d.ShowDialog(this) != true) return;
+            _weCustomFolder = d.FolderName;
+            _weLastSummary = null;
+            _weScan = WallpaperEngineImporter.Scan(_weCustomFolder);
+            RefreshPage("weimport");
+        });
+
+        var openGalleryBtn = Btn("Zur Galerie", () => ShowPage("wallpaper"));
+
+        // ---- Status-Text ----
+        string detectSummary;
+        if (scan.Items.Count > 0)
+        {
+            var stats = new List<string>();
+            if (scan.VideoCount > 0) stats.Add($"{scan.VideoCount} Videos");
+            if (scan.ImageCount > 0) stats.Add($"{scan.ImageCount} Bilder");
+            if (scan.AlreadyImportedCount > 0) stats.Add($"{scan.AlreadyImportedCount} bereits in FancyEngine");
+            if (scan.SceneCount > 0) stats.Add($"{scan.SceneCount} Szenen/Web");
+            if (scan.ConfigSnapshot?.HasAnySetting == true) stats.Add("Einstellungen erkannt");
+            detectSummary = string.Join(" · ", stats);
+        }
+        else if (scan.ScannedFolders.Count > 0)
+        {
+            detectSummary = "Wallpaper-Engine-Ordner gefunden, aber noch keine heruntergeladenen Wallpaper darin entdeckt.";
+        }
+        else
+        {
+            detectSummary = "Wallpaper Engine wurde in den Standard-Steam-Bibliotheken nicht automatisch gefunden. Wähle den Workshop-Ordner (…\\steamapps\\workshop\\content\\431960) manuell aus.";
+        }
+
+        var folderHint = scan.ScannedFolders.Count > 0
+            ? "Gefundene Quellen: " + string.Join("  |  ", scan.ScannedFolders)
+            : "Tipp: Standardpfad ist meist C:\\Program Files (x86)\\Steam\\steamapps\\workshop\\content\\431960";
+
+        var heroExtra = new StackPanel
+        {
+            Margin = new Thickness(0, 6, 0, 2),
+            Children =
+            {
+                new TextBlock
+                {
+                    Text = folderHint,
+                    FontSize = 11.5,
+                    Foreground = Subtle,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 0, 0, 10)
+                },
+                Buttons(transferBtn, cancelBtn, rescanBtn, pickFolderBtn, openGalleryBtn),
+                weBarWrap,
+                weStatus
+            }
+        };
+
+        p.Children.Add(Card(
+            Row("1-Klick-Übertragung aus Wallpaper Engine", detectSummary, null, "\uE896", heroExtra)));
+
+        // ---- Workshop-Links, IDs & URLs direkt reinballern ----
+        var linkInput = new TextBox
+        {
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.Wrap,
+            Height = 76,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalContentAlignment = VerticalAlignment.Top,
+            Padding = new Thickness(10, 8, 10, 8),
+            ToolTip = "Steam-Workshop-Links, Workshop-IDs, YouTube-Links oder direkte Video-/Bild-URLs (eine oder mehrere Zeilen)"
+        };
+        var linkHint = new TextBlock
+        {
+            Text = "Steam-Workshop-Links, IDs, YouTube-Links oder Bild-/Video-URLs einfach hier reinballern (auch mehrere auf einmal) …",
+            Foreground = Subtle,
+            FontSize = 12.5,
+            IsHitTestVisible = false,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(12, 9, 12, 0)
+        };
+        linkInput.TextChanged += (_, _) =>
+            linkHint.Visibility = string.IsNullOrEmpty(linkInput.Text) ? Visibility.Visible : Visibility.Collapsed;
+        var linkBox = new Grid { Margin = new Thickness(0, 8, 0, 10), Children = { linkInput, linkHint } };
+
+        var pasteLinksBtn = Btn("Aus Zwischenablage einfügen", () =>
+        {
+            try
+            {
+                var clip = Clipboard.GetText();
+                if (!string.IsNullOrWhiteSpace(clip))
+                    linkInput.Text = string.IsNullOrWhiteSpace(linkInput.Text) ? clip.Trim() : linkInput.Text.TrimEnd() + "\n" + clip.Trim();
+            }
+            catch { }
+        });
+
+        Button? importLinksBtn = null;
+        importLinksBtn = Btn("Links laden & zu Hintergründen hinzufügen", async () =>
+        {
+            if (_weCts != null) return;
+            var raw = linkInput.Text.Trim();
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                weStatus.Visibility = Visibility.Visible;
+                weStatus.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x6B));
+                weStatus.Text = "Bitte zuerst mindestens einen Workshop-Link, eine ID oder eine URL einfügen.";
+                return;
+            }
+
+            _weCts = new System.Threading.CancellationTokenSource();
+            importLinksBtn!.IsEnabled = false;
+            importLinksBtn.Content = "Wird synchronisiert …";
+            ShowWeSyncProgress("Wird synchronisiert …", "Prüfe Workshop-Links & URLs …");
+
+            var prog = new Progress<(double Percent, string Status)>(u => UpdateWeSyncProgress(u.Percent, u.Status));
+            WallpaperEngineImportResult? finalResult = null;
+
+            try
+            {
+                finalResult = await WallpaperEngineImporter.ImportLinksAsync(raw, _weCustomFolder, prog, _weCts.Token);
+                _weLastSummary = finalResult.Summary;
+                _weLastSummaryIsError = finalResult.Cancelled || (finalResult.ImportedCount == 0 && finalResult.FailedCount > 0);
+                if (finalResult.ImportedCount > 0) linkInput.Text = "";
+            }
+            catch (OperationCanceledException)
+            {
+                finalResult = new WallpaperEngineImportResult { Cancelled = true, Summary = "Synchronisierung wurde abgebrochen." };
+                _weLastSummary = finalResult.Summary;
+                _weLastSummaryIsError = true;
+            }
+            catch (Exception ex)
+            {
+                Config.Log(ex);
+                finalResult = new WallpaperEngineImportResult { FailedCount = 1, Summary = "Fehler beim Laden der Links." };
+                finalResult.Errors.Add(ex.Message);
+                _weLastSummary = finalResult.Summary;
+                _weLastSummaryIsError = true;
+            }
+            finally
+            {
+                _weCts?.Dispose();
+                _weCts = null;
+                _weScan = WallpaperEngineImporter.Scan(_weCustomFolder);
+                RefreshPage("weimport");
+                if (finalResult != null)
+                    ShowWeSyncResult(finalResult, nothingFound: finalResult.ImportedCount == 0 && finalResult.SkippedExistingCount == 0);
+            }
+        }, accent: true);
+
+        var linksExtra = new StackPanel
+        {
+            Children =
+            {
+                linkBox,
+                Buttons(pasteLinksBtn, importLinksBtn)
+            }
+        };
+
+        p.Children.Add(Card(
+            Row("Workshop-Links & URLs direkt zu Hintergründen hinzufügen",
+                "Erkennt Steam-Workshop-Links (steamcommunity.com/sharedfiles/filedetails/?id=…), Workshop-IDs, YouTube-Links und direkte Video-/Bild-URLs",
+                null, "\uE71B", linksExtra)));
+
+        // ---- Optionen ----
+        p.Children.Add(Section("Übertragungs-Optionen"));
+        p.Children.Add(Card(
+            Row("Aktives Wallpaper & Einstellungen übernehmen",
+                scan.ConfigSnapshot?.HasAnySetting == true
+                    ? "Übernimmt Ton, Lautstärke, Pausieren bei Vollbild/Akku und dein aktuell aktives Wallpaper aus config.json"
+                    : "Übernimmt Ton, Lautstärke und Pause-Verhalten, sobald eine Wallpaper-Engine config.json gefunden wird",
+                Toggle(_weApplySettings, v => { _weApplySettings = v; RefreshPage("weimport"); }), "\uE713"),
+            Row("Bereits vorhandene überspringen",
+                "Überspringt Wallpaper, die schon in deiner FancyEngine-Bibliothek liegen (vermeidet Duplikate)",
+                Toggle(_weSkipExisting, v => { _weSkipExisting = v; RefreshPage("weimport"); }), "\uE8FB"),
+            Row("Vorschaubilder von Szenen / Web übernehmen",
+                "Proprietäre .pkg-Szenen und Web-Wallpaper sind keine Videos – optional kannst du deren Vorschaubild als Hintergrund mitnehmen",
+                Toggle(_weIncludeScenePreviews, v => { _weIncludeScenePreviews = v; RefreshPage("weimport"); }), "\uEB9F")));
+
+        // ---- Gefundene Wallpaper ----
+        if (scan.Items.Count > 0)
+        {
+            p.Children.Add(Section($"Gefundene Wallpaper ({scan.Items.Count})"));
+            var gallery = new WrapPanel { Margin = new Thickness(0, 6, 0, 10) };
+
+            const int maxPreviewTiles = 60;
+            foreach (var item in scan.Items.Take(maxPreviewTiles))
+            {
+                gallery.Children.Add(WallpaperEngineTile(item, () =>
+                {
+                    if (!item.IsDirectlySupported && !item.HasPreviewFallback) return;
+                    if (item.AlreadyImported && !string.IsNullOrEmpty(item.ExistingTargetPath) && System.IO.File.Exists(item.ExistingTargetPath))
+                    {
+                        Config.Current.WallpaperFile = item.ExistingTargetPath;
+                        Config.Current.WallpaperRandomEnabled = false;
+                        SaveNow();
+                        WallpaperEngine.Apply();
+                        _weLastSummary = $"Aktiviert: {item.Title}";
+                        _weLastSummaryIsError = false;
+                        RefreshPage("weimport");
+                    }
+                    else
+                    {
+                        StartTransfer([item], applySettings: false);
+                    }
+                }));
+            }
+
+            var listItems = new List<UIElement> { gallery };
+            if (scan.Items.Count > maxPreviewTiles)
+            {
+                listItems.Add(new TextBlock
+                {
+                    Text = $"Es werden {maxPreviewTiles} von {scan.Items.Count} Einträgen angezeigt. „Alles mit 1 Klick übertragen“ übernimmt trotzdem alle {scan.SupportedCount} kompatiblen Hintergründe.",
+                    FontSize = 12,
+                    Foreground = Subtle,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(2, 4, 2, 6)
+                });
+            }
+            p.Children.Add(Card(listItems.ToArray()));
+        }
+
+        return p;
+    }
+
+    FrameworkElement WallpaperEngineTile(WallpaperEngineItem item, Action onClick)
+    {
+        var thumbSrc = !string.IsNullOrEmpty(item.PreviewPath) && System.IO.File.Exists(item.PreviewPath)
+            ? item.PreviewPath
+            : (System.IO.File.Exists(item.MediaPath) ? item.MediaPath : null);
+        var thumb = thumbSrc != null ? IconLoader.Thumbnail(thumbSrc, 220) : null;
+
+        var preview = new Grid
+        {
+            Height = 96,
+            ClipToBounds = true,
+            Background = thumb != null
+                ? new ImageBrush(thumb) { Stretch = Stretch.UniformToFill }
+                : new SolidColorBrush(Color.FromArgb(0x20, 255, 255, 255))
+        };
+
+        var badgeBg = item.Kind switch
+        {
+            WallpaperEngineItemKind.Video => Color.FromArgb(0xCC, 0x0A, 0x84, 0xFF),
+            WallpaperEngineItemKind.WebmVideo => Color.FromArgb(0xCC, 0x7C, 0x5C, 0xFF),
+            WallpaperEngineItemKind.Image => Color.FromArgb(0xCC, 0x00, 0xA8, 0x8F),
+            _ => Color.FromArgb(0xCC, 0x55, 0x55, 0x65)
+        };
+
+        preview.Children.Add(new Border
+        {
+            CornerRadius = new CornerRadius(5),
+            Padding = new Thickness(6, 2, 6, 2),
+            Margin = new Thickness(6),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top,
+            Background = new SolidColorBrush(badgeBg),
+            Child = new TextBlock { Text = item.KindLabel.ToUpperInvariant(), FontSize = 9.5, FontWeight = FontWeights.Bold, Foreground = Brushes.White }
+        });
+
+        if (item.AlreadyImported)
+        {
+            preview.Children.Add(new Border
+            {
+                CornerRadius = new CornerRadius(5),
+                Padding = new Thickness(6, 2, 6, 2),
+                Margin = new Thickness(6),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Top,
+                Background = new SolidColorBrush(Color.FromArgb(0xD8, 0x1E, 0x9E, 0x49)),
+                Child = new TextBlock { Text = "✓ ÜBERTRAGEN", FontSize = 9.5, FontWeight = FontWeights.Bold, Foreground = Brushes.White }
+            });
+        }
+
+        var subText = string.IsNullOrEmpty(item.SizeLabel)
+            ? item.SourceLabel
+            : $"{item.SourceLabel} · {item.SizeLabel}";
+
+        var footer = new StackPanel
+        {
+            Margin = new Thickness(8, 7, 8, 8),
+            Children =
+            {
+                new TextBlock { Text = item.Title, FontSize = 12.5, FontWeight = FontWeights.Medium, Foreground = Brushes.White, TextTrimming = TextTrimming.CharacterEllipsis },
+                new TextBlock { Text = subText, FontSize = 10.5, Foreground = Subtle, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 2, 0, 0) }
+            }
+        };
+
+        var card = new Border
+        {
+            Width = 172,
+            Margin = new Thickness(0, 0, 10, 10),
+            CornerRadius = new CornerRadius(10),
+            ClipToBounds = true,
+            Cursor = item.IsDirectlySupported || item.HasPreviewFallback ? Cursors.Hand : Cursors.Arrow,
+            Opacity = item.IsDirectlySupported || _weIncludeScenePreviews ? 1.0 : 0.62,
+            Background = new SolidColorBrush(Color.FromArgb(0x16, 255, 255, 255)),
+            BorderThickness = new Thickness(1),
+            BorderBrush = item.AlreadyImported
+                ? new SolidColorBrush(Color.FromArgb(0x70, 0x30, 0xD1, 0x58))
+                : new SolidColorBrush(Color.FromArgb(0x22, 255, 255, 255)),
+            ToolTip = item.AlreadyImported
+                ? $"{item.Title}\nBereits übertragen – klicken zum Aktivieren"
+                : (item.IsDirectlySupported ? $"{item.Title}\nKlicken zum einzelnen Übertragen" : $"{item.Title}\nSzene/Web-Wallpaper (kein Video)"),
+            Child = new StackPanel { Children = { preview, footer } }
+        };
+
+        card.MouseLeftButtonUp += (_, _) => onClick();
+        return card;
+    }
+
+    // =====================================================================
     //  PC-Beleuchtung (MSI Mystic Light HID + Verläufe + Live-Gaming-Mode)
     // =====================================================================
     FrameworkElement RgbPage()
@@ -1240,6 +2030,9 @@ public partial class SettingsWindow : Window
         });
         import.IsEnabled = System.IO.File.Exists(System.IO.Path.Combine(Config.Dir, "Backup", "translucenttb-settings.json"));
         p.Children.Add(Card(
+            Row("Taskleiste komplett ausblenden",
+                "Blendet die Windows-Taskleiste dauerhaft komplett aus – sie erscheint auch am unteren Rand nicht mehr (beim Beenden oder Deaktivieren sofort wieder da).",
+                Toggle(s.TaskbarCompletelyHidden, v => { s.TaskbarCompletelyHidden = v; RefreshPage("taskbar"); }), "\uE711"),
             Row("Taskleiste auf dem Desktop automatisch ausblenden",
                 "Aus = die Leiste bleibt immer sichtbar · Ein = klappt auf dem leeren Desktop animiert weg und fährt am unteren Rand wieder hoch.",
                 Toggle(s.TaskbarHideOnDesktop, v => s.TaskbarHideOnDesktop = v), "\uE73F"),
@@ -1346,6 +2139,128 @@ public partial class SettingsWindow : Window
             Row("Akzentfarbe", "Für die Welle, den Kalender, Schalter und Hervorhebungen", null, ""),
             swatches,
             Row("Eigene Farbe", "Hex-Wert, z. B. #38C6F4", hex)));
+
+        // ---- FancyEngine App-Hintergrund (Sportwagen & Epic Scenes) ----
+        var backdropWrap = new WrapPanel { Margin = new Thickness(0, 6, 0, 10) };
+
+        void SetBackdrop(string? file, string? accent = null)
+        {
+            s.AppBackdrop = file;
+            if (!string.IsNullOrEmpty(accent))
+            {
+                s.Accent = accent;
+                Theme.Apply(accent);
+            }
+            ApplyAppBackdrop();
+            Changed();
+            RefreshPage("look");
+        }
+
+        // Schlichtes Dunkel (kein Bild)
+        bool noneSelected = string.IsNullOrWhiteSpace(s.AppBackdrop);
+        var noneTile = new Border
+        {
+            Width = 158, Margin = new Thickness(0, 0, 10, 10), CornerRadius = new CornerRadius(10), ClipToBounds = true,
+            Cursor = Cursors.Hand, BorderThickness = new Thickness(noneSelected ? 2 : 1),
+            Background = new SolidColorBrush(Color.FromRgb(0x14, 0x14, 0x1D)),
+            Child = new StackPanel
+            {
+                Children =
+                {
+                    new Border
+                    {
+                        Height = 76, Background = new SolidColorBrush(Color.FromRgb(0x0E, 0x0E, 0x15)),
+                        Child = new TextBlock { Text = "\uE708", FontFamily = (FontFamily)FindResource("IconFont"), FontSize = 22, Foreground = Subtle, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
+                    },
+                    new TextBlock { Text = "Schlichtes Dunkel", FontSize = 12, FontWeight = FontWeights.Medium, Foreground = Brushes.White, Margin = new Thickness(8, 6, 8, 7), TextTrimming = TextTrimming.CharacterEllipsis }
+                }
+            }
+        };
+        if (noneSelected) noneTile.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
+        else noneTile.BorderBrush = new SolidColorBrush(Color.FromArgb(0x22, 255, 255, 255));
+        noneTile.MouseLeftButtonUp += (_, _) => SetBackdrop("");
+        backdropWrap.Children.Add(noneTile);
+
+        foreach (var bp in AppBackdrops.All)
+        {
+            bool sel = string.Equals(s.AppBackdrop, bp.FileName, StringComparison.OrdinalIgnoreCase);
+            var bmp = AppBackdrops.LoadBitmap(bp.FileName, decodeWidth: 360);
+            Theme.TryParse(bp.Accent, out var acc);
+
+            var img = new Grid
+            {
+                Height = 76, ClipToBounds = true,
+                Background = bmp != null ? new ImageBrush(bmp) { Stretch = Stretch.UniformToFill } : new SolidColorBrush(Color.FromArgb(0x28, acc.R, acc.G, acc.B))
+            };
+            img.Children.Add(new Border
+            {
+                CornerRadius = new CornerRadius(4), Padding = new Thickness(5, 1.5, 5, 1.5), Margin = new Thickness(5),
+                HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
+                Background = new SolidColorBrush(Color.FromArgb(0xCC, acc.R, acc.G, acc.B)),
+                Child = new TextBlock { Text = bp.Category, FontSize = 8.5, FontWeight = FontWeights.Bold, Foreground = Brushes.White }
+            });
+
+            var tile = new Border
+            {
+                Width = 158, Margin = new Thickness(0, 0, 10, 10), CornerRadius = new CornerRadius(10), ClipToBounds = true,
+                Cursor = Cursors.Hand, BorderThickness = new Thickness(sel ? 2 : 1),
+                Background = new SolidColorBrush(Color.FromArgb(0x18, 255, 255, 255)),
+                BorderBrush = sel ? new SolidColorBrush(acc) : new SolidColorBrush(Color.FromArgb(0x22, 255, 255, 255)),
+                Child = new StackPanel
+                {
+                    Children =
+                    {
+                        img,
+                        new TextBlock { Text = bp.Title, FontSize = 12, FontWeight = FontWeights.Medium, Foreground = Brushes.White, Margin = new Thickness(8, 6, 8, 7), TextTrimming = TextTrimming.CharacterEllipsis }
+                    }
+                }
+            };
+            var captured = bp;
+            tile.MouseLeftButtonUp += (_, _) => SetBackdrop(captured.FileName, captured.Accent);
+            backdropWrap.Children.Add(tile);
+        }
+
+        // Falls ein eigenes Bild gewählt wurde, als aktive Kachel anzeigen
+        if (!string.IsNullOrWhiteSpace(s.AppBackdrop) &&
+            !AppBackdrops.All.Any(p2 => string.Equals(p2.FileName, s.AppBackdrop, StringComparison.OrdinalIgnoreCase)) &&
+            System.IO.File.Exists(s.AppBackdrop))
+        {
+            var customBmp = AppBackdrops.LoadBitmap(s.AppBackdrop, decodeWidth: 360);
+            var customTile = new Border
+            {
+                Width = 158, Margin = new Thickness(0, 0, 10, 10), CornerRadius = new CornerRadius(10), ClipToBounds = true,
+                Cursor = Cursors.Hand, BorderThickness = new Thickness(2),
+                Background = new SolidColorBrush(Color.FromArgb(0x18, 255, 255, 255)),
+                Child = new StackPanel
+                {
+                    Children =
+                    {
+                        new Grid
+                        {
+                            Height = 76, ClipToBounds = true,
+                            Background = customBmp != null ? new ImageBrush(customBmp) { Stretch = Stretch.UniformToFill } : new SolidColorBrush(Color.FromArgb(0x28, 255, 255, 255))
+                        },
+                        new TextBlock { Text = System.IO.Path.GetFileNameWithoutExtension(s.AppBackdrop), FontSize = 12, FontWeight = FontWeights.Medium, Foreground = Brushes.White, Margin = new Thickness(8, 6, 8, 7), TextTrimming = TextTrimming.CharacterEllipsis }
+                    }
+                }
+            };
+            customTile.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
+            backdropWrap.Children.Add(customTile);
+        }
+
+        var pickCustomBackdrop = Btn("Eigenes Bild …", () =>
+        {
+            var d = new OpenFileDialog { Filter = "Bilder|*.png;*.jpg;*.jpeg;*.webp;*.bmp" };
+            if (d.ShowDialog(this) == true) SetBackdrop(d.FileName);
+        });
+        var openWelcomeBtn = Btn("Auswahl-Fenster öffnen", () => App.Current.ShowUpdateWelcome());
+
+        p.Children.Add(Card(
+            Row("FancyEngine App-Hintergrund", "Exklusive 2K Epic-Wallpaper für die FancyEngine-App selbst (dein PC-Desktop bleibt unberührt)",
+                Buttons(pickCustomBackdrop, openWelcomeBtn), "\uEB9F"),
+            backdropWrap,
+            Row("Hintergrund-Helligkeit", "Wie stark das Bild hinter der App-Oberfläche durchscheint",
+                SliderBox(0.10, 0.75, s.AppBackdropOpacity, v => $"{v * 100:0} %", v => { s.AppBackdropOpacity = v; ApplyAppBackdrop(); }))));
 
         var barColor = Input(s.TitlebarColor, v => { if (Theme.TryParse(v, out _)) s.TitlebarColor = v.Trim(); }, 140);
         p.Children.Add(Card(

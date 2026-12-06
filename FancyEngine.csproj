@@ -12,7 +12,7 @@
     <AssemblyName>FancyEngine</AssemblyName>
     <RootNamespace>FancyEngine</RootNamespace>
     <StartupObject>FancyEngine.Program</StartupObject>
-    <Version>0.5.0</Version>
+    <Version>0.5.1</Version>
 
     <!-- Performance: schneller Start, wenig RAM -->
     <TieredPGO>true</TieredPGO>
@@ -26,6 +26,8 @@
 
   <ItemGroup>
     <Resource Include="app.ico" />
+    <Resource Include="Assets\wallpaper_engine_sync.jpg" />
+    <Content Include="StarterWallpapers\*.png" CopyToOutputDirectory="PreserveNewest" />
     <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
   </ItemGroup>
 

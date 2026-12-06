@@ -29,7 +29,7 @@ public static class TaskbarHider
 
     public static void Apply()
     {
-        if (Config.Current.TaskbarHideOnDesktop && !Preview.Active)
+        if ((Config.Current.TaskbarHideOnDesktop || Config.Current.TaskbarCompletelyHidden) && !Preview.Active)
         {
             if (!_running)
             {
@@ -90,6 +90,29 @@ public static class TaskbarHider
     static void Tick()
     {
         if (!_running) return;
+
+        // Modus: Taskleiste dauerhaft komplett ausblenden (fährt auch am unteren Rand nicht wieder auf)
+        if (Config.Current.TaskbarCompletelyHidden)
+        {
+            foreach (var tb in TaskbarEngine.Taskbars())
+            {
+                if (!Native.IsWindow(tb)) continue;
+                if (Native.IsWindowVisible(tb))
+                {
+                    if (Native.GetWindowRect(tb, out var r)) HomeTop[tb] = r.top;
+                    Native.ShowWindow(tb, SW_HIDE);
+                }
+                HiddenByUs.Add(tb);
+            }
+            if (Timer.Interval != TimeSpan.FromMilliseconds(300))
+                Timer.Interval = TimeSpan.FromMilliseconds(300);
+            if (!Timer.IsEnabled) Timer.Start();
+            return;
+        }
+
+        if (Timer.Interval != TimeSpan.FromMilliseconds(16))
+            Timer.Interval = TimeSpan.FromMilliseconds(16);
+
         bool anyEmpty = false;
         bool menuOpen = ForegroundNeedsTaskbar();
         Native.GetCursorPos(out var cur);
