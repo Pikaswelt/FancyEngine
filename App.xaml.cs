@@ -208,27 +208,6 @@ public partial class App : Application
         NotificationCenter.Apply();                         // eigene Benachrichtigungen
         AutoUpdater.ScheduleAutoCheck();                    // 30 s nach Start automatisch auf GitHub-Updates prüfen
         if (!_booting) Native.TrimMemory();
-
-        if (!IsLocked && AppBackdrops.HasAnyBundled() &&
-            !string.Equals(Config.Current.LastUpdateWelcomeVersion, AppBackdrops.CurrentUpdateTag, StringComparison.OrdinalIgnoreCase))
-        {
-            Dispatcher.BeginInvoke(() => ShowUpdateWelcome(), DispatcherPriority.Background);
-        }
-    }
-
-    UpdateWelcomeWindow? _welcome;
-
-    public void ShowUpdateWelcome()
-    {
-        if (_welcome != null) { _welcome.Activate(); return; }
-        _welcome = new UpdateWelcomeWindow(openPage =>
-        {
-            _welcome = null;
-            if (!string.IsNullOrEmpty(openPage)) OpenSettings(page: openPage);
-        });
-        _welcome.Closed += (_, _) => _welcome = null;
-        _welcome.Show();
-        _welcome.Activate();
     }
 
     /// <summary>Übernimmt geänderte Einstellungen sofort, ohne Neustart.</summary>

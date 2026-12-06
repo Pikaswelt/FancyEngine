@@ -353,7 +353,6 @@ public partial class SettingsWindow : Window
         AddQuickBtn("Wallpaper Engine 1-Klick-Sync", () => ShowPage("weimport"), accent: true);
         AddQuickBtn(App.Current.EditMode ? "Anordnen beenden" : "Widgets anordnen", () => { App.Current.SetEditMode(!App.Current.EditMode); RefreshPage("home"); });
         AddQuickBtn("Homescreens", () => ShowPage("presets"));
-        AddQuickBtn("App-Hintergrund wählen", () => App.Current.ShowUpdateWelcome());
         AddQuickBtn("Intro testen", () => { SaveNow(); App.Current.PlayBoot(null); });
 
         p.Children.Add(Card(
@@ -2400,11 +2399,10 @@ public partial class SettingsWindow : Window
             var d = new OpenFileDialog { Filter = "Bilder|*.png;*.jpg;*.jpeg;*.webp;*.bmp" };
             if (d.ShowDialog(this) == true) SetBackdrop(d.FileName);
         });
-        var openWelcomeBtn = Btn("Auswahl-Fenster öffnen", () => App.Current.ShowUpdateWelcome());
 
         p.Children.Add(Card(
-            Row("FancyEngine App-Hintergrund", "Exklusive 2K Epic-Wallpaper für die FancyEngine-App selbst (dein PC-Desktop bleibt unberührt)",
-                Buttons(pickCustomBackdrop, openWelcomeBtn), "\uEB9F"),
+            Row("FancyEngine App-Hintergrund", "Standard-Hintergrund oder eigenes Bild für die FancyEngine-App wählen (dein PC-Desktop bleibt unberührt)",
+                pickCustomBackdrop, "\uEB9F"),
             backdropWrap,
             Row("Hintergrund-Helligkeit", "Wie stark das Bild hinter der App-Oberfläche durchscheint",
                 SliderBox(0.10, 0.75, s.AppBackdropOpacity, v => $"{v * 100:0} %", v => { s.AppBackdropOpacity = v; ApplyAppBackdrop(); }))));

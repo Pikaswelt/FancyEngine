@@ -18,7 +18,7 @@
   <ItemGroup>
     <EmbeddedResource Include="payload.zip" LogicalName="FancyEngineSetup.payload.zip" />
     <Resource Include="..\app.ico" Link="app.ico" />
-    <Resource Include="..\StarterWallpapers\06_Cosmic_Obsidian_Eclipse.png" Link="backdrop.png" />
+    <Resource Include="..\StarterWallpapers\02_Porsche_911_GT3RS_Alpine.png" Link="backdrop.png" />
   </ItemGroup>
 
 </Project>
