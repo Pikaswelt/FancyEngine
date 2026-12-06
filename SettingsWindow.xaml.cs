@@ -92,7 +92,7 @@ public partial class SettingsWindow : Window
         double h = ActualHeight > 100 ? ActualHeight : Height;
         double centerX = wa.Left + Math.Max(0, (wa.Width - w) / 2);
         double centerY = wa.Top + Math.Max(0, (wa.Height - h) / 2);
-        double startX = wa.Left - Math.Min(w * 0.42, 360);
+        double startX = wa.Left - Math.Min(w * 0.65, 560);
 
         BeginAnimation(LeftProperty, null);
         BeginAnimation(OpacityProperty, null);
@@ -100,9 +100,9 @@ public partial class SettingsWindow : Window
         Left = startX;
         Opacity = 0;
 
-        var slideAnim = new System.Windows.Media.Animation.DoubleAnimation(startX, centerX, TimeSpan.FromMilliseconds(360))
+        var slideAnim = new System.Windows.Media.Animation.DoubleAnimation(startX, centerX, TimeSpan.FromMilliseconds(620))
         {
-            EasingFunction = new System.Windows.Media.Animation.QuarticEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut }
+            EasingFunction = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut }
         };
         slideAnim.Completed += (_, _) =>
         {
@@ -110,7 +110,7 @@ public partial class SettingsWindow : Window
             Left = centerX;
         };
 
-        var fadeAnim = new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(240))
+        var fadeAnim = new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(420))
         {
             EasingFunction = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut }
         };
