@@ -328,7 +328,11 @@ public static class SceneWallpaper
                 }
 
                 // 1) scene.json parsen (falls vorhanden)
-                var sceneBytes = vfs.TryRead("scene.json") ?? vfs.TryReadByFileName("scene.json");
+                var declaredScene = !string.IsNullOrWhiteSpace(pkgRelative) &&
+                    pkgRelative.EndsWith(".json", StringComparison.OrdinalIgnoreCase) &&
+                    !Path.GetFileName(pkgRelative).Equals("project.json", StringComparison.OrdinalIgnoreCase)
+                    ? vfs.TryRead(pkgRelative) : null;
+                var sceneBytes = declaredScene ?? vfs.TryRead("scene.json") ?? vfs.TryReadByFileName("scene.json");
                 if (sceneBytes != null)
                 {
                     ParseFullSceneJson(sceneBytes, vfs, userProps, assetsDir, ExtractTextureAsset, ref assetCounter, sceneData, ct);

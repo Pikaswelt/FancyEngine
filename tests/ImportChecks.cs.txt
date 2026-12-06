@@ -1,0 +1,27 @@
+using FancyEngine;
+using System.IO;
+var temp=Directory.CreateTempSubdirectory();
+Environment.SetEnvironmentVariable("FANCYENGINE_CONFIG_DIR",temp.FullName);
+Console.WriteLine(temp.FullName);
+var f=temp.CreateSubdirectory("fixture").FullName;
+WallpaperEngineItem Scan(string json){
+ File.WriteAllText(Path.Combine(f,"project.json"),json);
+ return WallpaperEngineImporter.Scan(f,false).Items.Single();
+}
+File.WriteAllText(Path.Combine(f,"poster.gif"),"");
+if(!Scan("""{"type":"video","preview":"poster.gif"}""").HasPreviewFallback) throw new Exception("Preview");
+File.WriteAllText(Path.Combine(f,"movie.webm"),"");
+if(Scan("""{"type":"video","preview":"poster.gif"}""").Kind!=WallpaperEngineItemKind.WebmVideo) throw new Exception("WebM");
+File.WriteAllText(Path.Combine(f,"custom.json"),"""{"objects":[],"general":{"orthogonalprojection":{"width":731,"height":419}}}""");
+var fixture=Scan("""{"file":"custom.json"}""");
+foreach(var i in new[]{fixture}.Concat(args.SelectMany(a=>WallpaperEngineImporter.Scan(a,false).Items))){
+ try{
+ var p=i.Kind switch{
+ WallpaperEngineItemKind.Scene=>await SceneWallpaper.ImportSceneAsync(i.FolderPath,i.Title,i.RelativeFile,i.PreviewPath,default),
+ WallpaperEngineItemKind.Web=>await SceneWallpaper.ImportWebAsync(i.FolderPath,i.Title,i.RelativeFile,i.PreviewPath,default),
+ _=>throw new Exception(i.Kind.ToString())};
+ Console.WriteLine(i.Title+" "+p);
+ if(!File.Exists(p))throw new Exception("Missing output");
+ if(i==fixture&&System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(Path.GetDirectoryName(p),"scene-debug.json"))).RootElement.GetProperty("orthoW").GetDouble()!=731)throw new Exception("Wrong scene");
+ }catch(Exception e){Console.WriteLine(i.Title+" ERROR "+e.Message);Environment.ExitCode=1;}
+}

@@ -127,8 +127,8 @@ public sealed class WallpaperEngineImportResult
 
 /// <summary>
 /// Universeller Wallpaper-Engine-Konverter: findet alle Steam-Workshop-Bibliotheken (AppID 431960),
-/// eigene &amp; Standard-Projekte und konvertiert 100 % aller Typen (Video, WebM, MKV/MOV/AVI, GIF/WebP,
-/// Bild, Web, Szene .pkg/.mpkg/entpackt, Preset, App .exe) lauffähig nach FancyEngine.
+/// eigene &amp; Standard-Projekte und importiert verschiedene Typen (Video, WebM, MKV/MOV/AVI, GIF/WebP,
+/// Bild, Web, Szene .pkg/.mpkg/entpackt, Preset, App .exe) mit formatabhängiger Wiedergabetreue.
 /// </summary>
 public static class WallpaperEngineImporter
 {
@@ -745,8 +745,8 @@ public static class WallpaperEngineImporter
             // (sonst werden Szenen mit Bild-/Video-Referenz fälschlich als statisches Bild eingestuft!)
             if (kind == WallpaperEngineItemKind.Unsupported)
             {
-                if (type == "scene" &&
-                    (File.Exists(Path.Combine(folder, "scene.json")) ||
+                if ((type == "scene" || string.IsNullOrEmpty(type)) &&
+                    ((mediaPath != null && Path.GetExtension(mediaPath).Equals(".json", StringComparison.OrdinalIgnoreCase) && LooksLikeScene(mediaPath)) || File.Exists(Path.Combine(folder, "scene.json")) ||
                      Directory.EnumerateFiles(folder, "*.pkg", SearchOption.AllDirectories).Any() ||
                      Directory.EnumerateFiles(folder, "*.mpkg", SearchOption.AllDirectories).Any()))
                 {
@@ -790,7 +790,9 @@ public static class WallpaperEngineImporter
                 else if (type == "video")
                 {
                     var vid = Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories)
-                        .Where(f => WallpaperEngine.IsVideo(f) || f.EndsWith(".gif", StringComparison.OrdinalIgnoreCase))
+                        .Where(f => !string.Equals(f, previewPath, StringComparison.OrdinalIgnoreCase) &&
+                                    !Path.GetFileName(f).StartsWith("preview.", StringComparison.OrdinalIgnoreCase))
+                        .Where(f => ClassifyFile(f) is WallpaperEngineItemKind.Video or WallpaperEngineItemKind.WebmVideo or WallpaperEngineItemKind.AnimatedImage)
                         .OrderByDescending(f => new FileInfo(f).Length)
                         .FirstOrDefault();
                     if (vid != null)
@@ -847,6 +849,17 @@ public static class WallpaperEngineImporter
             Config.Log(ex);
             return null;
         }
+    }
+
+    static bool LooksLikeScene(string path)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(path), new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+            return doc.RootElement.TryGetProperty("objects", out var objects) && objects.ValueKind == JsonValueKind.Array;
+        }
+        catch (JsonException) { return false; }
+        catch (InvalidOperationException) { return false; }
     }
 
     static WallpaperEngineItemKind ClassifyFile(string path)
