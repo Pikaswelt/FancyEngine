@@ -12,7 +12,8 @@ File.WriteAllText(Path.Combine(f,"poster.gif"),"");
 if(!Scan("""{"type":"video","preview":"poster.gif"}""").HasPreviewFallback) throw new Exception("Preview");
 File.WriteAllText(Path.Combine(f,"movie.webm"),"");
 if(Scan("""{"type":"video","preview":"poster.gif"}""").Kind!=WallpaperEngineItemKind.WebmVideo) throw new Exception("WebM");
-File.WriteAllText(Path.Combine(f,"custom.json"),"""{"objects":[{"model":"triangle.mdl"}],"general":{"orthogonalprojection":{"width":731,"height":419}}}""");
+File.WriteAllText(Path.Combine(f,"camera.json"),"""{"paths":[{"duration":2,"transforms":[{"timestamp":0,"eye":"0 0 -3"},{"timestamp":2,"eye":"1 0 -3"}]}]}""");
+File.WriteAllText(Path.Combine(f,"custom.json"),"""{"camera":{"paths":["camera.json"]},"objects":[{"model":"triangle.mdl"},{"light":"point","radius":7,"intensity":0.5,"color":"1 0 0"}],"general":{"orthogonalprojection":{"width":731,"height":419}}}""");
 Directory.CreateDirectory(Path.Combine(f,"materials"));
 File.WriteAllText(Path.Combine(f,"materials/test.json"),"""{"passes":[{"textures":["test.png"]}]}""");
 File.WriteAllBytes(Path.Combine(f,"materials/test.png"),Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="));
@@ -33,6 +34,17 @@ foreach(var i in new[]{fixture}.Concat(args.SelectMany(a=>WallpaperEngineImporte
  _=>throw new Exception(i.Kind.ToString())};
  Console.WriteLine(i.Title+" "+p);
  if(!File.Exists(p))throw new Exception("Missing output");
+ if(i==fixture){
+    var html=File.ReadAllText(Path.Combine(Path.GetDirectoryName(p),"index.html"));
+    const string marker="const scene = ";
+    var start=html.IndexOf(marker,StringComparison.Ordinal)+marker.Length;
+    using var scene=System.Text.Json.JsonDocument.Parse(html[start..html.IndexOf(';',start)]);
+    var env=scene.RootElement.GetProperty("environment3D");
+    var light=env.GetProperty("lights")[0].GetProperty("colorRadius");
+    if(light[0].GetDouble()!=0.5 || light[3].GetDouble()!=7) throw new Exception("Point light");
+    var keys=env.GetProperty("clips")[0].GetProperty("keys");
+    if(keys[1].GetProperty("pose")[0][0].GetDouble()!=1) throw new Exception("Camera track");
+ }
  if(i==fixture && System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(Path.GetDirectoryName(p),"scene-debug.json"))).RootElement.GetProperty("meshes").GetArrayLength()!=1) throw new Exception("Missing triangle");
  if(i==fixture&&System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(Path.GetDirectoryName(p),"scene-debug.json"))).RootElement.GetProperty("orthoW").GetDouble()!=731)throw new Exception("Wrong scene");
  }catch(Exception e){Console.WriteLine(i.Title+" ERROR "+e.Message);Environment.ExitCode=1;}
