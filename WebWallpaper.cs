@@ -429,6 +429,17 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
                 }
             }
 
+            // Standbilder direkt laden, ohne den JPEG-Cache des Windows-Desktops.
+            if (File.Exists(target) && WallpaperEngine.IsImage(target))
+            {
+                var dir = Path.GetDirectoryName(target)!;
+                var host = VirtualHostForDir(dir);
+                core.SetVirtualHostNameToFolderMapping(host, dir, CoreWebView2HostResourceAccessKind.DenyCors);
+                var url = $"https://{host}/{Uri.EscapeDataString(Path.GetFileName(target))}?v={_loadedWriteUtc.Ticks}";
+                core.NavigateToString($"<!doctype html><style>body{{margin:0;background:black}}img{{display:block;width:100vw;height:100vh;object-fit:cover}}</style><img src=`"{url}`">");
+                return;
+            }
+
             // 3) Direkte Video-/GIF-Datei (z. B. .webm, .gif oder Runtime-Fallback für HEVC/AV1/VP9-MP4)
             if (File.Exists(target) && (WallpaperEngine.IsVideo(target) || target.EndsWith(".gif", StringComparison.OrdinalIgnoreCase)))
             {
