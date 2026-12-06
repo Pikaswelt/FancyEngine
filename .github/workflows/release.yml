@@ -60,16 +60,15 @@ jobs:
         run: |
           SETUP_EXE="setup-out/FancyEngine-Setup-${VER}.exe"
           cat <<'EOF' > release-notes.md
-          ## FancyEngine v0.6.6
+          ## FancyEngine v0.6.7
 
-          ### Verbessert: Wallpaper-Engine-Import (PR #1)
-          - **Eigene Szenendateien laden:** `ImportSceneAsync` berücksichtigt die in `project.json` angegebene `.json`-Szenendatei, bevor auf `scene.json` zurückgefallen wird.
-          - **Szenen ohne expliziten Typ erkennen:** Projekte ohne `type`-Feld werden über ein `objects`-Array in der referenzierten Szenen-JSON als Szene erkannt.
-          - **Video-Ersatzsuche ohne Vorschauen:** Fehlt die angegebene Videodatei, überspringt die Fallback-Suche `preview`-/`preview.*`-Dateien und berücksichtigt `.webm`-Videos.
-          - **Regressionstests:** Neue Import-Checks unter `tests/ImportChecks.ps1`.
+          ### Gefixt: Auto-Updater HTTP-404 & Verbindungsstabilität
+          - **Kein HTTP 404 während laufender Release-Builds:** `ResolveLatestReleaseAsync` nutzt primär `/releases/latest` statt des ungefilterten `releases.atom`-Tag-Feeds und prüft per `HEAD`-Probe, ob `FancyEngine-win-x64.zip` tatsächlich hochgeladen ist, bevor ein Update gemeldet wird.
+          - **Weniger Rate-Limit-Fehler:** Redundante `releases.atom`-Anfragen entfallen, sobald `/releases/latest` greift; Downloads nutzen einen automatischen Retry bei `HTTP 429`/5xx oder Verbindungsabbrüchen.
+          - **Klarere Fehlerhinweise:** Bei `HTTP 404` weist der Status explizit auf ein noch laufendes Release-Paket hin.
 
           ### Download
-          - **`FancyEngine-Setup-0.6.6.exe`** – Empfohlener 1-Klick-Installer
+          - **`FancyEngine-Setup-0.6.7.exe`** – Empfohlener 1-Klick-Installer
           - **`FancyEngine-win-x64.zip`** – Portable / Auto-Updater-Archiv
           EOF
 

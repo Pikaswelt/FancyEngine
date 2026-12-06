@@ -79,7 +79,7 @@ public static class AutoUpdater
                 return NormalizeVersion(v);
         }
         catch { }
-        return new Version(0, 6, 6, 0);
+        return new Version(0, 6, 7, 0);
     }
 
     static Version NormalizeVersion(Version v) =>
@@ -252,7 +252,7 @@ public static class AutoUpdater
             var stageDir = Path.Combine(workDir, "stage");
 
             NotifyStatus($"⬇ Lade Update {remoteLabel} herunter …");
-            HttpResponseMessage dlResp = await DownloadHttp.GetAsync(zipUrl, HttpCompletionOption.ResponseHeadersRead);
+            HttpResponseMessage dlResp = await DownloadWithRetryAsync(zipUrl);
             if (!dlResp.IsSuccessStatusCode)
             {
                 // Fallback: exakte ZIP-Asset-URL per Release-Tag-API auflösen (falls Dateiname abweicht)
@@ -261,7 +261,7 @@ public static class AutoUpdater
                 {
                     dlResp.Dispose();
                     zipUrl = apiAssetUrl;
-                    dlResp = await DownloadHttp.GetAsync(zipUrl, HttpCompletionOption.ResponseHeadersRead);
+                    dlResp = await DownloadWithRetryAsync(zipUrl);
                 }
             }
 
@@ -269,7 +269,10 @@ public static class AutoUpdater
             {
                 if (!dlResp.IsSuccessStatusCode)
                 {
-                    var msg = $"Download von {remoteLabel} fehlgeschlagen (HTTP {(int)dlResp.StatusCode}).";
+                    var hint = dlResp.StatusCode == HttpStatusCode.NotFound
+                        ? " – Release-Paket wird evtl. noch gebaut"
+                        : "";
+                    var msg = $"Download von {remoteLabel} fehlgeschlagen (HTTP {(int)dlResp.StatusCode}{hint}).";
                     NotifyStatus(msg, isError: true);
                     return (false, msg);
                 }
@@ -386,7 +389,7 @@ public static class AutoUpdater
         string? lastErr = null;
         long bust = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
-        // 1) GitHub /releases/latest Redirect (KEIN API-Rate-Limit, Cache-Buster gegen Proxies)
+        // 1) GitHub /releases/latest Redirect (KEIN API-Rate-Limit, liefert nur veröffentlichte Releases)
         try
         {
             using var req = new HttpRequestMessage(HttpMethod.Get, $"{LatestRedirectUrl}?_={bust}");
@@ -399,8 +402,12 @@ public static class AutoUpdater
                 {
                     var tag = Uri.UnescapeDataString(m.Groups[1].Value);
                     if (TryParseTagVersion(tag, out var ver))
-                        candidates.Add(new ReleaseCandidate(tag, ver, $"https://github.com/{RepoSlug}/releases/download/{Uri.EscapeDataString(tag)}/{DefaultZipAsset}"));
+                        candidates.Add(new ReleaseCandidate(tag, ver, BuildDefaultZipUrl(tag)));
                 }
+            }
+            else if (!resp.IsSuccessStatusCode && (int)resp.StatusCode is not (301 or 302 or 303 or 307 or 308))
+            {
+                lastErr = $"GitHub antwortet mit HTTP {(int)resp.StatusCode}.";
             }
         }
         catch (Exception ex)
@@ -409,25 +416,33 @@ public static class AutoUpdater
             Config.Log(ex);
         }
 
-        // 2) GitHub releases.atom Feed (KEIN API-Rate-Limit, findet ALLE Releases und damit immer die höchste Version!)
-        try
+        // 2) GitHub releases.atom Feed nur als Fallback, falls /releases/latest nichts geliefert hat
+        //    (verhindert unnötige Requests alle 20 s und bevorzugt veröffentlichte Releases gegenüber reinen Tags)
+        if (candidates.Count == 0)
         {
-            using var req = new HttpRequestMessage(HttpMethod.Get, $"{ReleasesAtomUrl}?_={bust}");
-            using var resp = await WebHttp.SendAsync(req);
-            if (resp.IsSuccessStatusCode)
+            try
             {
-                var xml = await resp.Content.ReadAsStringAsync();
-                foreach (var c in ParseAtomFeed(xml))
-                    candidates.Add(c);
+                using var req = new HttpRequestMessage(HttpMethod.Get, $"{ReleasesAtomUrl}?_={bust}");
+                using var resp = await WebHttp.SendAsync(req);
+                if (resp.IsSuccessStatusCode)
+                {
+                    var xml = await resp.Content.ReadAsStringAsync();
+                    foreach (var c in ParseAtomFeed(xml))
+                        candidates.Add(c);
+                }
+                else
+                {
+                    lastErr ??= $"GitHub antwortet mit HTTP {(int)resp.StatusCode}.";
+                }
+            }
+            catch (Exception ex)
+            {
+                lastErr ??= ex.Message;
+                Config.Log(ex);
             }
         }
-        catch (Exception ex)
-        {
-            lastErr ??= ex.Message;
-            Config.Log(ex);
-        }
 
-        // 3) GitHub REST API (/releases?per_page=15) – liefert exakte Asset-URLs und dient als Fallback, falls 1+2 leer sind
+        // 3) GitHub REST API (/releases?per_page=15) – liefert exakte Asset-URLs als letzter Fallback
         if (candidates.Count == 0)
         {
             try
@@ -466,12 +481,89 @@ public static class AutoUpdater
         if (candidates.Count == 0)
             return (false, null, null, null, lastErr ?? "Konnte kein Release auf GitHub finden.");
 
-        var best = candidates
+        var ordered = candidates
             .OrderByDescending(c => NormalizeVersion(c.Version))
             .ThenByDescending(c => !string.IsNullOrWhiteSpace(c.ZipUrl))
-            .First();
+            .GroupBy(c => c.Tag, StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.First())
+            .ToList();
 
-        return (true, best.Tag, best.Version, best.ZipUrl, null);
+        foreach (var cand in ordered)
+        {
+            if (CompareVersions(cand.Version, CurrentVersion) <= 0)
+                return (true, cand.Tag, cand.Version, cand.ZipUrl, null);
+
+            // Verhindert HTTP 404 auf reine Git-Tags, deren CI-Build/ZIP-Upload noch läuft
+            var (ready, verifiedUrl) = await VerifyReleaseAssetAsync(cand.Tag, cand.ZipUrl);
+            if (ready)
+                return (true, cand.Tag, cand.Version, verifiedUrl, null);
+        }
+
+        // Alle neueren Tags hatten noch kein fertiges ZIP-Asset (Build läuft noch) -> als aktuell behandeln
+        return (true, $"v{CurrentVersionText}", CurrentVersion, null, null);
+    }
+
+    static string BuildDefaultZipUrl(string tag) =>
+        $"https://github.com/{RepoSlug}/releases/download/{Uri.EscapeDataString(tag)}/{DefaultZipAsset}";
+
+    static async Task<HttpResponseMessage> DownloadWithRetryAsync(string url)
+    {
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            try
+            {
+                var resp = await DownloadHttp.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
+                int code = (int)resp.StatusCode;
+                if (resp.IsSuccessStatusCode || (code != 429 && code < 500) || attempt == 1)
+                    return resp;
+                resp.Dispose();
+            }
+            catch when (attempt == 0)
+            {
+            }
+            await Task.Delay(1500);
+        }
+        return await DownloadHttp.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
+    }
+
+    static async Task<(bool Ready, string? ZipUrl)> VerifyReleaseAssetAsync(string tag, string? zipUrl)
+    {
+        var candidateUrl = string.IsNullOrWhiteSpace(zipUrl) ? BuildDefaultZipUrl(tag) : zipUrl;
+        var probe = await ProbeAssetUrlAsync(candidateUrl);
+        if (probe == AssetProbeResult.Ready)
+            return (true, candidateUrl);
+        if (probe == AssetProbeResult.TransientError)
+            return (true, candidateUrl);
+
+        var apiUrl = await TryResolveZipAssetFromApiAsync(tag);
+        if (!string.IsNullOrWhiteSpace(apiUrl))
+        {
+            var apiProbe = await ProbeAssetUrlAsync(apiUrl);
+            if (apiProbe != AssetProbeResult.Missing)
+                return (true, apiUrl);
+        }
+        return (false, null);
+    }
+
+    enum AssetProbeResult { Ready, Missing, TransientError }
+
+    static async Task<AssetProbeResult> ProbeAssetUrlAsync(string url)
+    {
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Head, url);
+            using var resp = await WebNoRedirectHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead);
+            int code = (int)resp.StatusCode;
+            if (resp.IsSuccessStatusCode || code is 301 or 302 or 303 or 307 or 308)
+                return AssetProbeResult.Ready;
+            if (resp.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone)
+                return AssetProbeResult.Missing;
+            return AssetProbeResult.TransientError;
+        }
+        catch
+        {
+            return AssetProbeResult.TransientError;
+        }
     }
 
     static IEnumerable<ReleaseCandidate> ParseAtomFeed(string xml)
