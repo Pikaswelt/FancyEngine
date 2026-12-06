@@ -1050,7 +1050,8 @@ public static class WallpaperEngineImporter
                 if (!File.Exists(mf)) continue;
                 var m = WebWallpaperWindow.TryReadManifest(mf);
                 // Ältere Konvertierungen (z. B. v0.6.0 ohne WebGL2/TEXB0004/Audio-Fix) automatisch als Update markieren!
-                bool upToDate = m != null && m.ConverterVersion >= SceneWallpaper.CurrentConverterVersion;
+                bool upToDate = m != null && m.ConverterVersion >= SceneWallpaper.CurrentConverterVersion &&
+                    (!string.Equals(m.Type, "scene", StringComparison.OrdinalIgnoreCase) || m.HasModelRendererUpdate);
                 map.ByStem.TryAdd(Path.GetFileName(d), (mf, upToDate));
                 if (!string.IsNullOrWhiteSpace(m?.SourceId))
                     map.BySourceId.TryAdd(m.SourceId, (mf, upToDate));

@@ -28,6 +28,7 @@ public sealed class WebWallpaperManifest
     public string? Arguments { get; set; }    // optionale Start-Argumente für application
     public string? SourceId { get; set; }     // Steam Workshop ID / Projektordnername
     public string? UserPropertiesJson { get; set; } // Preset-/User-Property-Overrides
+    public bool HasModelRendererUpdate { get; set; }
     public int ConverterVersion { get; set; } = 1;  // Konverter-Generation (alt < aktuell -> automatisch neu konvertieren)
 }
 

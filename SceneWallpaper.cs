@@ -490,6 +490,7 @@ public static partial class SceneWallpaper
         var manifest = new WebWallpaperManifest
         {
             Type = "scene",
+            HasModelRendererUpdate = true,
             Title = title,
             Entry = "index.html",
             Preview = relPreview,
