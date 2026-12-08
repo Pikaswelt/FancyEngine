@@ -72,17 +72,14 @@ jobs:
         run: |
           SETUP_EXE="setup-out/FancyEngine-Setup-${VER}.exe"
           cat <<'EOF' > release-notes.md
-          ## FancyEngine v0.6.17
+          ## FancyEngine v0.6.18
 
-          ### Echte Windows-11-Taskleisten-Transparenz (TaskbarTap), Video-Sperrbildschirm-WebView2, Startmenü 0ms-Preload & Video-Fokus + Linux-Fensterziehen
-          - **Echte transparente Windows-11-Taskleiste (`TaskbarTap.dll`):** Neuer nativer Windows-11-XAML-Visual-Tree-TAP (gleiche offizielle `InitializeXamlDiagnosticsEx`-API wie TranslucentTB) blendet die undurchsichtige Windows-11-22H2–26H1-Taskleisten-Füllung (`BackgroundFill` / `BackgroundStroke`) zuverlässig auf allen Monitoren aus, damit **Klar**, **Unscharf**, **Acryl** und eigene Farben wirklich sichtbar werden – inklusive automatischer Wiederherstellung beim Beenden.
-          - **Video-Sperrbildschirm spielt jetzt alle Videos (inkl. 4K60, HEVC, AV1, VP9 & WebM):** `LockWindow` erkennt automatisch, wenn WPF `MediaElement` ein Video nicht dekodieren kann (z. B. 4K-MP4s), und wechselt nahtlos ohne Schwarzbild auf GPU-beschleunigtes HTML5-`<video>` (`WebVideoBackdropWindow`). Außerdem starten *Beim Start sperren* und *Automatisch sperren* jetzt auch ohne eingerichtete PIN.
-          - **Custom-Startmenü ohne ~1-Sekunden-Flackern & sofort ohne Nachladen:** Startmenü, App-Liste (`ItemsSource`-Caching ohne 270-Kacheln-Neuaufbau), Schnellzugriff-Orte sowie Hintergrundbild und Video (auf Frame 0 pausiert) werden im Leerlauf vorgewärmt → **0 ms Öffnen, 0 % Idle-CPU/GPU**, kein Nachladen und kein Flackern mehr (inkl. WebView2-Fallback für 4K/WebM-Startmenü-Videos).
-          - **Voller Fokus auf Startmenü-Video / -Bild:** Farb-Deckkraft bis **0 % (komplett aus)**, einstellbare **Karten-Transparenz (0–85 %)**, **Karten-Rahmen (0–60 %)**, **Suchfeld-Deckkraft (0–85 %)**, ausblendbarer äußerer Rahmen, optionaler **Text-Schatten** für perfekte Lesbarkeit über hellen Videos sowie das 1-Klick-Preset **„Voller Fokus (Video / Bild)“**.
-          - **Linux-Fensterziehen (KDE / GNOME / Hyprland):** Neu unter *Aussehen* – halte `Alt` (oder `Strg+Alt` / `Win`) gedrückt und ziehe mit Linksklick **überall** im Fenster zum Verschieben (inkl. Auto-Unmaximize) oder mit Rechtsklick zum stufenlosen Skalieren, optional mit weicher KDE-Zieh-Transparenz und Vollbild-Spielschutz.
+          ### Startmenü-Öffnungs-Flackern endgültig beseitigt (DWM-Cloak + VSync-Reveal)
+          - **Kein 1-Frame-Blitz beim Öffnen des Startmenüs mehr:** WPF-Fenster mit `AllowsTransparency` zeigten beim `Show()` kurz das gecachte 100-%-Layer-Bitmap vom vorherigen Öffnen, bevor die `0 → 1`-Animation startete. `LauncherWindow` und `WebVideoBackdropWindow` nutzen jetzt Win32 `DWMWA_CLOAK` + einen sauberen VSync-Renderpass vor dem Einblenden – das Menü erscheint jetzt komplett flackerfrei mit weichem Video-Crossfade.
+          - Enthält außerdem alle Neuerungen aus `v0.6.17` (Win11-`TaskbarTap.dll`, Video-Sperrbildschirm-WebView2-Fallback, Startmenü-Preload & Voller-Fokus-Preset, Linux-Fensterziehen).
 
           ### Download
-          - **`FancyEngine-Setup-0.6.17.exe`** – Empfohlener 1-Klick-Installer
+          - **`FancyEngine-Setup-0.6.18.exe`** – Empfohlener 1-Klick-Installer
           - **`FancyEngine-win-x64.zip`** – Portable / Auto-Updater-Archiv
           EOF
 

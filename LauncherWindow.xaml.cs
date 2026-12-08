@@ -35,6 +35,8 @@ public partial class LauncherWindow : Window
     long _openingGuardUntil;
     Action? _smartAction;
     string? _loadedBgMedia;
+    const int DWMWA_CLOAK = 13;
+    int _openSeq;
     bool _bgIsVideo;
     bool _bgVideoOpened;
     bool _videoPlaying;
@@ -87,10 +89,23 @@ public partial class LauncherWindow : Window
         CustomBgVideo.MediaOpened += (_, _) =>
         {
             if (_usingWebBgVideo) return;
+            bool firstOpen = !_bgVideoOpened;
             _bgVideoOpened = true;
             _bgVideoWatchdog.Stop();
             if (CustomBgVideo.NaturalVideoWidth > 0)
-                CustomBgVideo.Opacity = 1;
+            {
+                if (firstOpen && IsVisible)
+                {
+                    CustomBgVideo.Opacity = 1;
+                    CustomBgVideo.BeginAnimation(OpacityProperty,
+                        new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(140)) { FillBehavior = FillBehavior.Stop });
+                }
+                else
+                {
+                    CustomBgVideo.BeginAnimation(OpacityProperty, null);
+                    CustomBgVideo.Opacity = 1;
+                }
+            }
             if (!IsVisible)
             {
                 // Vorgeladenes Video direkt auf Frame 0 pausieren -> 0 % Idle-CPU & 0 ms Startzeit beim Öffnen
@@ -122,6 +137,8 @@ public partial class LauncherWindow : Window
         SourceInitialized += (_, _) =>
         {
             Native.AddExStyle(this, Native.WS_EX_TOOLWINDOW);
+            // Von Geburt an im DWM cloaken, bis der erste saubere Frame gerendert ist (0-Frame-Blitz unmöglich!)
+            SetCloaked(true);
             var scr = Native.PrimaryScreenBounds();
             _lastBounds = scr;
             Native.PlaceOn(this, scr);
@@ -176,11 +193,22 @@ public partial class LauncherWindow : Window
         catch (Exception ex) { Config.Log(ex); }
     }
 
+    void SetCloaked(bool cloaked)
+    {
+        var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+        if (hwnd != IntPtr.Zero)
+            Native.SetDwmAttributeInt(hwnd, DWMWA_CLOAK, cloaked ? 1 : 0);
+    }
+
     public async void ShowLauncher()
     {
+        int seq = ++_openSeq;
         var scr = Native.PrimaryScreenBounds();
         var cfg = Config.Current.Launcher;
-        _openingGuardUntil = Environment.TickCount64 + 240;
+        _openingGuardUntil = Environment.TickCount64 + 280;
+
+        // 0) Im DWM unsichtbar halten, damit Show() niemals das alte 100%-Layer-Bitmap blitzt!
+        SetCloaked(true);
 
         // 1) Vorherige Animationen komplett lösen, damit Root.Opacity=0 sofort greift (kein Flackern!)
         ClearOpenAnimations();
@@ -241,10 +269,9 @@ public partial class LauncherWindow : Window
         if (_bgIsVideo) ResumeBgVideo();
 
         Show();
+        UpdateLayout();
         UpdateMenuCardClip();
         UpdateMediaTransform(cfg);
-        if (_usingWebBgVideo)
-            _ = Dispatcher.BeginInvoke(() => { if (IsVisible) SyncWebBgBackdrop(show: true); }, DispatcherPriority.Loaded);
 
         _clock.Start();
         Native.ForceForeground(this);
@@ -254,22 +281,40 @@ public partial class LauncherWindow : Window
             Search.CaretIndex = Search.Text.Length;
         }
 
-        PlayOpenAnimation(anim);
+        // 4) Exakt 1 VSync-Renderpass abwarten, bis WPF den sauberen Startframe (Opacity=0 + runder Clip)
+        //    per UpdateLayeredWindow an DWM übergeben hat -> danach erst ent-cloaken & einblenden!
+        void RevealAfterCleanFrame()
+        {
+            int frames = 0;
+            void OnRender(object? s, EventArgs e)
+            {
+                if (++frames < 2) return;
+                CompositionTarget.Rendering -= OnRender;
+                if (seq != _openSeq || !IsVisible) return;
+                if (_usingWebBgVideo) SyncWebBgBackdrop(show: true);
+                PlayOpenAnimation(anim);
+                SetCloaked(false);
+            }
+            CompositionTarget.Rendering += OnRender;
+        }
+        RevealAfterCleanFrame();
 
         if (_all.Count == 0 && cfg.ShowAllApps)
         {
             try { _all = await AppIndex.GetAsync(); }
             catch (Exception ex) { Config.Log(ex); }
-            Filter();
+            if (seq == _openSeq) Filter();
         }
     }
 
     public void HideLauncher()
     {
+        ++_openSeq;
         _clock.Stop();
         _bgVideoWatchdog.Stop();
         _dragCandidate = _draggingMenu = false;
         if (MenuCard.IsMouseCaptured) MenuCard.ReleaseMouseCapture();
+        SetCloaked(true);
         PauseBgVideo();
         _webBgBackdrop?.PauseAndHide();
         ClearOpenAnimations();

@@ -68,6 +68,7 @@ internal sealed class WebVideoBackdropWindow : Window
     const uint SWP_SHOWWINDOW = 0x0040;
     const uint SWP_HIDEWINDOW = 0x0080;
     const uint SWP_NOSENDCHANGING = 0x0400;
+    const int DWMWA_CLOAK = 13;
 
     readonly WebView2 _web = new() { DefaultBackgroundColor = System.Drawing.Color.Black };
     bool _ready;
@@ -101,6 +102,7 @@ internal sealed class WebVideoBackdropWindow : Window
         SourceInitialized += (_, _) =>
         {
             Native.AddExStyle(this, Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE | Native.WS_EX_TRANSPARENT);
+            Native.SetDwmAttributeInt(Native.Handle(this), DWMWA_CLOAK, 1);
             Native.ClearOwner(this);
         };
         Closed += (_, _) =>
@@ -295,7 +297,10 @@ internal sealed class WebVideoBackdropWindow : Window
         {
             var hwnd = new WindowInteropHelper(this).Handle;
             if (hwnd != IntPtr.Zero)
+            {
+                Native.SetDwmAttributeInt(hwnd, DWMWA_CLOAK, 1);
                 SetWindowPos(hwnd, IntPtr.Zero, -32000, -32000, 10, 10, SWP_NOACTIVATE | SWP_HIDEWINDOW);
+            }
             else
                 Hide();
         }
@@ -346,6 +351,7 @@ internal sealed class WebVideoBackdropWindow : Window
 
         uint flags = SWP_NOACTIVATE | SWP_NOSENDCHANGING | (show ? SWP_SHOWWINDOW : SWP_HIDEWINDOW);
         SetWindowPos(hwnd, insertAfterHwnd, x, y, w, h, flags);
+        Native.SetDwmAttributeInt(hwnd, DWMWA_CLOAK, show ? 0 : 1);
 
         int r = Math.Max(0, cornerRadiusPx);
         if (w != _rgnW || h != _rgnH || r != _rgnR)
