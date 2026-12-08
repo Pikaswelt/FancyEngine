@@ -60,17 +60,17 @@ jobs:
         run: |
           SETUP_EXE="setup-out/FancyEngine-Setup-${VER}.exe"
           cat <<'EOF' > release-notes.md
-          ## FancyEngine v0.6.14
+          ## FancyEngine v0.6.15
 
-          ### Fixes: Windows-Benachrichtigungen, Partikel, Custom Shader & SceneScript
-          - **Windows-Benachrichtigungen aus bei Custom Notifications:** Sobald eigene Benachrichtigungen aktiv und berechtigt sind, schaltet FancyEngine Windows-Toast-Banner (`NOC_GLOBAL_SETTING_TOASTS_ENABLED` und per-App `ShowBanner`) automatisch aus (Mitteilungszentrale bleibt aktiv) und stellt beim Deaktivieren oder Beenden den ursprünglichen Zustand wieder her.
-          - **Partikel-Transparenz & Prewarm-Physik:** `R8`-, `BC4`- und `R16F`-Sprite-Texturen schreiben korrekte Alpha-Werte statt vollflächig `255`; Partikel werten `ADDITIVE`-Combos sowie Root-`blending` aus, Standard-Partikelopacity startet bei `1.0`, opake schwarze Ränder werden freigestellt und Drag-Prewarm verteilt fallende Blätter/Partikel nun über die gesamte Höhe statt am oberen Rand.
-          - **Custom WE Shader, Hintergrund-Schwarzbild & Videos:** `ensureCustomQuadVao`/`runCustomPipeline` liefern nun `a_Color` (Weiß), `a_TexCoordVec4` und `_rt_MipMappedFrameBuffer`, vermeiden den `scratchFbos`-TDZ/Pool-Konflikt und lösen Uniforms case-insensitiv inkl. Scalar-zu-Vektor-Erweiterung auf; WebGL-Videolayer bleiben decodierbar.
-          - **SceneScript, Uhren, Bloom & Chromatic Aberration:** `createScriptProperties()` wird unterstützt, Text-Layer erhalten das echte `thisLayer`-Objekt und `applyUserProperties` startet sauber (inkl. doppelte `FontSize`-Skalierung behoben); `bloom` überstrahlt helle Motive nicht mehr weiß und `chromatic` skaliert auf realistische UV-Offsets.
-          - **Foliage-Sway, Flowmap-Shake & Himmels-/Scroll-Effekte (`ConverterVersion = 13`):** Maskierte Hintergrund-Ebenen werden nicht mehr per `scroll`/`cloudmotion` quer durch den Himmel gezogen, `waterflow`/`foliagesway`/`shake` nutzen saubere Amplituden und `g_EffectTextureProjectionMatrix` projiziert Effektmasken exakt auf `[0..1]`. Veraltete Szenen werden beim Laden automatisch neu konvertiert.
+          ### Custom-Startmenü-Fixes, Icon-Reparatur, Textfeld-Cursor & Bild-/Video-Hintergrund
+          - **Kein Flackern mehr beim Öffnen der Windows-Taste:** Abgeschlossene Öffnungs-Animationen werden sauber freigegeben (`FillBehavior.Stop`), alle Inhalte/Positionen werden vor `Show()` vorbereitet, redundante DWM-Acrylic-Resets entfallen und kurze Fokus-Übergänge blenden das Menü nicht mehr weg.
+          - **Alle 4 Ecken wirklich rund:** Der Inhalt der Startmenü-Karte (inkl. Akzent-Glows oben links & unten rechts sowie Hintergrundbilder/-videos) wird per exakter `RectangleGeometry` auf den Eckenradius geclippt – keine eckigen Überstände mehr.
+          - **Keine Mini-Icons & keine oben abgeschnittenen Icons mehr:** `IconLoader` erkennt und entfernt Windows-256px-Jumbo-Rahmen rund um kleine 32/48px-App-Icons (z. B. 7-Zip, Among Us, PowerToys, OneCommander, WinWidgets u. v. m.) und gibt randnahen Icons ein sauberes Sicherheits-Padding; Kachelgrößen (Klein/Mittel/Groß) und Desktop-Apps bieten ausreichend Platz ohne Abschneiden.
+          - **Cursor in allen Eingabefeldern exakt am Anfang:** Das doppelte Padding (`Margin="{TemplateBinding Padding}"` auf `PART_ContentHost`) in `TextBox`, `PasswordBox` und der Startmenü-Suche wurde entfernt – der blinkende Strich sitzt jetzt genau am Textanfang.
+          - **Bild- oder Video-Hintergrund & freies Verschieben fürs Startmenü:** Für die Windows-Taste lassen sich jetzt sowohl eigene Bilder als auch Videos (.mp4/.webm/.mov …) oder Dateien aus der Wallpaper-Bibliothek als Hintergrund wählen – inkl. Sichtbarkeit, Abdunklung, Zoom, X/Y-Verschiebung, Video-Stummschaltung sowie freiem Drag-&-Drop-Verschieben des gesamten Startmenüs.
 
           ### Download
-          - **`FancyEngine-Setup-0.6.14.exe`** – Empfohlener 1-Klick-Installer
+          - **`FancyEngine-Setup-0.6.15.exe`** – Empfohlener 1-Klick-Installer
           - **`FancyEngine-win-x64.zip`** – Portable / Auto-Updater-Archiv
           EOF
 

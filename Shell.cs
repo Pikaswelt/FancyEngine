@@ -522,10 +522,12 @@ public static class IconLoader
             }
         }
 
-        // Bei Icons mit übermäßigen transparenten Rändern (z. B. alte 48px-Icons im 256px-Feld) zentriert zuschneiden
+        // Mini-Icons in 256px-Windows-Jumbo-Rahmen (dünner Außenrand + kleines 32/48px-Icon in der Mitte)
+        // sowie Icons mit übermäßigen transparenten Rändern oder Randkontakt (oben abgeschnitten) sauber freistellen
         if (isIcon && w >= 64 && h >= 64)
         {
             int minX = w, minY = h, maxX = -1, maxY = -1;
+            int nonZero = 0;
             for (int y = 0; y < h; y++)
             {
                 int row = y * w * 4;
@@ -533,6 +535,7 @@ public static class IconLoader
                 {
                     if (px[row + x * 4 + 3] > 6)
                     {
+                        nonZero++;
                         if (x < minX) minX = x;
                         if (x > maxX) maxX = x;
                         if (y < minY) minY = y;
@@ -544,30 +547,72 @@ public static class IconLoader
             {
                 int cw = maxX - minX + 1, ch = maxY - minY + 1;
                 int contentMax = Math.Max(cw, ch);
-                // Nur zuschneiden, wenn das Icon weniger als 78 % der Fläche nutzt (z. B. zentriertes Klein-Icon)
+                double fill = (double)nonZero / (w * h);
+
+                // 1) Direkt zu kleines Icon ohne Außenrahmen -> zentriert zuschneiden
                 if (contentMax >= 16 && contentMax < w * 0.78)
+                    return CropIconCentered(px, w, minX, minY, cw, ch);
+
+                // 2) Windows-Jumbo-Rahmen erkennen: dünner Rand bei 0..ring, dann komplett transparenter Graben,
+                //    darin ein kleines 32/48px-"Mini-Baby-Icon" in der Mitte -> nur das echte Icon ausschneiden!
+                int ring = Math.Max(8, w / 16);
+                int inMinX = w, inMinY = h, inMaxX = -1, inMaxY = -1;
+                int innerNonZero = 0;
+                for (int y = ring; y < h - ring; y++)
                 {
-                    int pad = Math.Max(2, (int)(contentMax * 0.06));
-                    int side = Math.Min(Math.Max(w, h), contentMax + pad * 2);
-                    var cropped = new byte[side * side * 4];
-                    int dstX0 = (side - cw) / 2;
-                    int dstY0 = (side - ch) / 2;
-                    for (int y = 0; y < ch; y++)
+                    int row = y * w * 4;
+                    for (int x = ring; x < w - ring; x++)
                     {
-                        int srcOff = ((minY + y) * w + minX) * 4;
-                        int dstOff = ((dstY0 + y) * side + dstX0) * 4;
-                        Buffer.BlockCopy(px, srcOff, cropped, dstOff, cw * 4);
+                        if (px[row + x * 4 + 3] > 6)
+                        {
+                            innerNonZero++;
+                            if (x < inMinX) inMinX = x;
+                            if (x > inMaxX) inMaxX = x;
+                            if (y < inMinY) inMinY = y;
+                            if (y > inMaxY) inMaxY = y;
+                        }
                     }
-                    var trimmed = BitmapSource.Create(side, side, 96, 96, PixelFormats.Pbgra32, null, cropped, side * 4);
-                    trimmed.Freeze();
-                    return trimmed;
                 }
+                if (inMaxX >= inMinX && inMaxY >= inMinY)
+                {
+                    int iw = inMaxX - inMinX + 1, ih = inMaxY - inMinY + 1;
+                    int inMax = Math.Max(iw, ih);
+                    bool hasMoat = inMinX >= ring + 6 && inMinY >= ring + 6 &&
+                                   inMaxX <= w - 1 - ring - 6 && inMaxY <= h - 1 - ring - 6;
+                    double outerRatio = (double)(nonZero - innerNonZero) / (w * h);
+                    if (hasMoat && inMax >= 16 && inMax < w * 0.72 && outerRatio < 0.18)
+                        return CropIconCentered(px, w, inMinX, inMinY, iw, ih);
+                }
+
+                // 3) Icons, die direkt an y=0 / Rand stoßen (keine vollflächigen Kacheln), minimal einrücken -> nie oben abgeschnitten
+                bool touchesEdge = minY <= 1 || minX <= 1 || maxY >= h - 2 || maxX >= w - 2;
+                if (touchesEdge && fill < 0.92)
+                    return CropIconCentered(px, w, minX, minY, cw, ch, padRatio: 0.045);
             }
         }
 
         var src = BitmapSource.Create(w, h, 96, 96, PixelFormats.Pbgra32, null, px, w * 4);
         src.Freeze();
         return src;
+    }
+
+    static BitmapSource CropIconCentered(byte[] px, int srcW, int minX, int minY, int cw, int ch, double padRatio = 0.08)
+    {
+        int contentMax = Math.Max(cw, ch);
+        int pad = Math.Max(3, (int)Math.Ceiling(contentMax * padRatio));
+        int side = contentMax + pad * 2;
+        var cropped = new byte[side * side * 4];
+        int dstX0 = (side - cw) / 2;
+        int dstY0 = (side - ch) / 2;
+        for (int y = 0; y < ch; y++)
+        {
+            int srcOff = ((minY + y) * srcW + minX) * 4;
+            int dstOff = ((dstY0 + y) * side + dstX0) * 4;
+            Buffer.BlockCopy(px, srcOff, cropped, dstOff, cw * 4);
+        }
+        var trimmed = BitmapSource.Create(side, side, 96, 96, PixelFormats.Pbgra32, null, cropped, side * 4);
+        trimmed.Freeze();
+        return trimmed;
     }
 
     const int SIIGBF_BIGGERSIZEOK = 0x1;

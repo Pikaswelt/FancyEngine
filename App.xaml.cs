@@ -291,6 +291,7 @@ public partial class App : Application
 
         UpdateTrayIcon();
         _settings?.ApplyAppBackdrop();
+        _launcher?.RefreshLiveCustomization();
     }
 
     bool? _embedApplied;

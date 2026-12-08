@@ -923,35 +923,120 @@ public partial class SettingsWindow : Window
                 layoutRows.Add(Row("Höhe", null, SliderBox(380, 900, cfg.Height, v => $"{v:0} px", v => cfg.Height = v, snap: 10)));
             layoutRows.Add(Row("Eckenradius", null, SliderBox(0, 36, cfg.CornerRadius, v => $"{v:0} px", v => cfg.CornerRadius = v, snap: 2)));
         }
+        if (cfg.LayoutMode != "fullscreen")
+        {
+            bool hasCustomPos = (cfg.CustomOffsetX ?? 0) != 0 || (cfg.CustomOffsetY ?? 0) != 0;
+            var resetPosBtn = Btn("Position zurücksetzen", () =>
+            {
+                cfg.CustomOffsetX = null;
+                cfg.CustomOffsetY = null;
+                Changed();
+                RefreshPage("startmenu");
+            });
+            resetPosBtn.IsEnabled = hasCustomPos;
+            layoutRows.Add(Row("Startmenü frei verschieben",
+                "Ziehe das Startmenü einfach an der Kopfzeile oder einer freien Fläche an jede beliebige Stelle (Doppelklick auf Kopfzeile setzt zurück)",
+                Toggle(cfg.AllowDragMove, v => cfg.AllowDragMove = v), "\uE7C2"));
+            layoutRows.Add(Row("Eigene Position",
+                hasCustomPos ? $"Verschoben um X: {cfg.CustomOffsetX ?? 0:+0;-0;0} px · Y: {cfg.CustomOffsetY ?? 0:+0;-0;0} px" : "Standard-Position aktiv",
+                resetPosBtn));
+        }
         p.Children.Add(Card(layoutRows.ToArray()));
 
         // ---- Optik & Hintergrund ----
         p.Children.Add(Section("Design & Hintergrund"));
         var bgColorInput = Input(cfg.BackgroundColor, v => { if (Theme.TryParse(v, out _)) cfg.BackgroundColor = v.Trim(); }, 130);
+        var currentBackdrop = string.Equals(cfg.BackdropMode, "video", StringComparison.OrdinalIgnoreCase) ||
+                              string.Equals(cfg.BackdropMode, "media", StringComparison.OrdinalIgnoreCase)
+            ? "image"
+            : cfg.BackdropMode;
         var designRows = new List<UIElement>
         {
-            Row("Hintergrund-Modus", "Acryl-Unschärfe, dunkles Glas, eigenes Hintergrundbild oder deckende Farbe",
-                Segmented([("acrylic", "Acryl"), ("glass", "Glas"), ("image", "Bild"), ("solid", "Solid")],
-                    cfg.BackdropMode, v => cfg.BackdropMode = v, "startmenu"), "\uE790"),
+            Row("Hintergrund-Modus", "Acryl-Unschärfe, dunkles Glas, eigenes Bild oder Video oder deckende Farbe",
+                Segmented([("acrylic", "Acryl"), ("glass", "Glas"), ("image", "Bild / Video"), ("solid", "Solid")],
+                    currentBackdrop, v => cfg.BackdropMode = v, "startmenu"), "\uE790"),
             Row("Hintergrundfarbe", "Hex-Farbe (z. B. #140E1E, #0C0E14, #101824)", bgColorInput),
             Row("Deckkraft", "Transparenz des Menü-Hintergrunds",
                 SliderBox(0.35, 1.0, cfg.BackgroundOpacity, v => $"{v * 100:0} %", v => cfg.BackgroundOpacity = v)),
             Row("Akzent-Leuchten", "Weiche Farb-Glows im Hintergrund des Startmenüs", Toggle(cfg.ShowAccentGlow, v => cfg.ShowAccentGlow = v)),
             Row("Akzent-Rahmen", "Leuchtender Rahmen in deiner Akzentfarbe um das Startmenü", Toggle(cfg.AccentBorder, v => cfg.AccentBorder = v)),
         };
-        if (cfg.BackdropMode == "image")
+
+        void UseLauncherMedia(string? file)
         {
-            designRows.Add(Row("Eigenes Startmenü-Bild",
-                string.IsNullOrWhiteSpace(cfg.BackgroundImage) ? "Kein Bild gewählt" : System.IO.Path.GetFileName(cfg.BackgroundImage),
-                Buttons(
-                    Btn("Bild wählen …", () =>
+            cfg.BackgroundImage = file;
+            if (!string.IsNullOrWhiteSpace(file))
+                cfg.BackdropMode = "image";
+            Changed();
+            RefreshPage("startmenu");
+        }
+
+        bool isMediaMode = currentBackdrop == "image";
+        bool hasMediaFile = !string.IsNullOrWhiteSpace(cfg.BackgroundImage) && System.IO.File.Exists(cfg.BackgroundImage);
+        bool mediaIsVideo = hasMediaFile && (WallpaperEngine.IsVideo(cfg.BackgroundImage!) ||
+            System.IO.Path.GetExtension(cfg.BackgroundImage!).Equals(".webm", StringComparison.OrdinalIgnoreCase));
+
+        designRows.Add(Row("Eigenes Bild oder Video",
+            hasMediaFile
+                ? $"Aktiv ({(mediaIsVideo ? "Video" : "Bild")}): {System.IO.Path.GetFileName(cfg.BackgroundImage)}"
+                : "Wähle ein Bild (.png/.jpg/.webp) oder Video (.mp4/.webm/.mov) für dein Custom-Startmenü",
+            Buttons(
+                Btn("Bild / Video wählen …", () =>
+                {
+                    var d = new OpenFileDialog
                     {
-                        var d = new OpenFileDialog { Filter = "Bilder|*.png;*.jpg;*.jpeg;*.webp;*.bmp" };
-                        if (d.ShowDialog(this) == true) { cfg.BackgroundImage = d.FileName; Changed(); RefreshPage("startmenu"); }
-                    }, accent: true),
-                    Btn("Entfernen", () => { cfg.BackgroundImage = null; Changed(); RefreshPage("startmenu"); }))));
-            designRows.Add(Row("Bild-Helligkeit", null,
+                        Filter = "Bilder & Videos|*.mp4;*.m4v;*.wmv;*.mov;*.avi;*.mkv;*.webm;*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.jfif|Bilder|*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.jfif|Videos|*.mp4;*.m4v;*.wmv;*.mov;*.avi;*.mkv;*.webm|Alle Dateien|*.*"
+                    };
+                    if (d.ShowDialog(this) != true) return;
+                    try { UseLauncherMedia(WallpaperEngine.Import(d.FileName)); }
+                    catch { UseLauncherMedia(d.FileName); }
+                }, accent: true),
+                Btn("Entfernen", () =>
+                {
+                    cfg.BackgroundImage = null;
+                    if (isMediaMode) cfg.BackdropMode = "acrylic";
+                    Changed();
+                    RefreshPage("startmenu");
+                })), "\uEB9F"));
+
+        if (isMediaMode || hasMediaFile)
+        {
+            // Schnellwahl aus der vorhandenen Wallpaper-Bibliothek (Bilder & Videos)
+            var mediaLib = WallpaperEngine.Library()
+                .Where(f => WallpaperEngine.IsImage(f) || WallpaperEngine.IsVideo(f) ||
+                            System.IO.Path.GetExtension(f).Equals(".webm", StringComparison.OrdinalIgnoreCase))
+                .ToArray();
+            if (mediaLib.Length > 0 || hasMediaFile)
+            {
+                var gallery = new WrapPanel { Margin = new Thickness(0, 6, 0, 8) };
+                if (hasMediaFile && !mediaLib.Any(f => string.Equals(f, cfg.BackgroundImage, StringComparison.OrdinalIgnoreCase)))
+                    gallery.Children.Add(MediaTile(cfg.BackgroundImage, System.IO.Path.GetFileNameWithoutExtension(cfg.BackgroundImage!), true, UseLauncherMedia, allowDelete: false));
+                foreach (var f in mediaLib.Take(24))
+                    gallery.Children.Add(MediaTile(f, WallpaperEngine.GetDisplayName(f), string.Equals(f, cfg.BackgroundImage, StringComparison.OrdinalIgnoreCase), UseLauncherMedia, allowDelete: false));
+                designRows.Add(gallery);
+            }
+
+            designRows.Add(Row("Medien-Sichtbarkeit", "Wie stark das Bild oder Video im Startmenü sichtbar ist",
                 SliderBox(0.10, 1.0, cfg.BackgroundImageOpacity, v => $"{v * 100:0} %", v => cfg.BackgroundImageOpacity = v)));
+            designRows.Add(Row("Abdunklung (Lesbarkeit)", "Dunkler Schleier über dem Bild/Video, damit App-Namen gut lesbar bleiben",
+                SliderBox(0.0, 0.85, cfg.BackgroundScrimOpacity, v => $"{v * 100:0} %", v => cfg.BackgroundScrimOpacity = v)));
+            designRows.Add(Row("Ausschnitt-Zoom", "Bild oder Video vergrößern, um den perfekten Ausschnitt zu wählen",
+                SliderBox(1.0, 2.5, cfg.BackgroundMediaScale <= 0 ? 1.0 : cfg.BackgroundMediaScale, v => $"{v * 100:0} %", v => cfg.BackgroundMediaScale = Math.Round(v, 2), snap: 0.05)));
+            designRows.Add(Row("Horizontal verschieben (X)", "Verschiebt das Bild oder Video nach links/rechts",
+                SliderBox(-1.0, 1.0, cfg.BackgroundMediaOffsetX, v => $"{v * 100:+0;-0;0} %", v => cfg.BackgroundMediaOffsetX = Math.Round(v, 2), snap: 0.05)));
+            designRows.Add(Row("Vertikal verschieben (Y)", "Verschiebt das Bild oder Video nach oben/unten",
+                SliderBox(-1.0, 1.0, cfg.BackgroundMediaOffsetY, v => $"{v * 100:+0;-0;0} %", v => cfg.BackgroundMediaOffsetY = Math.Round(v, 2), snap: 0.05)));
+            designRows.Add(Row("Ausschnitt zurücksetzen", "Setzt Zoom und Bild-/Video-Verschiebung auf Standard zurück",
+                Btn("Zurücksetzen", () =>
+                {
+                    cfg.BackgroundMediaScale = 1.0;
+                    cfg.BackgroundMediaOffsetX = 0;
+                    cfg.BackgroundMediaOffsetY = 0;
+                    Changed();
+                    RefreshPage("startmenu");
+                })));
+            if (mediaIsVideo)
+                designRows.Add(Row("Video stummschalten", "Startmenü-Video ohne Ton abspielen", Toggle(cfg.BackgroundVideoMuted, v => cfg.BackgroundVideoMuted = v), ""));
         }
         p.Children.Add(Card(designRows.ToArray()));
 

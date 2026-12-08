@@ -754,6 +754,7 @@ public sealed class DesktopAppWidget : WidgetWindow
     readonly Border _box = new()
     {
         CornerRadius = new CornerRadius(14),
+        Margin = new Thickness(6),
         Padding = new Thickness(7, 7, 7, 6),
         Background = Brushes.Transparent,
         BorderBrush = Brushes.Transparent,

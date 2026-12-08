@@ -125,14 +125,23 @@ public sealed class LauncherSettings
     public double Width { get; set; } = 860;
     public double Height { get; set; } = 660;
     public double CornerRadius { get; set; } = 22;
+    public bool AllowDragMove { get; set; } = true;
+    public double? CustomOffsetX { get; set; }
+    public double? CustomOffsetY { get; set; }
 
     // Optik & Animation
     /// <summary>acrylic, glass, image, solid</summary>
     public string BackdropMode { get; set; } = "acrylic";
     public string BackgroundColor { get; set; } = "#140E1E";
     public double BackgroundOpacity { get; set; } = 0.80;
+    /// <summary>Pfad zu einem eigenen Hintergrundbild ODER Hintergrundvideo (.mp4, .webm, .mov, .wmv, .png, .jpg …).</summary>
     public string? BackgroundImage { get; set; }
-    public double BackgroundImageOpacity { get; set; } = 0.42;
+    public double BackgroundImageOpacity { get; set; } = 0.65;
+    public double BackgroundScrimOpacity { get; set; } = 0.38;
+    public double BackgroundMediaScale { get; set; } = 1.0;
+    public double BackgroundMediaOffsetX { get; set; }
+    public double BackgroundMediaOffsetY { get; set; }
+    public bool BackgroundVideoMuted { get; set; } = true;
     public bool ShowAccentGlow { get; set; } = true;
     public bool AccentBorder { get; set; }
     /// <summary>zoom, slide-up, slide-left, fade, none</summary>
