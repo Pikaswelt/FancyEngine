@@ -2,9 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.IO.MemoryMappedFiles;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Media;
 using System.Windows.Threading;
 
@@ -105,6 +109,7 @@ public static class TaskbarEngine
         Timer.Tick -= OnTimerTick;
         if (_running) DesktopLayer.WindowsChanged -= Update;
         _running = false;
+        Win11TaskbarTap.SetState(active: false, fillOpacity: 1.0, strokeOpacity: 1.0, shutdown: App.Exiting);
         foreach (var tb in Taskbars()) Restore(tb);
         CurrentState.Clear();
     }
@@ -139,18 +144,23 @@ public static class TaskbarEngine
             Update();
             return;
         }
+        bool anyCustom = false;
+        bool hideStroke = false;
         foreach (var (tb, state) in CurrentState)
         {
             var a = Appearance(state);
             if (a.Accent == "normal" || !Native.IsWindow(tb) || !Native.IsWindowVisible(tb)) continue;
+            anyCustom = true;
+            if (a.Accent is "clear" or "blur" or "acrylic") hideStroke = true;
             ApplyToHandle(tb, a);
         }
+        Win11TaskbarTap.Sync(anyCustom, fillOpacity: anyCustom ? 0.0 : 1.0, strokeOpacity: hideStroke ? 0.0 : 1.0);
     }
 
     static void ApplyToHandle(IntPtr tb, TaskbarAppearance a)
     {
         int code = AccentCode(a.Accent);
-        int flags = a.Accent is "clear" or "blur" ? 0 : 2;
+        int flags = a.Accent == "blur" ? 0 : 2;
         uint abgr = Abgr(a.Color, a.Accent);
         if (IsWin11)
         {
@@ -299,5 +309,140 @@ public static class TaskbarEngine
             return true;
         }
         catch (Exception ex) { Config.Log(ex); return false; }
+    }
+}
+
+/// <summary>
+/// Brücke zu TaskbarTap.dll (offizielle Windows-XAML-Diagnostics-API, wie TranslucentTB):
+/// Blendet auf Windows 11 22H2–26H1+ die undurchsichtige XAML-Taskleisten-Füllung (BackgroundFill / BackgroundStroke)
+/// sauber aus, damit Klar/Blur/Acryl/Farbe wirklich 100 % sichtbar sind.
+/// </summary>
+internal static class Win11TaskbarTap
+{
+    static readonly Guid TapClsid = new("7E5A9B21-4C3D-4F8A-9E12-6A8B3C4D5E6F");
+    static readonly bool Supported = Environment.OSVersion.Version.Build >= 22621;
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct SharedTapState
+    {
+        public int Active;
+        public int Shutdown;
+        public uint HostPid;
+        public uint Reserved;
+        public double FillOpacity;
+        public double StrokeOpacity;
+    }
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall, CharSet = CharSet.Unicode)]
+    delegate int InitXamlDiagDelegate(
+        string endPointName,
+        uint pid,
+        string? dllXamlDiagnostics,
+        string tapDllName,
+        Guid tapClsid,
+        string? initData);
+
+    const int HR_ERROR_NOT_FOUND = unchecked((int)0x80070490);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr LoadLibrary(string path);
+    [DllImport("kernel32.dll", CharSet = CharSet.Ansi, SetLastError = true)]
+    static extern IntPtr GetProcAddress(IntPtr mod, string name);
+
+    static MemoryMappedFile? _mmf;
+    static MemoryMappedViewAccessor? _view;
+    static EventWaitHandle? _evt;
+    static uint _attachedExplorerPid;
+    static int _attaching;
+    static long _lastRetryTick;
+    static bool _lastActive;
+    static double _lastFill = -1, _lastStroke = -1;
+
+    public static bool IsTapDllPresent => File.Exists(TapDllPath);
+    static string TapDllPath => Path.Combine(AppContext.BaseDirectory, "TaskbarTap.dll");
+
+    public static void Sync(bool active, double fillOpacity, double strokeOpacity)
+    {
+        if (!Supported || !IsTapDllPresent) return;
+
+        bool changed = active != _lastActive || Math.Abs(fillOpacity - _lastFill) > 0.001 || Math.Abs(strokeOpacity - _lastStroke) > 0.001;
+        if (changed)
+            SetState(active, fillOpacity, strokeOpacity, shutdown: false);
+
+        if (!active) return;
+
+        var tb = Native.FindWindow("Shell_TrayWnd", null);
+        if (tb == IntPtr.Zero) return;
+        Native.GetWindowThreadProcessId(tb, out uint explorerPid);
+        if (explorerPid == 0 || explorerPid == _attachedExplorerPid) return;
+
+        long now = Environment.TickCount64;
+        if (now - _lastRetryTick < 3000) return;
+        if (Interlocked.Exchange(ref _attaching, 1) != 0) return;
+        _lastRetryTick = now;
+
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                EnsureShared();
+                var xamlDll = Path.Combine(Environment.SystemDirectory, "Windows.UI.Xaml.dll");
+                var mod = LoadLibrary(xamlDll);
+                if (mod == IntPtr.Zero) return;
+                var proc = GetProcAddress(mod, "InitializeXamlDiagnosticsEx");
+                if (proc == IntPtr.Zero) return;
+                var init = Marshal.GetDelegateForFunctionPointer<InitXamlDiagDelegate>(proc);
+                int hr = HR_ERROR_NOT_FOUND;
+                for (int i = 1; i <= 64; i++)
+                {
+                    hr = init($"VisualDiagConnection{i}", explorerPid, "", TapDllPath, TapClsid, null);
+                    if (hr != HR_ERROR_NOT_FOUND) break;
+                }
+                if (hr >= 0)
+                {
+                    _attachedExplorerPid = explorerPid;
+                    try { _evt?.Set(); } catch { }
+                }
+            }
+            catch (Exception ex) { Config.Log(ex); }
+            finally { Interlocked.Exchange(ref _attaching, 0); }
+        });
+    }
+
+    public static void SetState(bool active, double fillOpacity, double strokeOpacity, bool shutdown)
+    {
+        if (!Supported) return;
+        _lastActive = active;
+        _lastFill = fillOpacity;
+        _lastStroke = strokeOpacity;
+        try
+        {
+            EnsureShared();
+            var st = new SharedTapState
+            {
+                Active = active ? 1 : 0,
+                Shutdown = shutdown ? 1 : 0,
+                HostPid = (uint)Environment.ProcessId,
+                FillOpacity = Math.Clamp(fillOpacity, 0.0, 1.0),
+                StrokeOpacity = Math.Clamp(strokeOpacity, 0.0, 1.0)
+            };
+            _view?.Write(0, ref st);
+            _evt?.Set();
+            if (shutdown)
+            {
+                _attachedExplorerPid = 0;
+                _view?.Dispose(); _view = null;
+                _mmf?.Dispose(); _mmf = null;
+                _evt?.Dispose(); _evt = null;
+            }
+        }
+        catch (Exception ex) { Config.Log(ex); }
+    }
+
+    static void EnsureShared()
+    {
+        _mmf ??= MemoryMappedFile.CreateOrOpen(@"Local\FancyEngine.TaskbarTap", 64);
+        _view ??= _mmf.CreateViewAccessor(0, 64);
+        _evt ??= new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\FancyEngine.TaskbarTapEvent");
     }
 }

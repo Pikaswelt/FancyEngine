@@ -142,6 +142,11 @@ public sealed class LauncherSettings
     public double BackgroundMediaOffsetX { get; set; }
     public double BackgroundMediaOffsetY { get; set; }
     public bool BackgroundVideoMuted { get; set; } = true;
+    public double CardOpacity { get; set; } = 0.09;
+    public double CardBorderOpacity { get; set; } = 0.12;
+    public double SearchOpacity { get; set; } = 0.14;
+    public bool OuterBorderVisible { get; set; } = true;
+    public bool TextShadowEnabled { get; set; }
     public bool ShowAccentGlow { get; set; } = true;
     public bool AccentBorder { get; set; }
     /// <summary>zoom, slide-up, slide-left, fade, none</summary>
@@ -315,6 +320,15 @@ public sealed class ShellSettings
     public string WindowSwipeEasing { get; set; } = "smooth";
     /// <summary>Sanft einblenden (Opacity 0 → 1) bei FancyEngine-Fenstern.</summary>
     public bool WindowSwipeFade { get; set; } = true;
+
+    // Linux-Fensterziehen (wie KDE Plasma / GNOME / Hyprland: Alt+Linksklick = Verschieben, Alt+Rechtsklick = Skalieren)
+    public bool LinuxDragEnabled { get; set; }
+    /// <summary>alt, ctrl-alt, win</summary>
+    public string LinuxDragModifier { get; set; } = "alt";
+    public bool LinuxDragRightResize { get; set; } = true;
+    /// <summary>Deckkraft beim Verschieben (1.0 = keine Transparenz, z. B. 0.84 = sanfte KDE-Transparenz).</summary>
+    public double LinuxDragOpacity { get; set; } = 0.85;
+    public bool LinuxDragIgnoreFullscreen { get; set; } = true;
 
     // Start-Animation
     public bool BootAnimation { get; set; } = true;

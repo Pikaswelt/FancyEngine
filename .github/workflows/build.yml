@@ -18,6 +18,17 @@ jobs:
         with:
           dotnet-version: 9.0.x
 
+      - name: MSVC-Umgebung für TaskbarTap.dll laden (x64)
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: TaskbarTap.dll bauen (Windows 11 XAML-Taskleisten-TAP)
+        shell: cmd
+        run: |
+          cl /nologo /LD /O2 /MT /EHsc /std:c++17 /DUNICODE /D_UNICODE TaskbarTap\TaskbarTap.cpp /Fe:TaskbarTap.dll /link /DEF:TaskbarTap\TaskbarTap.def ole32.lib user32.lib
+          if not exist TaskbarTap.dll exit /b 1
+
       - name: Publish (win-x64, braucht .NET 9 Desktop Runtime)
         run: dotnet publish FancyEngine.csproj -c Release -r win-x64 --self-contained false -o publish
 

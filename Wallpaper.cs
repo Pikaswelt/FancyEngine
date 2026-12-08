@@ -40,6 +40,7 @@ public static class WallpaperEngine
 
     public static bool IsVideo(string path) => VideoExt.Contains(Path.GetExtension(path).ToLowerInvariant());
     public static bool IsWebVideo(string path) => WebVideoExt.Contains(Path.GetExtension(path).ToLowerInvariant()) || WebFallbackVideos.Contains(path);
+    public static void MarkWebVideo(string path) { if (!string.IsNullOrWhiteSpace(path)) WebFallbackVideos.Add(path); }
     public static bool IsImage(string path) => ImageExt.Contains(Path.GetExtension(path).ToLowerInvariant());
     public static bool IsApplicationWallpaper(string? path)
     {

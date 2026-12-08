@@ -198,7 +198,7 @@
           <Image x:Name="CustomBgImage" Stretch="UniformToFill" IsHitTestVisible="False"
                  RenderOptions.BitmapScalingMode="HighQuality"/>
           <MediaElement x:Name="CustomBgVideo" LoadedBehavior="Manual" UnloadedBehavior="Manual"
-                        Stretch="UniformToFill" ScrubbingEnabled="True" IsMuted="True"
+                        Stretch="UniformToFill" ScrubbingEnabled="True" IsMuted="True" Opacity="0"
                         IsHitTestVisible="False" Visibility="Collapsed"/>
         </Grid>
         <Border x:Name="CustomBgScrim" Background="#FF090910" Opacity="0.38" IsHitTestVisible="False" Visibility="Collapsed"/>
@@ -243,7 +243,7 @@
 
           <!-- Suche (Apps, Rechner, Befehle, Websuche) -->
           <Grid x:Name="SearchRow" Grid.Row="1" MaxWidth="640" HorizontalAlignment="Stretch" Margin="0,0,0,12">
-            <Border CornerRadius="22" Background="#24FFFFFF" BorderBrush="#33FFFFFF" BorderThickness="1"/>
+            <Border x:Name="SearchBorder" CornerRadius="22" Background="#24FFFFFF" BorderBrush="#33FFFFFF" BorderThickness="1"/>
             <TextBox x:Name="Search" Padding="46,11,16,11" FontSize="15" Background="Transparent" BorderThickness="0"
                      HorizontalContentAlignment="Left" VerticalContentAlignment="Center"
                      TextChanged="Search_TextChanged" PreviewKeyDown="Search_PreviewKeyDown">

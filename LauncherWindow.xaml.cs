@@ -36,12 +36,35 @@ public partial class LauncherWindow : Window
     Action? _smartAction;
     string? _loadedBgMedia;
     bool _bgIsVideo;
+    bool _bgVideoOpened;
     bool _videoPlaying;
+    bool _usingWebBgVideo;
+    WebVideoBackdropWindow? _webBgBackdrop;
+    readonly DispatcherTimer _bgVideoWatchdog = new() { Interval = TimeSpan.FromMilliseconds(1300) };
     string? _lastAccentKey;
     string? _pinnedCacheKey;
     List<AppEntry>? _pinnedCache;
+    string? _placesCacheKey;
+    string? _appliedListLayoutKey;
+    (double W, double H, double R) _lastClipKey;
+    bool _prewarmed;
     System.Drawing.Rectangle _lastBounds;
     double _menuInnerRadius;
+
+    static readonly System.Windows.Media.Effects.DropShadowEffect ReadableShadow = CreateReadableShadow();
+    static System.Windows.Media.Effects.DropShadowEffect CreateReadableShadow()
+    {
+        var fx = new System.Windows.Media.Effects.DropShadowEffect
+        {
+            BlurRadius = 10,
+            ShadowDepth = 1.5,
+            Opacity = 0.85,
+            Color = Colors.Black,
+            RenderingBias = System.Windows.Media.Effects.RenderingBias.Performance
+        };
+        fx.Freeze();
+        return fx;
+    }
 
     // Frei verschiebbares Startmenü per Drag & Drop
     bool _dragCandidate;
@@ -61,15 +84,40 @@ public partial class LauncherWindow : Window
         NotificationCenter.Items.CollectionChanged += OnNotesChanged;
         NotificationCenter.StatusChanged += UpdateNotesState;
 
+        CustomBgVideo.MediaOpened += (_, _) =>
+        {
+            if (_usingWebBgVideo) return;
+            _bgVideoOpened = true;
+            _bgVideoWatchdog.Stop();
+            if (CustomBgVideo.NaturalVideoWidth > 0)
+                CustomBgVideo.Opacity = 1;
+            if (!IsVisible)
+            {
+                // Vorgeladenes Video direkt auf Frame 0 pausieren -> 0 % Idle-CPU & 0 ms Startzeit beim Öffnen
+                try { CustomBgVideo.Pause(); } catch { }
+                _videoPlaying = false;
+            }
+        };
         CustomBgVideo.MediaEnded += (_, _) =>
         {
-            if (_bgIsVideo && IsVisible)
+            if (_bgIsVideo && !_usingWebBgVideo && IsVisible)
             {
                 CustomBgVideo.Position = TimeSpan.Zero;
                 CustomBgVideo.Play();
             }
         };
-        CustomBgVideo.MediaFailed += (_, e) => Config.Log(e.ErrorException);
+        CustomBgVideo.MediaFailed += (_, e) =>
+        {
+            Config.Log(e.ErrorException);
+            SwitchBgToWebVideo();
+        };
+        _bgVideoWatchdog.Tick += (_, _) =>
+        {
+            _bgVideoWatchdog.Stop();
+            if (!_bgIsVideo || _usingWebBgVideo || !IsVisible) return;
+            if (!_bgVideoOpened || CustomBgVideo.NaturalVideoWidth <= 0)
+                SwitchBgToWebVideo();
+        };
 
         SourceInitialized += (_, _) =>
         {
@@ -88,11 +136,44 @@ public partial class LauncherWindow : Window
         Closed += (_, _) =>
         {
             _clock.Stop();
+            _bgVideoWatchdog.Stop();
             StopBgVideo(release: true);
+            _webBgBackdrop?.CloseBackdrop();
+            _webBgBackdrop = null;
             NotificationCenter.Items.CollectionChanged -= OnNotesChanged;
             NotificationCenter.StatusChanged -= UpdateNotesState;
         };
         _clock.Tick += (_, _) => { UpdateClock(); UpdateSysStats(); };
+    }
+
+    /// <summary>Wärmt Apps, Icons sowie Hintergrundbild/-video im Leerlauf vor, damit das Startmenü in 0 ms ohne Nachladen öffnet (0 % Idle-CPU).</summary>
+    public async void Prewarm()
+    {
+        if (_prewarmed) return;
+        _prewarmed = true;
+        try
+        {
+            var cfg = Config.Current.Launcher;
+            ApplyCustomization(cfg);
+            LoadPinned();
+            LoadQuickPlaces();
+            if (_bgIsVideo && !_usingWebBgVideo && CustomBgVideo.Source != null && !_bgVideoOpened)
+            {
+                try
+                {
+                    CustomBgVideo.IsMuted = true;
+                    CustomBgVideo.Visibility = Visibility.Visible;
+                    CustomBgVideo.Play();
+                }
+                catch { }
+            }
+            if (_all.Count == 0 && cfg.ShowAllApps)
+            {
+                _all = await AppIndex.GetAsync();
+                if (!IsVisible) Filter();
+            }
+        }
+        catch (Exception ex) { Config.Log(ex); }
     }
 
     public async void ShowLauncher()
@@ -162,6 +243,8 @@ public partial class LauncherWindow : Window
         Show();
         UpdateMenuCardClip();
         UpdateMediaTransform(cfg);
+        if (_usingWebBgVideo)
+            _ = Dispatcher.BeginInvoke(() => { if (IsVisible) SyncWebBgBackdrop(show: true); }, DispatcherPriority.Loaded);
 
         _clock.Start();
         Native.ForceForeground(this);
@@ -184,9 +267,11 @@ public partial class LauncherWindow : Window
     public void HideLauncher()
     {
         _clock.Stop();
+        _bgVideoWatchdog.Stop();
         _dragCandidate = _draggingMenu = false;
         if (MenuCard.IsMouseCaptured) MenuCard.ReleaseMouseCapture();
         PauseBgVideo();
+        _webBgBackdrop?.PauseAndHide();
         ClearOpenAnimations();
         Root.Opacity = 0;
         Hide();
@@ -203,6 +288,7 @@ public partial class LauncherWindow : Window
             UpdateMenuCardClip();
             UpdateMediaTransform(cfg);
             if (_bgIsVideo) ResumeBgVideo();
+            if (_usingWebBgVideo) SyncWebBgBackdrop(show: true);
         }
     }
 
@@ -219,6 +305,7 @@ public partial class LauncherWindow : Window
     {
         UpdateMenuCardClip();
         UpdateMediaTransform(Config.Current.Launcher);
+        if (_usingWebBgVideo && IsVisible) SyncWebBgBackdrop(show: true);
     }
 
     void UpdateMenuCardClip()
@@ -227,6 +314,9 @@ public partial class LauncherWindow : Window
         double h = MenuCardInner.ActualHeight;
         if (w <= 0 || h <= 0) return;
         double r = Math.Max(0, _menuInnerRadius);
+        var key = (Math.Round(w, 1), Math.Round(h, 1), Math.Round(r, 1));
+        if (key == _lastClipKey && MenuCardInner.Clip != null) return;
+        _lastClipKey = key;
         var geo = new RectangleGeometry(new Rect(0, 0, w, h), r, r);
         geo.Freeze();
         MenuCardInner.Clip = geo;
@@ -235,20 +325,86 @@ public partial class LauncherWindow : Window
     static bool IsVideoMedia(string path)
     {
         var ext = Path.GetExtension(path).ToLowerInvariant();
-        return ext == ".webm" || WallpaperEngine.IsVideo(path);
+        return ext is ".webm" or ".gif" || WallpaperEngine.IsVideo(path);
+    }
+
+    void SwitchBgToWebVideo()
+    {
+        if (_usingWebBgVideo || string.IsNullOrWhiteSpace(_loadedBgMedia)) return;
+        _usingWebBgVideo = true;
+        _bgVideoWatchdog.Stop();
+        WallpaperEngine.MarkWebVideo(_loadedBgMedia);
+        StopBgVideo(release: true);
+
+        try
+        {
+            var cfg = Config.Current.Launcher;
+            if (_webBgBackdrop == null)
+            {
+                _webBgBackdrop = new WebVideoBackdropWindow();
+                _webBgBackdrop.FirstFrameReady += () => Dispatcher.BeginInvoke(() =>
+                {
+                    if (!_usingWebBgVideo) return;
+                    MediaBgLayer.Opacity = 0;
+                    if (IsVisible) SyncWebBgBackdrop(show: true);
+                });
+            }
+            _webBgBackdrop.Load(_loadedBgMedia, cfg.BackgroundVideoMuted, autoplay: IsVisible);
+            UpdateMediaTransform(cfg);
+            if (IsVisible) SyncWebBgBackdrop(show: true);
+        }
+        catch (Exception ex) { Config.Log(ex); }
+    }
+
+    void SyncWebBgBackdrop(bool show)
+    {
+        if (_webBgBackdrop == null || !_usingWebBgVideo) return;
+        if (!show || !IsVisible)
+        {
+            _webBgBackdrop.PauseAndHide();
+            return;
+        }
+        var hwnd = Native.Handle(this);
+        if (hwnd == IntPtr.Zero || MenuCardInner.ActualWidth < 10 || MenuCardInner.ActualHeight < 10) return;
+        try
+        {
+            var tl = MenuCardInner.PointToScreen(new Point(0, 0));
+            var dpi = VisualTreeHelper.GetDpi(this);
+            int x = (int)Math.Round(tl.X);
+            int y = (int)Math.Round(tl.Y);
+            int w = (int)Math.Round(MenuCardInner.ActualWidth * dpi.DpiScaleX);
+            int h = (int)Math.Round(MenuCardInner.ActualHeight * dpi.DpiScaleY);
+            int r = (int)Math.Round(Math.Max(0, _menuInnerRadius) * dpi.DpiScaleX);
+            _webBgBackdrop.SyncToRect(x, y, w, h, hwnd, r, show: true);
+        }
+        catch { }
     }
 
     void ResumeBgVideo()
     {
-        if (!_bgIsVideo || CustomBgVideo.Source == null) return;
+        if (!_bgIsVideo) return;
+        if (_usingWebBgVideo)
+        {
+            _webBgBackdrop?.SetMuted(Config.Current.Launcher.BackgroundVideoMuted);
+            _webBgBackdrop?.Play();
+            return;
+        }
+        if (CustomBgVideo.Source == null) return;
         try
         {
             CustomBgVideo.IsMuted = Config.Current.Launcher.BackgroundVideoMuted;
             CustomBgVideo.Visibility = Visibility.Visible;
+            if (_bgVideoOpened && CustomBgVideo.NaturalVideoWidth > 0)
+                CustomBgVideo.Opacity = 1;
+            else
+            {
+                _bgVideoWatchdog.Stop();
+                _bgVideoWatchdog.Start();
+            }
             CustomBgVideo.Play();
             _videoPlaying = true;
         }
-        catch (Exception ex) { Config.Log(ex); }
+        catch (Exception ex) { Config.Log(ex); SwitchBgToWebVideo(); }
     }
 
     void PauseBgVideo()
@@ -261,6 +417,8 @@ public partial class LauncherWindow : Window
     void StopBgVideo(bool release)
     {
         _videoPlaying = false;
+        _bgVideoOpened = false;
+        _bgVideoWatchdog.Stop();
         try
         {
             CustomBgVideo.Stop();
@@ -271,12 +429,13 @@ public partial class LauncherWindow : Window
             }
         }
         catch { }
+        CustomBgVideo.Opacity = 0;
         CustomBgVideo.Visibility = Visibility.Collapsed;
     }
 
     void UpdateMediaTransform(LauncherSettings cfg)
     {
-        if (MediaBgLayer.Visibility != Visibility.Visible) return;
+        if (MediaBgLayer.Visibility != Visibility.Visible && !_usingWebBgVideo) return;
         double scale = Math.Clamp(cfg.BackgroundMediaScale <= 0 ? 1.0 : cfg.BackgroundMediaScale, 1.0, 2.5);
         double ox = Math.Clamp(cfg.BackgroundMediaOffsetX, -1.0, 1.0);
         double oy = Math.Clamp(cfg.BackgroundMediaOffsetY, -1.0, 1.0);
@@ -289,6 +448,8 @@ public partial class LauncherWindow : Window
         MediaScale.ScaleY = scale;
         MediaShift.X = ox * maxPanX;
         MediaShift.Y = oy * maxPanY;
+        if (_usingWebBgVideo)
+            _webBgBackdrop?.SetTransform(scale, MediaShift.X, MediaShift.Y);
     }
 
     // ---------- Startmenü frei per Drag & Drop verschieben ----------
@@ -322,6 +483,7 @@ public partial class LauncherWindow : Window
             cfg.CustomOffsetY = null;
             DragShift.X = 0;
             DragShift.Y = 0;
+            if (_usingWebBgVideo) SyncWebBgBackdrop(show: true);
             try { Config.Save(); } catch { }
             e.Handled = true;
             return;
@@ -355,6 +517,7 @@ public partial class LauncherWindow : Window
         var (cx, cy) = ClampMenuOffset(_dragOriginX + dx, _dragOriginY + dy);
         DragShift.X = cx;
         DragShift.Y = cy;
+        if (_usingWebBgVideo) SyncWebBgBackdrop(show: true);
     }
 
     void MenuCard_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
@@ -483,7 +646,7 @@ public partial class LauncherWindow : Window
         // ---- Größe, Position & Eckenradius ----
         double radius = isFull ? 0 : Math.Clamp(cfg.CornerRadius, 0, 38);
         MenuCard.CornerRadius = new CornerRadius(radius);
-        double borderThick = isFull ? 0 : (cfg.AccentBorder ? 1.5 : 1);
+        double borderThick = (isFull || !cfg.OuterBorderVisible) ? 0 : (cfg.AccentBorder ? 1.5 : 1);
         _menuInnerRadius = Math.Max(0, radius - borderThick);
 
         if (isFull)
@@ -560,17 +723,46 @@ public partial class LauncherWindow : Window
         RightPanel.Margin = new Thickness(isWindows ? 10 : 14, 0, 0, 0);
         FooterRow.Margin = isWindows ? new Thickness(2, 10, 0, 0) : new Thickness(2, 14, 0, 0);
 
-        // ---- Hintergrundfarbe, Deckkraft, Bild/Video & Glow ----
+        // ---- Hintergrundfarbe, Deckkraft, Karten, Schatten, Bild/Video & Glow ----
         var bgCol = Theme.TryParse(cfg.BackgroundColor, out var parsed) ? parsed : Color.FromRgb(0x14, 0x0E, 0x1E);
-        byte alpha = (byte)Math.Clamp(Math.Round(Math.Clamp(cfg.BackgroundOpacity, 0.30, 1.0) * 255), 76, 255);
+        byte alpha = (byte)Math.Clamp(Math.Round(Math.Clamp(cfg.BackgroundOpacity, 0.0, 1.0) * 255), 0, 255);
         if (string.Equals(cfg.BackdropMode, "solid", StringComparison.OrdinalIgnoreCase)) alpha = 255;
 
-        MenuCard.Background = new SolidColorBrush(Color.FromArgb(alpha, bgCol.R, bgCol.G, bgCol.B));
-        if (cfg.AccentBorder)
+        // Bei 0 % Farbe komplett unsichtbar (1/255 Alpha nur für Drag-HitTest) -> 100 % Fokus auf Video/Bild!
+        MenuCard.Background = alpha == 0
+            ? new SolidColorBrush(Color.FromArgb(1, 0, 0, 0))
+            : new SolidColorBrush(Color.FromArgb(alpha, bgCol.R, bgCol.G, bgCol.B));
+        if (borderThick <= 0)
+            MenuCard.BorderBrush = Brushes.Transparent;
+        else if (cfg.AccentBorder)
             MenuCard.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
         else
             MenuCard.BorderBrush = new SolidColorBrush(Color.FromArgb(0x2E, 255, 255, 255));
         MenuCard.BorderThickness = new Thickness(borderThick);
+
+        // Karten-, Rahmen- & Suchfeld-Transparenz (0 % = komplett transparent über Video/Bild)
+        byte cardBgA = (byte)Math.Clamp(Math.Round(Math.Clamp(cfg.CardOpacity, 0.0, 0.85) * 255), 0, 255);
+        byte cardBdA = (byte)Math.Clamp(Math.Round(Math.Clamp(cfg.CardBorderOpacity, 0.0, 0.60) * 255), 0, 255);
+        byte searchBgA = (byte)Math.Clamp(Math.Round(Math.Clamp(cfg.SearchOpacity, 0.0, 0.85) * 255), 0, 255);
+        var cardBg = Theme.Frozen(new SolidColorBrush(Color.FromArgb(cardBgA, 255, 255, 255)));
+        var cardBd = Theme.Frozen(new SolidColorBrush(Color.FromArgb(cardBdA, 255, 255, 255)));
+        var cardThick = new Thickness(cardBdA > 0 ? 1 : 0);
+        foreach (var card in new[] { AppsCard, QuickActionsCard, SysStatsCard, NotificationsCard, PowerPill })
+        {
+            card.Background = cardBg;
+            card.BorderBrush = cardBd;
+            card.BorderThickness = cardThick;
+        }
+        SearchBorder.Background = Theme.Frozen(new SolidColorBrush(Color.FromArgb(searchBgA, 255, 255, 255)));
+        SearchBorder.BorderBrush = Theme.Frozen(new SolidColorBrush(Color.FromArgb((byte)Math.Min(255, cardBdA + (searchBgA > 0 ? 18 : 0)), 255, 255, 255)));
+        SearchBorder.BorderThickness = new Thickness(cardBdA > 0 || searchBgA > 0 ? 1 : 0);
+
+        // Optionaler Text-Schatten für perfekte Lesbarkeit direkt über hellen Videos/Bildern
+        var shadow = cfg.TextShadowEnabled ? ReadableShadow : null;
+        HeaderRow.Effect = shadow;
+        PinnedTitle.Effect = shadow;
+        SectionTitle.Effect = shadow;
+        FooterRow.Effect = shadow;
 
         GlowTop.Visibility = GlowBottom.Visibility = cfg.ShowAccentGlow ? Visibility.Visible : Visibility.Collapsed;
 
@@ -586,22 +778,32 @@ public partial class LauncherWindow : Window
             {
                 _loadedBgMedia = fullPath;
                 _bgIsVideo = isVid;
+                _usingWebBgVideo = false;
+                _webBgBackdrop?.PauseAndHide();
                 if (isVid)
                 {
                     // Poster/Vorschaubild darunter legen, damit beim ersten Öffnen kein schwarzer Frame blitzt
-                    try { CustomBgImage.Source = IconLoader.Thumbnail(fullPath, 1280); } catch { CustomBgImage.Source = null; }
-                    try
+                    try { CustomBgImage.Source = IconLoader.Thumbnail(fullPath, 1920); } catch { CustomBgImage.Source = null; }
+                    if (WallpaperEngine.IsWebVideo(fullPath))
                     {
-                        CustomBgVideo.Stop();
-                        CustomBgVideo.Source = new Uri(fullPath, UriKind.Absolute);
-                        CustomBgVideo.IsMuted = cfg.BackgroundVideoMuted;
-                        CustomBgVideo.Visibility = Visibility.Visible;
+                        SwitchBgToWebVideo();
                     }
-                    catch (Exception ex)
+                    else
                     {
-                        Config.Log(ex);
-                        _bgIsVideo = false;
-                        StopBgVideo(release: true);
+                        try
+                        {
+                            _bgVideoOpened = false;
+                            CustomBgVideo.Stop();
+                            CustomBgVideo.Opacity = 0;
+                            CustomBgVideo.Source = new Uri(fullPath, UriKind.Absolute);
+                            CustomBgVideo.IsMuted = cfg.BackgroundVideoMuted;
+                            CustomBgVideo.Visibility = Visibility.Visible;
+                        }
+                        catch (Exception ex)
+                        {
+                            Config.Log(ex);
+                            SwitchBgToWebVideo();
+                        }
                     }
                 }
                 else
@@ -624,10 +826,12 @@ public partial class LauncherWindow : Window
             }
             else if (isVid)
             {
-                CustomBgVideo.IsMuted = cfg.BackgroundVideoMuted;
+                if (_usingWebBgVideo) _webBgBackdrop?.SetMuted(cfg.BackgroundVideoMuted);
+                else CustomBgVideo.IsMuted = cfg.BackgroundVideoMuted;
             }
 
-            MediaBgLayer.Opacity = Math.Clamp(cfg.BackgroundImageOpacity, 0.1, 1.0);
+            bool webReady = _usingWebBgVideo && _webBgBackdrop is { IsVideoReady: true };
+            MediaBgLayer.Opacity = webReady ? 0 : Math.Clamp(cfg.BackgroundImageOpacity, 0.1, 1.0);
             MediaBgLayer.Visibility = Visibility.Visible;
             CustomBgScrim.Opacity = Math.Clamp(cfg.BackgroundScrimOpacity, 0.0, 0.85);
             CustomBgScrim.Visibility = cfg.BackgroundScrimOpacity > 0.01 ? Visibility.Visible : Visibility.Collapsed;
@@ -636,8 +840,10 @@ public partial class LauncherWindow : Window
         else
         {
             _bgIsVideo = false;
+            _usingWebBgVideo = false;
             _loadedBgMedia = null;
             StopBgVideo(release: true);
+            _webBgBackdrop?.PauseAndHide();
             CustomBgImage.Source = null;
             MediaBgLayer.Visibility = Visibility.Collapsed;
             CustomBgScrim.Visibility = Visibility.Collapsed;
@@ -668,22 +874,27 @@ public partial class LauncherWindow : Window
         bool anyPower = cfg.ShowPowerLock || cfg.ShowPowerSignOut || cfg.ShowPowerSleep || cfg.ShowPowerRestart || cfg.ShowPowerShutdown;
         PowerPill.Visibility = anyPower ? Visibility.Visible : Visibility.Collapsed;
 
-        // ---- Kachelgröße & Ansicht (Kacheln vs. Liste) ----
+        // ---- Kachelgröße & Ansicht (Kacheln vs. Liste) – nur bei echter Änderung neu zuweisen (kein Flackern/Neuaufbau!) ----
         bool listMode = string.Equals(cfg.AppsViewMode, "list", StringComparison.OrdinalIgnoreCase) || isSidebar || isSpotlight;
         var tileSize = (cfg.TileSize ?? "medium").ToLowerInvariant();
-        var (tileStyleKey, tileTemplateKey) = tileSize switch
+        var layoutKey = $"{listMode}|{tileSize}";
+        if (_appliedListLayoutKey != layoutKey)
         {
-            "small" => ("TileItemSmall", "TileTemplateSmall"),
-            "large" => ("TileItemLarge", "TileTemplateLarge"),
-            _ => ("TileItemMedium", "TileTemplate")
-        };
-        Pinned.ItemContainerStyle = (Style)FindResource(tileStyleKey);
-        Pinned.ItemTemplate = (DataTemplate)FindResource(tileTemplateKey);
-        Pinned.ItemsPanel = (ItemsPanelTemplate)FindResource("WrapItems");
+            _appliedListLayoutKey = layoutKey;
+            var (tileStyleKey, tileTemplateKey) = tileSize switch
+            {
+                "small" => ("TileItemSmall", "TileTemplateSmall"),
+                "large" => ("TileItemLarge", "TileTemplateLarge"),
+                _ => ("TileItemMedium", "TileTemplate")
+            };
+            Pinned.ItemContainerStyle = (Style)FindResource(tileStyleKey);
+            Pinned.ItemTemplate = (DataTemplate)FindResource(tileTemplateKey);
+            Pinned.ItemsPanel = (ItemsPanelTemplate)FindResource("WrapItems");
 
-        List.ItemContainerStyle = (Style)FindResource(listMode ? "ListRowItem" : tileStyleKey);
-        List.ItemTemplate = (DataTemplate)FindResource(listMode ? "ListRowTemplate" : tileTemplateKey);
-        List.ItemsPanel = (ItemsPanelTemplate)FindResource(listMode ? "StackItems" : "WrapItems");
+            List.ItemContainerStyle = (Style)FindResource(listMode ? "ListRowItem" : tileStyleKey);
+            List.ItemTemplate = (DataTemplate)FindResource(listMode ? "ListRowTemplate" : tileTemplateKey);
+            List.ItemsPanel = (ItemsPanelTemplate)FindResource(listMode ? "StackItems" : "WrapItems");
+        }
         List.Visibility = cfg.ShowAllApps ? Visibility.Visible : Visibility.Collapsed;
         SectionTitle.Visibility = cfg.ShowAllApps ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -694,10 +905,10 @@ public partial class LauncherWindow : Window
         bool fullAcrylic = string.Equals(cfg.LayoutMode, "fullscreen", StringComparison.OrdinalIgnoreCase)
                            && string.Equals(cfg.BackdropMode, "acrylic", StringComparison.OrdinalIgnoreCase);
         string key;
-        if (fullAcrylic)
+        if (fullAcrylic && cfg.BackgroundOpacity > 0.01)
         {
             var bg = Theme.TryParse(cfg.BackgroundColor, out var c) ? c : Color.FromRgb(0x14, 0x0E, 0x1E);
-            byte a = (byte)Math.Clamp(Math.Round(Math.Clamp(cfg.BackgroundOpacity, 0.3, 0.95) * 200), 60, 210);
+            byte a = (byte)Math.Clamp(Math.Round(Math.Clamp(cfg.BackgroundOpacity, 0.0, 0.95) * 200), 10, 210);
             uint abgr = (uint)(a << 24 | bg.B << 16 | bg.G << 8 | bg.R);
             key = $"4:{abgr:X8}";
             if (key == _lastAccentKey) return;
@@ -803,10 +1014,18 @@ public partial class LauncherWindow : Window
 
     void LoadQuickPlaces()
     {
-        PlacesBar.Children.Clear();
         var cfg = Config.Current.Launcher;
-        if (!cfg.ShowQuickPlaces) return;
+        if (!cfg.ShowQuickPlaces)
+        {
+            if (PlacesBar.Children.Count > 0) PlacesBar.Children.Clear();
+            _placesCacheKey = null;
+            return;
+        }
         cfg.QuickPlaces ??= LauncherSettings.DefaultQuickPlaces();
+        var key = string.Join("|", cfg.QuickPlaces.Select(p => p.Name + "\t" + p.Path));
+        if (_placesCacheKey == key && PlacesBar.Children.Count == cfg.QuickPlaces.Count) return;
+        _placesCacheKey = key;
+        PlacesBar.Children.Clear();
         foreach (var place in cfg.QuickPlaces)
         {
             var b = new Button
@@ -838,23 +1057,34 @@ public partial class LauncherWindow : Window
 
         if (!cfg.ShowAllApps && !searching)
         {
-            List.ItemsSource = null;
+            if (List.ItemsSource != null) List.ItemsSource = null;
             return;
         }
 
         List.Visibility = Visibility.Visible;
         SectionTitle.Visibility = Visibility.Visible;
 
-        IEnumerable<AppEntry> r = _all;
-        if (searching)
-            r = _all.Where(a => a.Name.Contains(q, StringComparison.CurrentCultureIgnoreCase))
-                    .OrderBy(a => a.Name.StartsWith(q, StringComparison.CurrentCultureIgnoreCase) ? 0 : 1);
-        var list = r.ToList();
+        if (!searching)
+        {
+            SectionTitle.Text = $"ALLE APPS ({_all.Count})";
+            // Bestehende Bindung beibehalten -> verhindert Zerstören & Neuaufbauen aller 200+ Kacheln (kein ~1s-Flackern!)
+            if (!ReferenceEquals(List.ItemsSource, _all))
+            {
+                List.ItemsSource = _all;
+                if (_all.Count > 0) List.ScrollIntoView(_all[0]);
+            }
+            if (List.SelectedIndex != -1) List.SelectedIndex = -1;
+            return;
+        }
+
+        var list = _all.Where(a => a.Name.Contains(q, StringComparison.CurrentCultureIgnoreCase))
+            .OrderBy(a => a.Name.StartsWith(q, StringComparison.CurrentCultureIgnoreCase) ? 0 : 1)
+            .ToList();
         List.ItemsSource = list;
-        SectionTitle.Text = searching ? $"ERGEBNISSE ({list.Count})" : $"ALLE APPS ({list.Count})";
+        SectionTitle.Text = $"ERGEBNISSE ({list.Count})";
         if (list.Count > 0)
         {
-            List.SelectedIndex = searching ? 0 : -1;
+            List.SelectedIndex = 0;
             List.ScrollIntoView(list[0]);
         }
     }

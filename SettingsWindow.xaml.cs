@@ -950,14 +950,74 @@ public partial class SettingsWindow : Window
                               string.Equals(cfg.BackdropMode, "media", StringComparison.OrdinalIgnoreCase)
             ? "image"
             : cfg.BackdropMode;
+        var designPresets = new WrapPanel { Margin = new Thickness(0, 6, 0, 4) };
+        void AddDesignPreset(string label, Action apply, bool accent = false)
+        {
+            var b = Btn(label, () => { apply(); Changed(); RefreshPage("startmenu"); }, accent: accent);
+            b.Padding = new Thickness(11, 6, 11, 6);
+            b.FontSize = 12;
+            b.Margin = new Thickness(0, 0, 8, 6);
+            designPresets.Children.Add(b);
+        }
+        AddDesignPreset("Voller Fokus (Video / Bild)", () =>
+        {
+            cfg.BackdropMode = "image";
+            cfg.BackgroundOpacity = 0.0;
+            cfg.BackgroundImageOpacity = 1.0;
+            cfg.BackgroundScrimOpacity = 0.0;
+            cfg.CardOpacity = 0.0;
+            cfg.CardBorderOpacity = 0.0;
+            cfg.SearchOpacity = 0.08;
+            cfg.ShowAccentGlow = false;
+            cfg.OuterBorderVisible = false;
+            cfg.AccentBorder = false;
+            cfg.TextShadowEnabled = true;
+        }, accent: cfg.BackgroundOpacity <= 0.01 && cfg.CardOpacity <= 0.01);
+        AddDesignPreset("Klares Glas über Video / Bild", () =>
+        {
+            cfg.BackdropMode = "image";
+            cfg.BackgroundOpacity = 0.08;
+            cfg.BackgroundImageOpacity = 1.0;
+            cfg.BackgroundScrimOpacity = 0.18;
+            cfg.CardOpacity = 0.08;
+            cfg.CardBorderOpacity = 0.14;
+            cfg.SearchOpacity = 0.14;
+            cfg.ShowAccentGlow = false;
+            cfg.OuterBorderVisible = true;
+            cfg.TextShadowEnabled = true;
+        });
+        AddDesignPreset("Dunkles Acryl (Standard)", () =>
+        {
+            cfg.BackdropMode = "acrylic";
+            cfg.BackgroundOpacity = 0.80;
+            cfg.BackgroundScrimOpacity = 0.38;
+            cfg.CardOpacity = 0.09;
+            cfg.CardBorderOpacity = 0.12;
+            cfg.SearchOpacity = 0.14;
+            cfg.ShowAccentGlow = true;
+            cfg.OuterBorderVisible = true;
+            cfg.TextShadowEnabled = false;
+        });
+
         var designRows = new List<UIElement>
         {
+            Row("Schnell-Presets (Look)", "Mit 1 Klick Farben/Karten komplett ausblenden für 100 % Fokus auf dein Video oder Bild", null, "\uE790", designPresets),
             Row("Hintergrund-Modus", "Acryl-Unschärfe, dunkles Glas, eigenes Bild oder Video oder deckende Farbe",
                 Segmented([("acrylic", "Acryl"), ("glass", "Glas"), ("image", "Bild / Video"), ("solid", "Solid")],
                     currentBackdrop, v => cfg.BackdropMode = v, "startmenu"), "\uE790"),
-            Row("Hintergrundfarbe", "Hex-Farbe (z. B. #140E1E, #0C0E14, #101824)", bgColorInput),
-            Row("Deckkraft", "Transparenz des Menü-Hintergrunds",
-                SliderBox(0.35, 1.0, cfg.BackgroundOpacity, v => $"{v * 100:0} %", v => cfg.BackgroundOpacity = v)),
+            Row("Hintergrundfarbe", "Hex-Farbe (z. B. #140E1E, #0C0E14, #101824) – bei 0 % Deckkraft komplett aus", bgColorInput),
+            Row("Farb-Deckkraft", "0 % = Farbe komplett aus (voller Fokus auf Bild/Video) · 100 % = vollständig deckend",
+                SliderBox(0.0, 1.0, cfg.BackgroundOpacity, v => v <= 0.005 ? "Aus (0 %)" : $"{v * 100:0} %", v => cfg.BackgroundOpacity = Math.Round(v, 2), snap: 0.02)),
+            Row("Karten-Hintergrund", "Deckkraft der App-, Schnellzugriff- & Mitteilungs-Karten (0 % = komplett durchsichtig)",
+                SliderBox(0.0, 0.85, cfg.CardOpacity, v => v <= 0.005 ? "Aus (0 %)" : $"{v * 100:0} %", v => cfg.CardOpacity = Math.Round(v, 2), snap: 0.02)),
+            Row("Karten-Rahmen", "Sichtbarkeit der dünnen Rahmen um die Karten (0 % = keine Rahmen)",
+                SliderBox(0.0, 0.60, cfg.CardBorderOpacity, v => v <= 0.005 ? "Aus (0 %)" : $"{v * 100:0} %", v => cfg.CardBorderOpacity = Math.Round(v, 2), snap: 0.02)),
+            Row("Suchfeld-Deckkraft", "Hintergrund des Suchfelds (0 % = komplett transparent)",
+                SliderBox(0.0, 0.85, cfg.SearchOpacity, v => v <= 0.005 ? "Aus (0 %)" : $"{v * 100:0} %", v => cfg.SearchOpacity = Math.Round(v, 2), snap: 0.02)),
+            Row("Text-Schatten", "Feiner Schatten unter Uhr & Überschriften – perfekt lesbar über hellen Videos/Bildern ohne Abdunklung",
+                Toggle(cfg.TextShadowEnabled, v => cfg.TextShadowEnabled = v)),
+            Row("Äußerer Menü-Rahmen", "Blendet den äußeren Rahmen um das gesamte Startmenü ein oder komplett aus",
+                Toggle(cfg.OuterBorderVisible, v => cfg.OuterBorderVisible = v)),
             Row("Akzent-Leuchten", "Weiche Farb-Glows im Hintergrund des Startmenüs", Toggle(cfg.ShowAccentGlow, v => cfg.ShowAccentGlow = v)),
             Row("Akzent-Rahmen", "Leuchtender Rahmen in deiner Akzentfarbe um das Startmenü", Toggle(cfg.AccentBorder, v => cfg.AccentBorder = v)),
         };
@@ -3241,6 +3301,25 @@ public partial class SettingsWindow : Window
             Row("Vorschau", "Testet die aktuellen Swipe-Einstellungen sofort an diesem Fenster",
                 Btn("Jetzt testen", () => { SaveNow(); PlaySlideIn(centerOnWorkArea: false); }, accent: true), "\uE768")));
 
+        // ---- Linux-Fensterziehen (Alt+Ziehen wie KDE / GNOME / Hyprland) ----
+        p.Children.Add(Section("Linux-Fensterziehen (KDE / GNOME / Hyprland)"));
+        p.Children.Add(Card(
+            Row("Linux-Fensterziehen aktivieren",
+                "Greife jedes beliebige Fenster an einer beliebigen Stelle (Taste halten + Linksklick ziehen) zum Verschieben – inkl. automatischem Ent-Maximieren",
+                Toggle(s.LinuxDragEnabled, v => s.LinuxDragEnabled = v), "\uE7C2"),
+            Row("Halte-Taste", "Welche Taste du beim Ziehen gedrückt hältst (Alt = klassisch Linux KDE/Xfce · Strg+Alt = gut für Spiele/Blender · Win = GNOME/Hyprland)",
+                Segmented([("alt", "Alt"), ("ctrl-alt", "Strg + Alt"), ("win", "Win (Super)")],
+                    (s.LinuxDragModifier ?? "alt").ToLowerInvariant(), v => s.LinuxDragModifier = v, "look"), "\uE765"),
+            Row("Größe ändern mit Rechtsklick",
+                "Halte-Taste + Rechtsklick irgendwo im Fenster ziehen ändert sofort die Fenstergröße an der nächsten Ecke/Kante",
+                Toggle(s.LinuxDragRightResize, v => s.LinuxDragRightResize = v), "\uE740"),
+            Row("KDE-Transparenz beim Ziehen",
+                "Macht das Fenster beim Verschieben sanft durchsichtig (100 % = aus)",
+                SliderBox(0.55, 1.0, s.LinuxDragOpacity <= 0 ? 0.85 : s.LinuxDragOpacity, v => v >= 0.99 ? "Aus" : $"{v * 100:0} %", v => s.LinuxDragOpacity = Math.Round(v, 2), snap: 0.05), "\uE706"),
+            Row("Vollbild-Spiele schützen",
+                "Ignoriert rahmenlose Vollbild-Spiele und Vollbild-Videos, damit Alt-Kombis im Spiel nicht stören",
+                Toggle(s.LinuxDragIgnoreFullscreen, v => s.LinuxDragIgnoreFullscreen = v), "\uE7FC")));
+
         var fonts = new WrapPanel { Margin = new Thickness(0, 4, 0, 12) };
         var installed = new HashSet<string>(Fonts.SystemFontFamilies.Select(f => f.Source), StringComparer.OrdinalIgnoreCase);
         foreach (var f in FontChoices.Where(installed.Contains))
@@ -3535,7 +3614,7 @@ public partial class SettingsWindow : Window
         };
         var pinRows = new List<UIElement>
         {
-            Row("PIN", Config.HasPin ? $"Eingerichtet ({s.PinLength} Ziffern)" : "Lege eine PIN fest, damit der Sperrbildschirm aktiv wird.", status, "")
+            Row("PIN", Config.HasPin ? $"Eingerichtet ({s.PinLength} Ziffern)" : "Optional – ohne PIN entsperrst du einfach per Klick oder Taste.", status, "")
         };
         if (Config.HasPin) pinRows.Add(Row("Aktuelle PIN", null, current));
         pinRows.Add(Row(Config.HasPin ? "Neue PIN" : "PIN", "4–12 Ziffern", pin1));
@@ -3610,7 +3689,7 @@ public partial class SettingsWindow : Window
         p.Children.Add(Section("Verhalten"));
         var lockNowBtn = Btn("Jetzt sperren (Live-Video)", () => { SaveNow(); App.Current.Lock(); }, accent: true);
         p.Children.Add(Card(
-            Row("Beim Start sperren", "Startet beim PC-Start den animierten FancyEngine-Sperrbildschirm (mit PIN)", Toggle(s.LockOnStart, v => s.LockOnStart = v), ""),
+            Row("Beim Start sperren", "Startet beim PC-Start den animierten FancyEngine-Sperrbildschirm (auch ohne PIN)", Toggle(s.LockOnStart, v => s.LockOnStart = v), ""),
             Row("Nach dem Standby sperren", null, Toggle(s.LockOnResume, v => s.LockOnResume = v), ""),
             Row("Automatisch sperren", "Nach Inaktivität – nicht, während ein Spiel oder Video im Vollbild läuft",
                 SliderBox(0, 60, s.AutoLockMinutes, v => v < 1 ? "aus" : $"{v:0} min", v => s.AutoLockMinutes = (int)v, snap: 1), ""),

@@ -12,7 +12,7 @@
     <AssemblyName>FancyEngine</AssemblyName>
     <RootNamespace>FancyEngine</RootNamespace>
     <StartupObject>FancyEngine.Program</StartupObject>
-    <Version>0.6.16</Version>
+    <Version>0.6.17</Version>
 
     <!-- Performance: schneller Start, wenig RAM -->
     <TieredPGO>true</TieredPGO>
@@ -22,7 +22,7 @@
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     <SatelliteResourceLanguages>de;en</SatelliteResourceLanguages>
     <NoWarn>$(NoWarn);WFO0003</NoWarn>
-    <DefaultItemExcludes>$(DefaultItemExcludes);Installer\**</DefaultItemExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);Installer\**;TaskbarTap\**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>
@@ -30,6 +30,7 @@
     <Resource Include="app.ico" />
     <Resource Include="Assets\wallpaper_engine_sync.jpg" />
     <Content Include="StarterWallpapers\*.png" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="TaskbarTap.dll" Condition="Exists('TaskbarTap.dll')" CopyToOutputDirectory="PreserveNewest" />
     <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
   </ItemGroup>
 

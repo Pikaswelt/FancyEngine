@@ -105,10 +105,10 @@ public partial class App : Application
         }
 
         _bootPending = Config.Current.BootAnimation && !e.Args.Contains("--no-boot");
-        if (Config.Current.LockOnStart && Config.HasPin)
+        if (Config.Current.LockOnStart)
         {
-            // Zuerst sofort die PIN-Abfrage, erst danach den Rest aufbauen.
-            // Das Intro startet direkt nach der PIN (OnUnlocked) und ist bis dahin schon bereit.
+            // Zuerst sofort den Sperrbildschirm zeigen (mit oder ohne PIN), erst danach den Rest aufbauen.
+            // Das Intro startet direkt nach dem Entsperren (OnUnlocked) und ist bis dahin schon bereit.
             Lock();
             Dispatcher.BeginInvoke(() => { CreateTray(); WarmBoot(); FinishStartup(); }, DispatcherPriority.Background);
         }
@@ -188,7 +188,6 @@ public partial class App : Application
     void FinishStartup()
     {
         ApplySettings();
-        if (!Config.HasPin && Config.Current.LockOnStart) OpenSettings(page: "lock");
         Dispatcher.BeginInvoke(() =>
         {
             TraceLabel("Alles bereit");
@@ -209,8 +208,19 @@ public partial class App : Application
         RgbEngine.Init();
         _workStarted = true;
         NotificationCenter.Apply();                         // eigene Benachrichtigungen
+        PrewarmLauncher();                                  // Startmenü + Bild/Video im Hintergrund vorwärmen (0 ms Öffnen)
         AutoUpdater.ScheduleAutoCheck();                    // prüft alle 20 s auf GitHub-Updates (einmaliges Popup pro Sitzung)
         if (!_booting) Native.TrimMemory();
+    }
+
+    void PrewarmLauncher()
+    {
+        try
+        {
+            _launcher ??= new LauncherWindow();
+            _launcher.Prewarm();
+        }
+        catch (Exception ex) { Config.Log(ex); }
     }
 
     /// <summary>Übernimmt geänderte Einstellungen sofort, ohne Neustart.</summary>
@@ -272,6 +282,7 @@ public partial class App : Application
         TaskbarHider.Apply();
         TitlebarEngine.Apply();
         WindowSwipeEngine.Apply();
+        LinuxWindowDragEngine.Apply();
 
         _kb!.WinKeyMode = s.Launcher.WinKeyMode;
         _kb.ExtraMenuKeyEnabled = s.Launcher.ExtraMenuKeyEnabled;
@@ -286,7 +297,7 @@ public partial class App : Application
         RgbEngine.Apply();
         CursorEngine.Apply();
 
-        if (s.AutoLockMinutes > 0 && Config.HasPin) _idleTimer.Start();
+        if (s.AutoLockMinutes > 0) _idleTimer.Start();
         else _idleTimer.Stop();
 
         UpdateTrayIcon();
@@ -677,6 +688,7 @@ public partial class App : Application
         TaskbarHider.Stop();          // Taskleiste wieder einblenden
         TitlebarEngine.Stop();        // Titelleisten wieder normal
         WindowSwipeEngine.Stop();     // Fenster-Swipe-Hooks lösen
+        LinuxWindowDragEngine.Stop(); // Linux-Fensterziehen-Hook lösen
         TaskbarEngine.Stop();         // Taskleiste wieder normal
         WallpaperEngine.Shutdown();
         DesktopLayer.RestoreIcons(); // Windows-Symbole wieder einblenden
