@@ -89,6 +89,7 @@ public partial class App : Application
 
         _kb = new KeyboardHook();
         _kb.WinKeyTapped += () => Dispatcher.BeginInvoke(ToggleLauncher);
+        _kb.WinLTapped += () => Dispatcher.BeginInvoke(Lock);
         CreateHotkeys();
 
         _idleTimer.Tick += (_, _) => CheckIdle();
@@ -283,8 +284,14 @@ public partial class App : Application
         TitlebarEngine.Apply();
         WindowSwipeEngine.Apply();
         LinuxWindowDragEngine.Apply();
+        WobblyWindowEngine.Apply();
+
+        // Win+L durch FancyEngine-Video-Sperrbildschirm ersetzen (wenn aktiviert)
+        if (s.ReplaceWinLock) WinLockPolicy.SetEnabled(true, allowElevate: false);
+        else WinLockPolicy.Restore();
 
         _kb!.WinKeyMode = s.Launcher.WinKeyMode;
+        _kb.InterceptWinL = s.ReplaceWinLock && WinLockPolicy.IsEnabled;
         _kb.ExtraMenuKeyEnabled = s.Launcher.ExtraMenuKeyEnabled;
         _kb.ExtraMenuKeyVk = s.Launcher.ExtraMenuKeyVk;
         _kb.ExtraMenuKeyCtrl = s.Launcher.ExtraMenuKeyCtrl;
@@ -337,6 +344,20 @@ public partial class App : Application
     public void ResetWidgetPositions()
     {
         foreach (var c in Config.Current.Widgets.Values) c.X = c.Y = null;
+        Config.Save();
+        ApplySettings();
+    }
+
+    /// <summary>Ordnet alle Desktop-Apps sauber ohne Überlappung im Desktop-Raster an (andere Widgets bleiben stehen).</summary>
+    public void ResetDesktopAppPositions()
+    {
+        foreach (var app in Config.Current.DesktopApps)
+        {
+            var c = Config.Current.Widget("icon:" + app.Id);
+            c.X = null;
+            c.Y = null;
+            c.Scale = 1.0;
+        }
         Config.Save();
         ApplySettings();
     }
@@ -525,6 +546,13 @@ public partial class App : Application
         else _launcher.ShowLauncher();
     }
 
+    public void OpenLauncherEditor()
+    {
+        if (IsLocked || _booting) return;
+        _launcher ??= new LauncherWindow();
+        _launcher.ShowLauncherInEditMode();
+    }
+
     public void PinToDock(string name, string target)
     {
         var items = Config.Current.DockItems;
@@ -689,6 +717,8 @@ public partial class App : Application
         TitlebarEngine.Stop();        // Titelleisten wieder normal
         WindowSwipeEngine.Stop();     // Fenster-Swipe-Hooks lösen
         LinuxWindowDragEngine.Stop(); // Linux-Fensterziehen-Hook lösen
+        WobblyWindowEngine.Stop();    // Wobbly-Windows sauber beenden & Fenster wiederherstellen
+        WinLockPolicy.Restore();      // Normales Win+L wiederherstellen
         TaskbarEngine.Stop();         // Taskleiste wieder normal
         WallpaperEngine.Shutdown();
         DesktopLayer.RestoreIcons(); // Windows-Symbole wieder einblenden

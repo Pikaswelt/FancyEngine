@@ -566,8 +566,23 @@ public abstract class WidgetWindow : Window
             if (!ClosingByApp && !App.Exiting) App.Current.WidgetLost(this);
         };
         SizeChanged += (_, _) => { if (Cfg.X == null) MoveToDefault(); };
-        PreviewMouseLeftButtonDown += OnEditDrag;
+        PreviewMouseLeftButtonDown += OnWidgetMouseDown;
+        PreviewMouseMove += OnWidgetMouseMove;
+        PreviewMouseLeftButtonUp += OnWidgetMouseUp;
+        LostMouseCapture += OnWidgetLostCapture;
     }
+
+    /// <summary>True für Desktop-App-Symbole: dürfen jederzeit direkt gezogen werden (wie auf dem normalen Windows-Desktop).</summary>
+    protected virtual bool AllowDirectDrag => false;
+    /// <summary>Optionales Einrasten nach dem Ziehen (z. B. Desktop-Raster ohne Überlappung).</summary>
+    protected virtual Point SnapDroppedPosition(Point pos) => pos;
+    /// <summary>True direkt nach einem Ziehvorgang, damit ein Klick-Handler die App nicht versehentlich startet.</summary>
+    protected bool WasDragged => _dragMoved;
+
+    bool _dragCandidate;
+    bool _dragMoved;
+    Point _dragStartScreen;
+    double _dragOriginLeft, _dragOriginTop;
 
     readonly Border _editFrame = new()
     {
@@ -719,13 +734,73 @@ public abstract class WidgetWindow : Window
         _grip.Visibility = edit ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    void OnEditDrag(object sender, MouseButtonEventArgs e)
+    void OnWidgetMouseDown(object sender, MouseButtonEventArgs e)
     {
-        if (!App.Current.EditMode || _grip.IsMouseOver) return;
-        e.Handled = true;
-        try { DragMove(); } catch { }
+        _dragMoved = false;
+        if (_grip.IsMouseOver) return;
+        if (!App.Current.EditMode && !AllowDirectDrag) return;
+        _dragCandidate = true;
+        _dragStartScreen = PointToScreen(e.GetPosition(this));
+        _dragOriginLeft = Left;
+        _dragOriginTop = Top;
+        if (App.Current.EditMode)
+        {
+            e.Handled = true;
+            CaptureMouse();
+        }
+    }
+
+    void OnWidgetMouseMove(object sender, MouseEventArgs e)
+    {
+        if (!_dragCandidate) return;
+        if (e.LeftButton != MouseButtonState.Pressed)
+        {
+            FinishWidgetDrag(save: _dragMoved);
+            return;
+        }
+        var cur = PointToScreen(e.GetPosition(this));
+        var dpi = VisualTreeHelper.GetDpi(this);
+        double dx = (cur.X - _dragStartScreen.X) / Math.Max(0.5, dpi.DpiScaleX);
+        double dy = (cur.Y - _dragStartScreen.Y) / Math.Max(0.5, dpi.DpiScaleY);
+
+        if (!_dragMoved)
+        {
+            if (Math.Abs(dx) < 6 && Math.Abs(dy) < 6) return;
+            _dragMoved = true;
+            if (!IsMouseCaptured) CaptureMouse();
+            Cursor = Cursors.SizeAll;
+        }
+
+        Left = Math.Round(_dragOriginLeft + dx);
+        Top = Math.Round(_dragOriginTop + dy);
+    }
+
+    void OnWidgetMouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (!_dragCandidate) return;
+        bool dragged = _dragMoved;
+        FinishWidgetDrag(save: dragged);
+        if (dragged || App.Current.EditMode) e.Handled = true;
+    }
+
+    void OnWidgetLostCapture(object sender, MouseEventArgs e)
+    {
+        if (_dragCandidate) FinishWidgetDrag(save: _dragMoved);
+    }
+
+    void FinishWidgetDrag(bool save)
+    {
+        bool dragged = _dragMoved;
+        _dragCandidate = false;
+        if (IsMouseCaptured) ReleaseMouseCapture();
+        Cursor = App.Current.EditMode ? Cursors.SizeAll : null;
+        if (!save || !dragged) return;
+
         var (x, y) = ReadCurrentPosition();
         if (!IsPositionOnScreen(x, y)) return;
+        var snapped = SnapDroppedPosition(new Point(x, y));
+        x = Math.Round(snapped.X);
+        y = Math.Round(snapped.Y);
         Cfg.X = x;
         Cfg.Y = y;
         Left = x;

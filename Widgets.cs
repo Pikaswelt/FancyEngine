@@ -784,17 +784,24 @@ public sealed class DesktopAppWidget : WidgetWindow
             _box.BorderBrush = Brushes.Transparent;
             AnimateScale(1.0);
         };
-        _box.MouseLeftButtonUp += (_, _) => { if (!App.Current.EditMode) Launch.Start(_app.Path); };
+        _box.MouseLeftButtonUp += (_, _) =>
+        {
+            if (!App.Current.EditMode && !WasDragged) Launch.Start(_app.Path);
+        };
 
         var remove = new MenuItem { Header = "Vom Desktop entfernen" };
         remove.Click += (_, _) => App.Current.RemoveDesktopApp(_app);
         var arrange = new MenuItem { Header = "Widgets anordnen" };
         arrange.Click += (_, _) => App.Current.SetEditMode(true);
+        var gridReset = new MenuItem { Header = "Alle Apps sauber im Raster anordnen" };
+        gridReset.Click += (_, _) => App.Current.ResetDesktopAppPositions();
         var edit = new MenuItem { Header = "Desktop-Apps bearbeiten …" };
         edit.Click += (_, _) => App.Current.OpenSettings(page: "apps");
-        _box.ContextMenu = new ContextMenu { Items = { remove, arrange, edit } };
+        _box.ContextMenu = new ContextMenu { Items = { remove, arrange, gridReset, edit } };
         SetBody(_box);
     }
+
+    protected override bool AllowDirectDrag => true;
 
     void AnimateScale(double to)
     {
@@ -807,12 +814,14 @@ public sealed class DesktopAppWidget : WidgetWindow
     public override void ApplyConfig()
     {
         double size = Math.Clamp(Config.Current.DesktopIconSize, 24, 128);
+        var (cellW, _) = DesktopGridMetrics();
+        _box.Width = Math.Max(84, cellW - 14);
         var item = new DockItem { Name = _app.Name, Path = _app.Path };
         var label = new TextBlock
         {
             Text = _app.Name, Foreground = Brushes.White, FontSize = 11.5, FontWeight = FontWeights.Medium, FontFamily = Txt.Font,
             TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis,
-            MaxHeight = 32, Width = Math.Max(74, size + 28), Margin = new Thickness(0, 6, 0, 0),
+            MaxHeight = 32, Width = Math.Max(70, _box.Width - 16), Margin = new Thickness(0, 6, 0, 0),
             Effect = LabelShadow
         };
         var icon = DockWidget.DockIcon(item, size, withShadow: true);
@@ -822,13 +831,89 @@ public sealed class DesktopAppWidget : WidgetWindow
         base.ApplyConfig();
     }
 
+    internal static (double CellW, double CellH) DesktopGridMetrics()
+    {
+        double iconSize = Math.Clamp(Config.Current.DesktopIconSize, 24, 128);
+        double cellW = Math.Max(100, iconSize + 52);
+        double cellH = Math.Max(112, iconSize + 66);
+        return (cellW, cellH);
+    }
+
     protected override Point DefaultPosition(Rect wa, Size s)
     {
-        // Wie die normalen Desktopsymbole: Spalten von oben links
-        int index = Math.Max(0, Config.Current.DesktopApps.IndexOf(_app));
-        double cellH = Math.Max(s.Height + 8, 96), cellW = Math.Max(s.Width + 8, 92);
-        int perCol = Math.Max(1, (int)((wa.Height - 120) / cellH));
-        return new Point(wa.Left + 14 + index / perCol * cellW, wa.Top + 44 + index % perCol * cellH);
+        // Einheitliches, überlappungsfreies Desktop-Raster (Spalten von oben links – identisch für jede App)
+        int index = Config.Current.DesktopApps.FindIndex(a => string.Equals(a.Id, _app.Id, StringComparison.OrdinalIgnoreCase));
+        if (index < 0) index = 0;
+        var (cellW, cellH) = DesktopGridMetrics();
+        double startX = wa.Left + 18;
+        double startY = wa.Top + 56;
+        int perCol = Math.Max(1, (int)Math.Floor((wa.Height - 130) / cellH));
+        int col = index / perCol;
+        int row = index % perCol;
+        return new Point(startX + col * cellW, startY + row * cellH);
+    }
+
+    protected override Point SnapDroppedPosition(Point pos)
+    {
+        // Mit gedrückter Alt-Taste komplett frei platzierbar; sonst sauberes Einrasten im Desktop-Raster ohne Überlappung
+        if ((System.Windows.Input.Keyboard.Modifiers & System.Windows.Input.ModifierKeys.Alt) != 0)
+            return pos;
+
+        var wa = SystemParameters.WorkArea;
+        var (cellW, cellH) = DesktopGridMetrics();
+        double startX = wa.Left + 18;
+        double startY = wa.Top + 56;
+        int maxCols = Math.Max(1, (int)Math.Floor((wa.Width - 36) / cellW));
+        int maxRows = Math.Max(1, (int)Math.Floor((wa.Height - 120) / cellH));
+
+        int col = Math.Clamp((int)Math.Round((pos.X - startX) / cellW), 0, maxCols - 1);
+        int row = Math.Clamp((int)Math.Round((pos.Y - startY) / cellH), 0, maxRows - 1);
+
+        bool IsOccupied(int c, int r)
+        {
+            double tx = startX + c * cellW;
+            double ty = startY + r * cellH;
+            foreach (var other in Config.Current.DesktopApps)
+            {
+                if (string.Equals(other.Id, _app.Id, StringComparison.OrdinalIgnoreCase)) continue;
+                var oc = Config.Current.Widget("icon:" + other.Id);
+                double ox, oy;
+                if (oc.X is double ux && oc.Y is double uy)
+                {
+                    ox = ux; oy = uy;
+                }
+                else
+                {
+                    int oi = Config.Current.DesktopApps.IndexOf(other);
+                    int perCol = Math.Max(1, (int)Math.Floor((wa.Height - 130) / cellH));
+                    ox = startX + (oi / perCol) * cellW;
+                    oy = startY + (oi % perCol) * cellH;
+                }
+                if (Math.Abs(ox - tx) < cellW * 0.55 && Math.Abs(oy - ty) < cellH * 0.55)
+                    return true;
+            }
+            return false;
+        }
+
+        if (!IsOccupied(col, row))
+            return new Point(startX + col * cellW, startY + row * cellH);
+
+        // Nächsten freien Rasterplatz in der Nähe suchen (damit niemals zwei Apps übereinander landen)
+        for (int radius = 1; radius <= Math.Max(maxCols, maxRows); radius++)
+        {
+            for (int dc = -radius; dc <= radius; dc++)
+            {
+                for (int dr = -radius; dr <= radius; dr++)
+                {
+                    if (Math.Abs(dc) != radius && Math.Abs(dr) != radius) continue;
+                    int nc = col + dc, nr = row + dr;
+                    if (nc < 0 || nc >= maxCols || nr < 0 || nr >= maxRows) continue;
+                    if (!IsOccupied(nc, nr))
+                        return new Point(startX + nc * cellW, startY + nr * cellH);
+                }
+            }
+        }
+        return new Point(startX + col * cellW, startY + row * cellH);
     }
 }
 

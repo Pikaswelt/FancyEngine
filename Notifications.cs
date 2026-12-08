@@ -4,6 +4,7 @@ using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -27,6 +28,8 @@ public sealed class NoteItem
     public string Aumid { get; init; } = "";
     public string Title { get; init; } = "";
     public string Body { get; init; } = "";
+    public string? LinkUrl { get; init; }
+    public string? SiteUrl { get; init; }
     public DateTime Time { get; init; }
     public ImageSource? Logo { get; set; }
     public string Letter => App.Length > 0 ? char.ToUpperInvariant(App[0]).ToString() : "•";
@@ -328,13 +331,18 @@ public static class NotificationCenter
 
             var binding = n.Notification?.Visual?.GetBinding(KnownNotificationBindings.ToastGeneric);
             var texts = binding?.GetTextElements()?.Select(t => t.Text).Where(t => !string.IsNullOrWhiteSpace(t)).ToList() ?? new List<string>();
+            var title = texts.Count > 0 ? texts[0] : app;
+            var body = string.Join("\n", texts.Skip(1));
+            var (linkUrl, siteUrl) = ExtractUrls(app, aumid, texts);
             return new NoteItem
             {
                 Id = n.Id,
                 App = app,
                 Aumid = aumid,
-                Title = texts.Count > 0 ? texts[0] : app,
-                Body = string.Join("\n", texts.Skip(1)),
+                Title = title,
+                Body = body,
+                LinkUrl = linkUrl,
+                SiteUrl = siteUrl,
                 Time = n.CreationTime.LocalDateTime,
                 Logo = await Logo(n, aumid),
             };
@@ -375,9 +383,97 @@ public static class NotificationCenter
         return img;
     }
 
+    static readonly Regex FullUrlRx = new(@"https?://[^\s<>""'\)\]]+", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    static readonly Regex DomainLineRx = new(@"^(?:https?://)?([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+)(/[^\s]*)?$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    static bool IsBrowserApp(string app, string aumid)
+    {
+        var s = (app + " " + aumid).ToLowerInvariant();
+        return s.Contains("chrome") || s.Contains("edge") || s.Contains("brave")
+            || s.Contains("firefox") || s.Contains("opera") || s.Contains("vivaldi") || s.Contains("arc");
+    }
+
+    static (string? LinkUrl, string? SiteUrl) ExtractUrls(string app, string aumid, List<string> texts)
+    {
+        string? link = null;
+        string? site = null;
+        foreach (var line in texts)
+        {
+            if (link == null)
+            {
+                var m = FullUrlRx.Match(line);
+                if (m.Success) link = m.Value.TrimEnd('.', ',', ';', '!', '?');
+            }
+            var trimmed = line.Trim();
+            // Chrome/Edge-Benachrichtigungen tragen die Website-Domain oft als eigene Zeile (z. B. "youtube.com" oder "via youtube.com")
+            if (trimmed.StartsWith("via ", StringComparison.OrdinalIgnoreCase)) trimmed = trimmed[4..].Trim();
+            else if (trimmed.StartsWith("von ", StringComparison.OrdinalIgnoreCase)) trimmed = trimmed[4..].Trim();
+            if (trimmed.Length is >= 4 and <= 180 && !trimmed.Contains(' '))
+            {
+                var dm = DomainLineRx.Match(trimmed);
+                if (dm.Success)
+                {
+                    var host = dm.Groups[1].Value;
+                    var path = dm.Groups[2].Value;
+                    // Dateinamen wie "image.png" oder "setup.exe" nicht als Website fehlinterpretieren
+                    var tld = host[(host.LastIndexOf('.') + 1)..].ToLowerInvariant();
+                    if (tld is not ("png" or "jpg" or "jpeg" or "gif" or "webp" or "mp4" or "mp3" or "pdf" or "zip" or "exe" or "dll" or "txt" or "lnk" or "doc" or "docx"))
+                        site = "https://" + host + path;
+                }
+            }
+        }
+        return (link, site);
+    }
+
+    static string? GuessRunningProcess(string app, string aumid)
+    {
+        var s = (aumid + " " + app).ToLowerInvariant();
+        if (s.Contains("discord")) return "Discord";
+        if (s.Contains("spotify")) return "Spotify";
+        if (s.Contains("telegram")) return "Telegram";
+        if (s.Contains("whatsapp")) return "WhatsApp";
+        if (s.Contains("steam")) return "steamwebhelper";
+        if (s.Contains("slack")) return "slack";
+        if (s.Contains("teams")) return "ms-teams";
+        if (s.Contains("outlook")) return "olk";
+        if (s.Contains("chrome") && !s.Contains("_crx_")) return "chrome";
+        if (s.Contains("msedge") && !s.Contains("_crx_")) return "msedge";
+        if (s.Contains("brave")) return "brave";
+        if (s.Contains("firefox")) return "firefox";
+        if (s.Contains("opera")) return "opera";
+        if (s.Contains("vivaldi")) return "vivaldi";
+        return null;
+    }
+
     public static void Open(NoteItem item)
     {
-        if (item.Aumid.Length > 0) Launch.Start(@"shell:AppsFolder\" + item.Aumid);
+        try
+        {
+            // 1) Direkter Link in der Benachrichtigung -> direkt im bestehenden Browser-Tab öffnen!
+            if (!string.IsNullOrWhiteSpace(item.LinkUrl))
+            {
+                Launch.Start(item.LinkUrl);
+                Dismiss(item);
+                return;
+            }
+            // 2) Website-Domain aus Browser-Benachrichtigung (z. B. youtube.com / twitch.tv / gmail) -> direkt diese Seite öffnen!
+            if (!string.IsNullOrWhiteSpace(item.SiteUrl) && IsBrowserApp(item.App, item.Aumid))
+            {
+                Launch.Start(item.SiteUrl);
+                Dismiss(item);
+                return;
+            }
+            // 3) Bereits laufende App in den Vordergrund holen statt ein leeres neues Fenster (z. B. leeres Chrome-Fenster) zu öffnen!
+            var proc = GuessRunningProcess(item.App, item.Aumid);
+            if (!string.IsNullOrEmpty(proc) && Launch.TryFocusRunningApp(proc))
+            {
+                Dismiss(item);
+                return;
+            }
+            // 4) Fallback: App/PWA über AUMID starten
+            if (item.Aumid.Length > 0) Launch.Start(@"shell:AppsFolder\" + item.Aumid);
+        }
+        catch (Exception ex) { Config.Log(ex); }
         Dismiss(item);
     }
 

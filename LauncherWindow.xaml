@@ -227,12 +227,19 @@
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
           </Grid.RowDefinitions>
 
+          <!-- Live-Editor-Leiste (nur im Bearbeitungsmodus sichtbar – 1 Klick für alle Widgets, Design & Verschieben) -->
+          <Border x:Name="EditToolbar" Grid.Row="0" Visibility="Collapsed" Margin="0,0,0,12" Padding="12,10" CornerRadius="16"
+                  Background="#E610101A" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1.5" Panel.ZIndex="40">
+            <StackPanel x:Name="EditToolbarContent"/>
+          </Border>
+
           <!-- Kopf: Begrüßung + Uhr -->
-          <Grid x:Name="HeaderRow" Margin="0,0,0,14">
+          <Grid x:Name="HeaderRow" Grid.Row="1" Margin="0,0,0,14">
             <StackPanel>
               <TextBlock x:Name="Greeting" FontSize="28" FontWeight="SemiBold" Foreground="White"/>
               <TextBlock x:Name="DateText" FontSize="13" Foreground="{StaticResource SubtleTextBrush}" Margin="2,3,0,0"/>
@@ -242,7 +249,7 @@
           </Grid>
 
           <!-- Suche (Apps, Rechner, Befehle, Websuche) -->
-          <Grid x:Name="SearchRow" Grid.Row="1" MaxWidth="640" HorizontalAlignment="Stretch" Margin="0,0,0,12">
+          <Grid x:Name="SearchRow" Grid.Row="2" MaxWidth="640" HorizontalAlignment="Stretch" Margin="0,0,0,12">
             <Border x:Name="SearchBorder" CornerRadius="22" Background="#24FFFFFF" BorderBrush="#33FFFFFF" BorderThickness="1"/>
             <TextBox x:Name="Search" Padding="46,11,16,11" FontSize="15" Background="Transparent" BorderThickness="0"
                      HorizontalContentAlignment="Left" VerticalContentAlignment="Center"
@@ -262,7 +269,7 @@
           </Grid>
 
           <!-- Live-Rechner / Schnellaktion / Websuche-Banner -->
-          <Border x:Name="SmartBar" Grid.Row="2" Visibility="Collapsed" Margin="0,0,0,10" Padding="14,9" CornerRadius="14"
+          <Border x:Name="SmartBar" Grid.Row="3" Visibility="Collapsed" Margin="0,0,0,10" Padding="14,9" CornerRadius="14"
                   Background="{DynamicResource AccentSoftBrush}" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1"
                   Cursor="Hand" MouseLeftButtonUp="SmartBar_Click">
             <Grid>
@@ -272,12 +279,12 @@
           </Border>
 
           <!-- Schnellzugriff-Orte (Ordner & System-Orte) -->
-          <WrapPanel x:Name="PlacesBar" Grid.Row="3" Margin="0,0,0,10"/>
+          <WrapPanel x:Name="PlacesBar" Grid.Row="4" Margin="0,0,0,10"/>
 
-          <!-- Hauptinhalt: Apps links + optionale rechte Spalte -->
-          <Grid x:Name="MainContentGrid" Grid.Row="4">
+          <!-- Hauptinhalt: Apps links + optionale rechte Spalte (Spalten tauschbar im Live-Editor) -->
+          <Grid x:Name="MainContentGrid" Grid.Row="5">
             <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="*"/>
+              <ColumnDefinition x:Name="LeftColDef" Width="*"/>
               <ColumnDefinition x:Name="RightColDef" Width="330"/>
             </Grid.ColumnDefinitions>
 
@@ -319,18 +326,25 @@
               </Grid>
             </Border>
 
-            <!-- Rechte Spalte: Schnellaktionen, System-Live-Monitor & Mitteilungen -->
+            <!-- Rechte Spalte: Schnellaktionen, System-Live-Monitor & Mitteilungen (Reihenfolge im Live-Editor verschiebbar) -->
             <Grid x:Name="RightPanel" Grid.Column="1" Margin="14,0,0,0">
               <Grid.RowDefinitions>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="*"/>
+                <RowDefinition x:Name="RightRow0" Height="Auto"/>
+                <RowDefinition x:Name="RightRow1" Height="Auto"/>
+                <RowDefinition x:Name="RightRow2" Height="*"/>
               </Grid.RowDefinitions>
 
               <!-- Schnellaktionen -->
               <Border x:Name="QuickActionsCard" CornerRadius="20" Background="#16FFFFFF" BorderBrush="#1FFFFFFF" BorderThickness="1" Padding="14,12" Margin="0,0,0,12">
                 <StackPanel>
-                  <TextBlock Text="SCHNELLZUGRIFF" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}" Margin="0,0,0,6"/>
+                  <Grid Margin="0,0,0,6">
+                    <TextBlock Text="SCHNELLZUGRIFF" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
+                    <StackPanel x:Name="QuickEditBtns" Orientation="Horizontal" HorizontalAlignment="Right" Visibility="Collapsed">
+                      <Button Content="▲" Style="{StaticResource IconButton}" Width="22" Height="22" FontSize="9.5" ToolTip="Nach oben" Click="WidgetMoveUp_Click" Tag="quick"/>
+                      <Button Content="▼" Style="{StaticResource IconButton}" Width="22" Height="22" FontSize="9.5" ToolTip="Nach unten" Click="WidgetMoveDown_Click" Tag="quick"/>
+                      <Button Content="✕" Style="{StaticResource IconButton}" Width="22" Height="22" FontSize="9.5" ToolTip="Widget ausblenden" Click="WidgetHide_Click" Tag="quick"/>
+                    </StackPanel>
+                  </Grid>
                   <CheckBox x:Name="DndToggle" Content="Nicht stören" Checked="Dnd_Changed" Unchecked="Dnd_Changed"/>
                   <UniformGrid Columns="3" Margin="-3,6,-3,0">
                     <Button Style="{StaticResource FlatButton}" Margin="3" Padding="0,8" Click="Arrange_Click" ToolTip="Widgets anordnen">
@@ -363,6 +377,12 @@
 
               <!-- System Live-Monitor (CPU & RAM) -->
               <Border x:Name="SysStatsCard" Grid.Row="1" CornerRadius="16" Background="#16FFFFFF" BorderBrush="#1FFFFFFF" BorderThickness="1" Padding="14,10" Margin="0,0,0,12">
+                <StackPanel>
+                  <StackPanel x:Name="StatsEditBtns" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,-2,0,4" Visibility="Collapsed">
+                    <Button Content="▲" Style="{StaticResource IconButton}" Width="22" Height="22" FontSize="9.5" ToolTip="Nach oben" Click="WidgetMoveUp_Click" Tag="stats"/>
+                    <Button Content="▼" Style="{StaticResource IconButton}" Width="22" Height="22" FontSize="9.5" ToolTip="Nach unten" Click="WidgetMoveDown_Click" Tag="stats"/>
+                    <Button Content="✕" Style="{StaticResource IconButton}" Width="22" Height="22" FontSize="9.5" ToolTip="Widget ausblenden" Click="WidgetHide_Click" Tag="stats"/>
+                  </StackPanel>
                 <UniformGrid Columns="2">
                   <StackPanel Margin="0,0,8,0">
                     <Grid>
@@ -385,6 +405,7 @@
                     </Grid>
                   </StackPanel>
                 </UniformGrid>
+                </StackPanel>
               </Border>
 
               <!-- Mitteilungen -->
@@ -396,8 +417,15 @@
                   </Grid.RowDefinitions>
                   <Grid Margin="4,0,6,6">
                     <TextBlock Text="MITTEILUNGEN" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
-                    <Button x:Name="ClearAll" Content="Alle löschen" Style="{StaticResource FlatButton}" Background="Transparent" FontSize="11.5"
-                            Padding="8,3" HorizontalAlignment="Right" Click="ClearAll_Click"/>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                      <StackPanel x:Name="NotesEditBtns" Orientation="Horizontal" Visibility="Collapsed" Margin="0,0,4,0">
+                        <Button Content="▲" Style="{StaticResource IconButton}" Width="22" Height="22" FontSize="9.5" ToolTip="Nach oben" Click="WidgetMoveUp_Click" Tag="notes"/>
+                        <Button Content="▼" Style="{StaticResource IconButton}" Width="22" Height="22" FontSize="9.5" ToolTip="Nach unten" Click="WidgetMoveDown_Click" Tag="notes"/>
+                        <Button Content="✕" Style="{StaticResource IconButton}" Width="22" Height="22" FontSize="9.5" ToolTip="Widget ausblenden" Click="WidgetHide_Click" Tag="notes"/>
+                      </StackPanel>
+                      <Button x:Name="ClearAll" Content="Alle löschen" Style="{StaticResource FlatButton}" Background="Transparent" FontSize="11.5"
+                              Padding="8,3" Click="ClearAll_Click"/>
+                    </StackPanel>
                   </Grid>
                   <TextBlock x:Name="NotesEmpty" Grid.Row="1" Text="Keine neuen Mitteilungen" Foreground="{StaticResource SubtleTextBrush}"
                              FontSize="12.5" HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center" Margin="10"/>
@@ -445,8 +473,8 @@
             </Grid>
           </Grid>
 
-          <!-- Fußzeile: Benutzer + frei wählbare Energie-Buttons -->
-          <Grid x:Name="FooterRow" Grid.Row="5" Margin="2,14,0,0">
+          <!-- Fußzeile: Benutzer + 1-Klick-Bearbeiten + Hover-Energie-Menü -->
+          <Grid x:Name="FooterRow" Grid.Row="6" Margin="2,14,0,0">
             <StackPanel x:Name="UserProfilePanel" Orientation="Horizontal" VerticalAlignment="Center">
               <Border Width="36" Height="36" CornerRadius="18" Background="{DynamicResource AccentBrush}">
                 <TextBlock x:Name="AvatarText" Foreground="White" FontWeight="SemiBold" FontSize="15"
@@ -457,16 +485,39 @@
                 <TextBlock x:Name="PcText" Foreground="{StaticResource SubtleTextBrush}" FontSize="11.5"/>
               </StackPanel>
             </StackPanel>
-            <Border x:Name="PowerPill" HorizontalAlignment="Right" CornerRadius="20" Background="#1AFFFFFF" BorderBrush="#1FFFFFFF" BorderThickness="1" Padding="4,1">
-              <StackPanel Orientation="Horizontal">
-                <Button x:Name="BtnPowerLock" Style="{StaticResource IconButton}" Width="34" Height="34" Content="&#xE72E;" ToolTip="Sperren (Strg+Alt+L)" Click="Lock_Click"/>
-                <Button x:Name="BtnPowerSignOut" Style="{StaticResource IconButton}" Width="34" Height="34" Content="&#xF3B1;" ToolTip="Abmelden" Click="SignOut_Click"/>
-                <Button x:Name="BtnPowerSleep" Style="{StaticResource IconButton}" Width="34" Height="34" Content="&#xE708;" ToolTip="Energie sparen (Standby)" Click="Sleep_Click"/>
-                <Button x:Name="BtnPowerRestart" Style="{StaticResource IconButton}" Width="34" Height="34" Content="&#xE777;" ToolTip="Neu starten" Click="Restart_Click"/>
-                <Button x:Name="BtnPowerShutdown" Style="{StaticResource IconButton}" Width="34" Height="34" Content="&#xE7E8;" ToolTip="Herunterfahren" Click="Shutdown_Click"/>
-              </StackPanel>
-            </Border>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+              <Button x:Name="BtnEditMenu" Style="{StaticResource FlatButton}" Padding="11,6" Margin="0,0,8,0"
+                      Click="ToggleEditMode_Click" ToolTip="Startmenü direkt hier bearbeiten (Widgets ein/aus, verschieben, Design)">
+                <StackPanel Orientation="Horizontal">
+                  <TextBlock Text="&#xE70F;" FontFamily="{StaticResource IconFont}" FontSize="13" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                  <TextBlock x:Name="BtnEditMenuText" Text="Bearbeiten" FontSize="12" VerticalAlignment="Center"/>
+                </StackPanel>
+              </Button>
+              <Border x:Name="PowerPill" CornerRadius="20" Background="#1AFFFFFF" BorderBrush="#1FFFFFFF" BorderThickness="1" Padding="4,1"
+                      MouseEnter="PowerArea_MouseEnter" MouseLeave="PowerArea_MouseLeave">
+                <StackPanel Orientation="Horizontal">
+                  <Button x:Name="BtnPowerLock" Style="{StaticResource IconButton}" Width="34" Height="34" Content="&#xE72E;" ToolTip="Sperren (Win+L / Strg+Alt+L)" Click="Lock_Click"/>
+                  <Button x:Name="BtnPowerSignOut" Style="{StaticResource IconButton}" Width="34" Height="34" Content="&#xF3B1;" ToolTip="Abmelden" Click="SignOut_Click" Visibility="Collapsed"/>
+                  <Button x:Name="BtnPowerSleep" Style="{StaticResource IconButton}" Width="34" Height="34" Content="&#xE708;" ToolTip="Energie sparen" Click="Sleep_Click" Visibility="Collapsed"/>
+                  <Button x:Name="BtnPowerRestart" Style="{StaticResource IconButton}" Width="34" Height="34" Content="&#xE777;" ToolTip="Neu starten" Click="Restart_Click" Visibility="Collapsed"/>
+                  <Button x:Name="BtnPowerShutdown" Style="{StaticResource IconButton}" Width="36" Height="34" Content="&#xE7E8;"
+                          ToolTip="Energie-Optionen (Hover für Menü)" Click="PowerMenuToggle_Click"
+                          MouseEnter="PowerArea_MouseEnter"/>
+                </StackPanel>
+              </Border>
+            </StackPanel>
           </Grid>
+
+          <!-- Hover-Energie-Flyout (Herunterfahren, Energiesparen, Neu starten, Sperren, Updates laden) -->
+          <Border x:Name="PowerFlyout" Grid.RowSpan="7" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                  Margin="0,0,0,46" MinWidth="240" Padding="8" CornerRadius="16" Visibility="Collapsed" Panel.ZIndex="60"
+                  Background="#F212121D" BorderBrush="#38FFFFFF" BorderThickness="1"
+                  MouseEnter="PowerArea_MouseEnter" MouseLeave="PowerArea_MouseLeave">
+            <Border.Effect>
+              <DropShadowEffect BlurRadius="26" ShadowDepth="6" Opacity="0.65" Color="Black"/>
+            </Border.Effect>
+            <StackPanel x:Name="PowerFlyoutItems"/>
+          </Border>
         </Grid>
       </Grid>
     </Border>

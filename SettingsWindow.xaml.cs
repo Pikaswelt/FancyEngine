@@ -809,7 +809,8 @@ public partial class SettingsWindow : Window
         var p = Page("Startmenü", "100 % anpassbares Windows-Tasten- & Extra-Menü-Tasten-Startmenü – Layout, Design, Module, angeheftete Apps, Rechner, Websuche und Energie-Buttons.");
 
         // ---- Aktivierung & Auslöse-Tasten ----
-        var testBtn = Btn("Startmenü jetzt testen", () => { SaveNow(); App.Current.ToggleLauncher(); }, accent: true);
+        var editLiveBtn = Btn("Startmenü direkt live bearbeiten", () => { SaveNow(); App.Current.OpenLauncherEditor(); }, accent: true);
+        var testBtn = Btn("Normal öffnen", () => { SaveNow(); App.Current.ToggleLauncher(); });
 
         var recBtn = Btn(_recordingExtraKey ? "Beliebige Taste drücken … (Esc = Abbruch)" : $"Taste aufnehmen ({cfg.ExtraMenuKeyLabel})", () =>
         {
@@ -883,7 +884,8 @@ public partial class SettingsWindow : Window
         AddKeyPreset("F12", 0x7B);
 
         p.Children.Add(Card(
-            Row("Vorschau", "Öffnet dein konfiguriertes Custom-Startmenü sofort zum Ausprobieren", testBtn, "\uE71D"),
+            Row("Direkt im Startmenü bearbeiten", "Öffnet dein Custom-Startmenü im Live-Editor: Widgets mit 1 Klick hinzufügen/entfernen, Spalten tauschen, Reihenfolge verschieben, Design & Bild/Video direkt live einstellen",
+                Buttons(editLiveBtn, testBtn), "\uE70F"),
             Row("Windows-Taste abfangen", "Kombinationen wie Win+E, Win+D, Win+R oder Win+Shift+S bleiben immer erhalten",
                 Segmented([("off", "Aus"), ("both", "Beide"), ("left", "Links"), ("right", "Rechts")],
                     cfg.WinKeyMode, v => { cfg.WinKeyMode = v; s.WinKeyOpensLauncher = v != "off"; }, "startmenu"), ""),
@@ -1195,8 +1197,10 @@ public partial class SettingsWindow : Window
                 Toggle(s.HideDesktopIcons, v => s.HideDesktopIcons = v), ""),
             Row("Symbolgröße", "Für alle Desktop-Apps (einzelne kannst du im Anordnen-Modus an der Ecke ziehen)",
                 SliderBox(28, 96, s.DesktopIconSize, v => $"{v:0} px", v => s.DesktopIconSize = v, snap: 2), ""),
-            Row("Anordnen", "Ziehen = verschieben · Ecke oder Mausrad = Größe",
-                Btn(App.Current.EditMode ? "Fertig" : "Widgets anordnen", () => { App.Current.SetEditMode(!App.Current.EditMode); RefreshPage("apps"); }, accent: true), "")));
+            Row("Anordnen & Raster", "Apps kannst du jederzeit direkt auf dem Desktop ziehen (rastet sauber im Raster ein · Alt = frei). Oder alle sauber neu anordnen:",
+                Buttons(
+                    Btn(App.Current.EditMode ? "Fertig" : "Widgets anordnen", () => { App.Current.SetEditMode(!App.Current.EditMode); RefreshPage("apps"); }, accent: true),
+                    Btn("Sauber im Raster anordnen", () => { App.Current.ResetDesktopAppPositions(); })), "")));
 
         // ---- Aktuelle Desktop-Apps ----
         var apps = s.DesktopApps;
@@ -3301,6 +3305,19 @@ public partial class SettingsWindow : Window
             Row("Vorschau", "Testet die aktuellen Swipe-Einstellungen sofort an diesem Fenster",
                 Btn("Jetzt testen", () => { SaveNow(); PlaySlideIn(centerOnWorkArea: false); }, accent: true), "\uE768")));
 
+        // ---- Linux Wobbly / Smooth Jelly Windows (Compiz / KDE Plasma / Hyprland) ----
+        p.Children.Add(Section("Linux Wobbly & Smooth-Fenster (KDE / Compiz / Hyprland)"));
+        p.Children.Add(Card(
+            Row("Linux Wobbly / Smooth-Effekt beim Fenster-Bewegen",
+                "Zieht jedes Windows-Fenster beim Verschieben (Titelleiste oder Alt+Ziehen) GPU-beschleunigt mit weicher Feder-Physik mit – 0 % CPU im Leerlauf",
+                Toggle(s.WobblyWindowsEnabled, v => s.WobblyWindowsEnabled = v), "\uE790"),
+            Row("Bewegungs-Stil",
+                "Wobbly = klassischer KDE/Compiz-Gummi-Effekt · Smooth = sanftes Hyprland-Mitziehen mit Trägheit · Jelly = extra weich",
+                Segmented([("wobbly", "Wobbly (KDE)"), ("smooth", "Smooth (Hyprland)"), ("jelly", "Extra-Weich (Jelly)")],
+                    (s.WobblyStyle ?? "wobbly").ToLowerInvariant(), v => s.WobblyStyle = v, "look"), "\uEC4A"),
+            Row("Effekt-Stärke", "Wie stark Fenster nachfedern und weich mitziehen",
+                SliderBox(0.3, 2.0, s.WobblyStrength <= 0 ? 1.0 : s.WobblyStrength, v => $"{v * 100:0} %", v => s.WobblyStrength = Math.Round(v, 2), snap: 0.1), "\uE945")));
+
         // ---- Linux-Fensterziehen (Alt+Ziehen wie KDE / GNOME / Hyprland) ----
         p.Children.Add(Section("Linux-Fensterziehen (KDE / GNOME / Hyprland)"));
         p.Children.Add(Card(
@@ -3675,14 +3692,21 @@ public partial class SettingsWindow : Window
         p.Children.Add(Card(
             Row("Hintergrund (Bild oder Video)", lockMediaDesc, Buttons(useDesktopWall, pickLockMedia), ""),
             lockGallery,
-            Row("Echten Windows-Sperrbildschirm (Win+L) setzen",
-                "Übernimmt das Bild direkt für den Windows-Sperrbildschirm. Bei Videos wird automatisch ein Standbild für Windows gesetzt (Windows erlaubt dort keine Live-Videos – im FancyEngine-Sperrbildschirm läuft das Video animiert).",
+            Row("Windows-Sperre (Win+L) durch animiertes Live-Video ersetzen",
+                WinLockPolicy.IsEnabled
+                    ? "✓ Aktiv: Drücken von Win+L startet jetzt direkt den animierten FancyEngine-Video-Sperrbildschirm (beim Beenden wird normales Win+L automatisch wiederhergestellt)."
+                    : "Übernimmt Win+L für FancyEngine, damit auch beim normalen Sperren dein animiertes Video läuft statt dem statischen Windows-Bild (fragt bei Bedarf einmalig nach Admin-Rechten).",
+                Toggle(s.ReplaceWinLock, v =>
+                {
+                    s.ReplaceWinLock = v;
+                    WinLockPolicy.SetEnabled(v, allowElevate: true);
+                    SaveNow();
+                    RefreshPage("lock");
+                }), "\uE72E"),
+            Row("Standbild zusätzlich auf Windows-Sperrbildschirm setzen",
+                "Setzt für den Windows-Anmeldebildschirm (nach Kaltstart) automatisch ein HD-Standbild aus deinem Video.",
                 Toggle(s.SyncWindowsLockScreen, v => { s.SyncWindowsLockScreen = v; SaveNow(); if (v) _ = WindowsLockScreen.ApplyAsync(s.WallpaperPath, force: true); }),
                 "", winLockStatus),
-            Row("Windows-Sperrbildschirm", "Direkt jetzt übernehmen oder in den Windows-Einstellungen prüfen",
-                Buttons(
-                    Btn("Jetzt auf Windows anwenden", () => { SaveNow(); _ = WindowsLockScreen.ApplyAsync(s.WallpaperPath, force: true); }, accent: true),
-                    Btn("Windows-Einstellungen öffnen", () => Launch.Start("ms-settings:lockscreen"))), ""),
             Row("Video-Ton aus", "Animierte Sperrbildschirm-Videos stumm abspielen", Toggle(s.LockVideoMuted, v => s.LockVideoMuted = v), "")));
 
         // ---- Verhalten & Vorschau ----

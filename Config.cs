@@ -179,6 +179,10 @@ public sealed class LauncherSettings
     public bool ShowPowerShutdown { get; set; } = true;
     public bool ConfirmPowerActions { get; set; } = true;
     public bool CloseOnOutsideClick { get; set; } = true;
+    /// <summary>Vertauscht linke (Apps) und rechte Spalte (Widgets) im Startmenü.</summary>
+    public bool SwapColumns { get; set; }
+    /// <summary>Reihenfolge der rechten Startmenü-Widgets (z. B. ["quick","stats","notes"]).</summary>
+    public List<string>? RightPanelOrder { get; set; }
 
     public List<DockItem>? PinnedApps { get; set; }
     public List<DockItem>? QuickPlaces { get; set; }
@@ -330,6 +334,13 @@ public sealed class ShellSettings
     public double LinuxDragOpacity { get; set; } = 0.85;
     public bool LinuxDragIgnoreFullscreen { get; set; } = true;
 
+    // Linux Wobbly / Smooth Jelly Windows (Compiz / KDE Plasma / Hyprland Fenster-Physik beim Bewegen)
+    public bool WobblyWindowsEnabled { get; set; } = true;
+    /// <summary>wobbly (KDE/Compiz), smooth (Hyprland Trägheit), jelly (Extra-Weich)</summary>
+    public string WobblyStyle { get; set; } = "wobbly";
+    /// <summary>0.3 .. 2.0 (Standard 1.0)</summary>
+    public double WobblyStrength { get; set; } = 1.0;
+
     // Start-Animation
     public bool BootAnimation { get; set; } = true;
     /// <summary>"classic" = 1:1 Intro (Video oder Welle) mit Balken-Wipe rein &amp; raus · "stripe" = Streifen-Logo</summary>
@@ -369,6 +380,8 @@ public sealed class ShellSettings
     public int AutoLockMinutes { get; set; } = 10;
     public string? WallpaperPath { get; set; }
     public bool LockVideoMuted { get; set; } = true;
+    /// <summary>Ersetzt die Windows-Sperre (Win+L) durch den animierten FancyEngine-Video-Sperrbildschirm.</summary>
+    public bool ReplaceWinLock { get; set; } = true;
     public bool SyncWindowsLockScreen { get; set; } = true;
     public string? PinHash { get; set; }
     public string? PinSalt { get; set; }

@@ -72,14 +72,20 @@ jobs:
         run: |
           SETUP_EXE="setup-out/FancyEngine-Setup-${VER}.exe"
           cat <<'EOF' > release-notes.md
-          ## FancyEngine v0.6.18
+          ## FancyEngine v0.6.19
 
-          ### Startmenü-Öffnungs-Flackern endgültig beseitigt (DWM-Cloak + VSync-Reveal)
-          - **Kein 1-Frame-Blitz beim Öffnen des Startmenüs mehr:** WPF-Fenster mit `AllowsTransparency` zeigten beim `Show()` kurz das gecachte 100-%-Layer-Bitmap vom vorherigen Öffnen, bevor die `0 → 1`-Animation startete. `LauncherWindow` und `WebVideoBackdropWindow` nutzen jetzt Win32 `DWMWA_CLOAK` + einen sauberen VSync-Renderpass vor dem Einblenden – das Menü erscheint jetzt komplett flackerfrei mit weichem Video-Crossfade.
-          - Enthält außerdem alle Neuerungen aus `v0.6.17` (Win11-`TaskbarTap.dll`, Video-Sperrbildschirm-WebView2-Fallback, Startmenü-Preload & Voller-Fokus-Preset, Linux-Fensterziehen).
+          ### Linux Wobbly / Smooth Windows, Win+L Video-Sperrbildschirm, Desktop-Apps-Raster & Ziehen, Startmenü-Live-Editor & Power-Hover-Menü + Smart-Mitteilungslinks
+          - **Linux Wobbly & Smooth-Fenster (`WobblyWindows.cs`):** Jedes Windows-Fenster zieht beim normalen Verschieben an der Titelleiste (und bei Linux-Alt+Ziehen) jetzt GPU-beschleunigt mit weicher 2D-Feder-Masse-Physik mit – wählbar unter *Aussehen* als **Wobbly (KDE / Compiz)**, **Smooth (Hyprland-Trägheit)** oder **Extra-Weich (Jelly)** mit einstellbarer Stärke (0 % CPU/GPU im Leerlauf).
+          - **Animierter Video-Sperrbildschirm auch direkt auf `Win+L`:** Neue Option *Windows-Sperre (Win+L) durch animiertes Live-Video ersetzen* (`WinLockPolicy` + `KeyboardHook`) fängt `Win+L` sauber für FancyEngine ab (mit automatischer Wiederherstellung beim Beenden) und repariert gleichzeitig die WebView2-Vollbildgröße in `WebVideoBackdropWindow`, sodass auch 4K60/HEVC/AV1/WebM-Videos auf dem Sperrbildschirm flüssig laufen.
+          - **Desktop-Apps endlich sauber anordnen & direkt ziehen:** Einheitliches, überlappungsfreies Desktop-Raster bei *Zurücksetzen* / *Sauber im Raster anordnen* (keine übereinander gestapelten Apps mehr!) + direktes Drag-&-Drop aller Desktop-App-Symbole wie beim normalen Windows-Desktop (rastet sauber im freien Rasterfeld ein · `Alt` = pixelgenau frei) und repariertes Widget-Ziehen ohne `DragMove`-Aussetzer.
+          - **Startmenü 1-Klick-Live-Editor, Instant-Open & Power-Hover-Menü:**
+            - Neuer **Bearbeiten**-Button direkt im Startmenü (und *Startmenü direkt live bearbeiten* in den Einstellungen): Widgets/Module mit 1 Klick hinzufügen/ausblenden, rechte Widgets per ▲/▼ verschieben, Spalten tauschen (⇄), Layout/Look/Transparenz & Bild/Video direkt live anpassen.
+            - **Noch schnelleres Instant-Öffnen** (ohne Flackern): gecachtes Layout + vorerstelltes Handle in `Prewarm()`.
+            - **Power-Hover-Menü:** Beim Hovern über die Ausschalten-Taste öffnet sich ein sauberes Flyout mit **Herunterfahren**, **Neu starten**, **Energie sparen**, **Abmelden**, **Sperren**, **Windows-Updates prüfen** und – sobald ein Windows-Update bereitsteht – automatisch **Aktualisieren & neu starten** / **Aktualisieren & herunterfahren**.
+          - **Mitteilungs-Klicks öffnen echte Links & laufende Apps:** Klick auf eine Chrome-/Browser-Benachrichtigung öffnet jetzt direkt den enthaltenen Link bzw. die Website im bestehenden Browser (oder fokussiert die laufende App), statt nur ein leeres neues Chrome-Fenster zu starten.
 
           ### Download
-          - **`FancyEngine-Setup-0.6.18.exe`** – Empfohlener 1-Klick-Installer
+          - **`FancyEngine-Setup-0.6.19.exe`** – Empfohlener 1-Klick-Installer
           - **`FancyEngine-win-x64.zip`** – Portable / Auto-Updater-Archiv
           EOF
 

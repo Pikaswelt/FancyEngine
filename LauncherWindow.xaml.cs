@@ -37,6 +37,11 @@ public partial class LauncherWindow : Window
     string? _loadedBgMedia;
     const int DWMWA_CLOAK = 13;
     int _openSeq;
+    bool _customizationDirty = true;
+    Rect _lastWorkArea;
+    bool _editMode;
+    bool _suppressDeactivateClose;
+    readonly DispatcherTimer _powerHideTimer = new() { Interval = TimeSpan.FromMilliseconds(240) };
     bool _bgIsVideo;
     bool _bgVideoOpened;
     bool _videoPlaying;
@@ -146,13 +151,24 @@ public partial class LauncherWindow : Window
         };
         Deactivated += (_, _) =>
         {
-            if (Environment.TickCount64 < _openingGuardUntil) return;
+            if (_suppressDeactivateClose || Environment.TickCount64 < _openingGuardUntil) return;
             if (Config.Current.Launcher.CloseOnOutsideClick) HideLauncher();
         };
-        PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { HideLauncher(); e.Handled = true; } };
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape)
+            {
+                if (PowerFlyout.Visibility == Visibility.Visible) HidePowerFlyout();
+                else if (_editMode) SetEditMode(false);
+                else HideLauncher();
+                e.Handled = true;
+            }
+        };
+        _powerHideTimer.Tick += (_, _) => { _powerHideTimer.Stop(); HidePowerFlyout(); };
         Closed += (_, _) =>
         {
             _clock.Stop();
+            _powerHideTimer.Stop();
             _bgVideoWatchdog.Stop();
             StopBgVideo(release: true);
             _webBgBackdrop?.CloseBackdrop();
@@ -163,7 +179,7 @@ public partial class LauncherWindow : Window
         _clock.Tick += (_, _) => { UpdateClock(); UpdateSysStats(); };
     }
 
-    /// <summary>Wärmt Apps, Icons sowie Hintergrundbild/-video im Leerlauf vor, damit das Startmenü in 0 ms ohne Nachladen öffnet (0 % Idle-CPU).</summary>
+    /// <summary>Wärmt Apps, Icons, Win32-Handle sowie Hintergrundbild/-video im Leerlauf vor -> 0 ms Öffnen (0 % Idle-CPU).</summary>
     public async void Prewarm()
     {
         if (_prewarmed) return;
@@ -172,25 +188,26 @@ public partial class LauncherWindow : Window
         {
             var cfg = Config.Current.Launcher;
             ApplyCustomization(cfg);
+            _customizationDirty = false;
             LoadPinned();
             LoadQuickPlaces();
-            if (_bgIsVideo && !_usingWebBgVideo && CustomBgVideo.Source != null && !_bgVideoOpened)
-            {
-                try
-                {
-                    CustomBgVideo.IsMuted = true;
-                    CustomBgVideo.Visibility = Visibility.Visible;
-                    CustomBgVideo.Play();
-                }
-                catch { }
-            }
             if (_all.Count == 0 && cfg.ShowAllApps)
             {
                 _all = await AppIndex.GetAsync();
                 if (!IsVisible) Filter();
             }
+            // Win32-HWND & WPF-PresentationSource unsichtbar (gecloakt) vorerstellen -> schon das allererste Öffnen ist instant!
+            var helper = new System.Windows.Interop.WindowInteropHelper(this);
+            if (helper.Handle == IntPtr.Zero)
+                helper.EnsureHandle();
         }
         catch (Exception ex) { Config.Log(ex); }
+    }
+
+    public void ShowLauncherInEditMode()
+    {
+        if (!IsVisible) ShowLauncher();
+        SetEditMode(true);
     }
 
     void SetCloaked(bool cloaked)
@@ -219,15 +236,26 @@ public partial class LauncherWindow : Window
         Slide.X = anim == "slide-left" ? -34 : 0;
         Slide.Y = anim == "slide-up" ? 28 : 0;
 
-        // 2) Layout, Inhalt, Suche & Apps VOR Show() vollständig vorbereiten (kein Layout-Sprung nach dem Einblenden)
-        ApplyCustomization(cfg);
+        // 2) Layout & Design nur bei echter Änderung neu anwenden (spart 100 % unnötigen Layout-Neuaufbau -> instant Öffnen!)
+        var curWa = SystemParameters.WorkArea;
+        bool needLayout = _customizationDirty || curWa != _lastWorkArea;
+        if (needLayout)
+        {
+            _lastWorkArea = curWa;
+            ApplyCustomization(cfg);
+            _customizationDirty = false;
+        }
+        HidePowerFlyout();
         Greeting.Text = Txt.Expand(string.IsNullOrWhiteSpace(cfg.GreetingFormat) ? "{greeting}, {user}" : cfg.GreetingFormat);
         UpdateClock();
         UpdateSysStats();
 
-        _suppressSearchChanged = true;
-        Search.Text = "";
-        _suppressSearchChanged = false;
+        if (Search.Text.Length > 0)
+        {
+            _suppressSearchChanged = true;
+            Search.Text = "";
+            _suppressSearchChanged = false;
+        }
 
         _syncingDnd = true;
         DndToggle.IsChecked = Config.Current.NotificationsDoNotDisturb;
@@ -243,7 +271,8 @@ public partial class LauncherWindow : Window
 
         // 3) Fenster-Position & Backdrop VOR Show() setzen – kein Resize-Flash nach dem Anzeigen
         var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
-        if (hwnd == IntPtr.Zero)
+        bool firstShow = hwnd == IntPtr.Zero;
+        if (firstShow)
         {
             double dpiX = 1.0, dpiY = 1.0;
             if (SystemParameters.PrimaryScreenWidth > 0 && scr.Width > 0)
@@ -269,9 +298,12 @@ public partial class LauncherWindow : Window
         if (_bgIsVideo) ResumeBgVideo();
 
         Show();
-        UpdateLayout();
-        UpdateMenuCardClip();
-        UpdateMediaTransform(cfg);
+        if (needLayout || firstShow)
+        {
+            UpdateLayout();
+            UpdateMenuCardClip();
+            UpdateMediaTransform(cfg);
+        }
 
         _clock.Start();
         Native.ForceForeground(this);
@@ -281,14 +313,14 @@ public partial class LauncherWindow : Window
             Search.CaretIndex = Search.Text.Length;
         }
 
-        // 4) Exakt 1 VSync-Renderpass abwarten, bis WPF den sauberen Startframe (Opacity=0 + runder Clip)
-        //    per UpdateLayeredWindow an DWM übergeben hat -> danach erst ent-cloaken & einblenden!
+        // 4) Sauberen Startframe an DWM übergeben -> danach sofort ent-cloaken & einblenden (instant + 0 Flackern!)
+        int waitFrames = (firstShow || needLayout) ? 2 : 1;
         void RevealAfterCleanFrame()
         {
             int frames = 0;
             void OnRender(object? s, EventArgs e)
             {
-                if (++frames < 2) return;
+                if (++frames < waitFrames) return;
                 CompositionTarget.Rendering -= OnRender;
                 if (seq != _openSeq || !IsVisible) return;
                 if (_usingWebBgVideo) SyncWebBgBackdrop(show: true);
@@ -311,6 +343,9 @@ public partial class LauncherWindow : Window
     {
         ++_openSeq;
         _clock.Stop();
+        _powerHideTimer.Stop();
+        HidePowerFlyout();
+        if (_editMode) SetEditMode(false, save: false);
         _bgVideoWatchdog.Stop();
         _dragCandidate = _draggingMenu = false;
         if (MenuCard.IsMouseCaptured) MenuCard.ReleaseMouseCapture();
@@ -326,7 +361,9 @@ public partial class LauncherWindow : Window
     public void RefreshLiveCustomization()
     {
         var cfg = Config.Current.Launcher;
+        _customizationDirty = true;
         ApplyCustomization(cfg);
+        _customizationDirty = false;
         if (IsVisible)
         {
             ApplyWindowBackdrop(cfg);
@@ -903,20 +940,41 @@ public partial class LauncherWindow : Window
         bool showRight = cfg.ShowRightPanel && !isSidebar && !isSpotlight
                          && (cfg.ShowQuickActions || cfg.ShowSystemStats || cfg.ShowNotifications);
         RightPanel.Visibility = showRight ? Visibility.Visible : Visibility.Collapsed;
-        RightColDef.Width = showRight ? new GridLength(isFull ? 350 : isWindows ? 214 : 300) : new GridLength(0);
+        double rightW = showRight ? (isFull ? 350 : isWindows ? 214 : 300) : 0;
+
+        // Spalten tauschbar (Apps links oder rechts)
+        if (cfg.SwapColumns && showRight)
+        {
+            LeftColDef.Width = new GridLength(rightW);
+            RightColDef.Width = new GridLength(1, GridUnitType.Star);
+            Grid.SetColumn(RightPanel, 0);
+            Grid.SetColumn(AppsCard, 1);
+            RightPanel.Margin = new Thickness(0, 0, isWindows ? 10 : 14, 0);
+        }
+        else
+        {
+            LeftColDef.Width = new GridLength(1, GridUnitType.Star);
+            RightColDef.Width = new GridLength(rightW);
+            Grid.SetColumn(AppsCard, 0);
+            Grid.SetColumn(RightPanel, 1);
+            RightPanel.Margin = new Thickness(isWindows ? 10 : 14, 0, 0, 0);
+        }
+
+        // Reihenfolge der rechten Widgets anwenden (frei verschiebbar im Live-Editor)
+        ApplyRightPanelOrder(cfg);
 
         QuickActionsCard.Visibility = cfg.ShowQuickActions ? Visibility.Visible : Visibility.Collapsed;
         SysStatsCard.Visibility = cfg.ShowSystemStats ? Visibility.Visible : Visibility.Collapsed;
         NotificationsCard.Visibility = cfg.ShowNotifications ? Visibility.Visible : Visibility.Collapsed;
 
-        FooterRow.Visibility = cfg.ShowFooter ? Visibility.Visible : Visibility.Collapsed;
+        FooterRow.Visibility = (cfg.ShowFooter || _editMode) ? Visibility.Visible : Visibility.Collapsed;
         UserProfilePanel.Visibility = cfg.ShowUserProfile ? Visibility.Visible : Visibility.Collapsed;
         BtnPowerLock.Visibility = cfg.ShowPowerLock ? Visibility.Visible : Visibility.Collapsed;
-        BtnPowerSignOut.Visibility = cfg.ShowPowerSignOut ? Visibility.Visible : Visibility.Collapsed;
-        BtnPowerSleep.Visibility = cfg.ShowPowerSleep ? Visibility.Visible : Visibility.Collapsed;
-        BtnPowerRestart.Visibility = cfg.ShowPowerRestart ? Visibility.Visible : Visibility.Collapsed;
-        BtnPowerShutdown.Visibility = cfg.ShowPowerShutdown ? Visibility.Visible : Visibility.Collapsed;
+        BtnPowerSignOut.Visibility = Visibility.Collapsed;
+        BtnPowerSleep.Visibility = Visibility.Collapsed;
+        BtnPowerRestart.Visibility = Visibility.Collapsed;
         bool anyPower = cfg.ShowPowerLock || cfg.ShowPowerSignOut || cfg.ShowPowerSleep || cfg.ShowPowerRestart || cfg.ShowPowerShutdown;
+        BtnPowerShutdown.Visibility = anyPower ? Visibility.Visible : Visibility.Collapsed;
         PowerPill.Visibility = anyPower ? Visibility.Visible : Visibility.Collapsed;
 
         // ---- Kachelgröße & Ansicht (Kacheln vs. Liste) – nur bei echter Änderung neu zuweisen (kein Flackern/Neuaufbau!) ----
@@ -1366,7 +1424,7 @@ public partial class LauncherWindow : Window
     void Wallpaper_Click(object sender, RoutedEventArgs e) { HideLauncher(); App.Current.OpenSettings(page: "wallpaper"); }
     void Discord_Click(object sender, RoutedEventArgs e) { HideLauncher(); ToggleDiscordWidget(); }
     void Volume_Click(object sender, RoutedEventArgs e) { HideLauncher(); App.Current.OpenSettings(page: "volume"); }
-    void StartMenuCfg_Click(object sender, RoutedEventArgs e) { HideLauncher(); App.Current.OpenSettings(page: "startmenu"); }
+    void StartMenuCfg_Click(object sender, RoutedEventArgs e) => SetEditMode(!_editMode);
     void Settings_Click(object sender, RoutedEventArgs e) { HideLauncher(); App.Current.OpenSettings(); }
     void Lock_Click(object sender, RoutedEventArgs e) { HideLauncher(); App.Current.Lock(); }
     void SignOut_Click(object sender, RoutedEventArgs e) => Power("abmelden", "/l");
@@ -1377,6 +1435,325 @@ public partial class LauncherWindow : Window
     {
         HideLauncher();
         WF.Application.SetSuspendState(WF.PowerState.Suspend, false, false);
+    }
+
+    // ---------- Hover-Energie-Menü (Herunterfahren, Energiesparen, Neu starten, Updates laden) ----------
+    void PowerArea_MouseEnter(object sender, MouseEventArgs e)
+    {
+        _powerHideTimer.Stop();
+        ShowPowerFlyout();
+    }
+
+    void PowerArea_MouseLeave(object sender, MouseEventArgs e)
+    {
+        _powerHideTimer.Stop();
+        _powerHideTimer.Start();
+    }
+
+    void PowerMenuToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (PowerFlyout.Visibility == Visibility.Visible) HidePowerFlyout();
+        else ShowPowerFlyout();
+    }
+
+    void ShowPowerFlyout()
+    {
+        BuildPowerFlyoutItems();
+        PowerFlyout.Visibility = Visibility.Visible;
+    }
+
+    void HidePowerFlyout()
+    {
+        PowerFlyout.Visibility = Visibility.Collapsed;
+    }
+
+    void BuildPowerFlyoutItems()
+    {
+        PowerFlyoutItems.Children.Clear();
+        var cfg = Config.Current.Launcher;
+        var iconFont = (FontFamily)FindResource("IconFont");
+        bool winUpdate = WinLockPolicy.IsWindowsUpdatePending();
+
+        void AddItem(string glyph, string label, string? sub, Action onClick, bool highlight = false)
+        {
+            var row = new Grid();
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(28) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var ic = new TextBlock
+            {
+                Text = glyph, FontFamily = iconFont, FontSize = 14, VerticalAlignment = VerticalAlignment.Center,
+                Foreground = highlight ? (Brush)FindResource("AccentBrush") : Brushes.White
+            };
+            var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            sp.Children.Add(new TextBlock
+            {
+                Text = label, FontSize = 13, FontWeight = highlight ? FontWeights.SemiBold : FontWeights.Normal,
+                Foreground = Brushes.White
+            });
+            if (!string.IsNullOrEmpty(sub))
+                sp.Children.Add(new TextBlock { Text = sub, FontSize = 10.5, Foreground = (Brush)FindResource("SubtleTextBrush") });
+            Grid.SetColumn(sp, 1);
+            row.Children.Add(ic);
+            row.Children.Add(sp);
+
+            var btn = new Button
+            {
+                Content = row,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Style = (Style)FindResource("FlatButton"),
+                Background = highlight ? (Brush)FindResource("AccentSoftBrush") : Brushes.Transparent,
+                Padding = new Thickness(10, 7, 12, 7),
+                Margin = new Thickness(0, 1, 0, 1)
+            };
+            btn.Click += (_, _) => { HidePowerFlyout(); onClick(); };
+            PowerFlyoutItems.Children.Add(btn);
+        }
+
+        void AddSep() => PowerFlyoutItems.Children.Add(new Border
+        {
+            Height = 1, Margin = new Thickness(6, 5, 6, 5),
+            Background = new SolidColorBrush(Color.FromArgb(0x22, 255, 255, 255))
+        });
+
+        if (winUpdate)
+        {
+            AddItem("\uE895", "Aktualisieren & neu starten", "Windows-Update ist bereit", () => Power("aktualisieren und neu starten", "/r /t 0"), highlight: true);
+            AddItem("\uE895", "Aktualisieren & herunterfahren", "Windows-Update beim Ausschalten installieren", () => Power("aktualisieren und herunterfahren", "/s /t 0"), highlight: true);
+            AddSep();
+        }
+
+        if (cfg.ShowPowerLock) AddItem("\uE72E", "Sperren", "Win+L · Animierter Sperrbildschirm", () => { HideLauncher(); App.Current.Lock(); });
+        if (cfg.ShowPowerSleep) AddItem("\uE708", "Energie sparen", "Standby-Modus", () => { HideLauncher(); WF.Application.SetSuspendState(WF.PowerState.Suspend, false, false); });
+        if (cfg.ShowPowerSignOut) AddItem("\uF3B1", "Abmelden", null, () => Power("abmelden", "/l"));
+        if (cfg.ShowPowerRestart) AddItem("\uE777", "Neu starten", null, () => Power("neu starten", "/r /t 0"));
+        if (cfg.ShowPowerShutdown) AddItem("\uE7E8", "Herunterfahren", null, () => Power("herunterfahren", "/s /t 0"));
+
+        AddSep();
+        AddItem("\uE895", "Windows-Updates prüfen", "Windows Update öffnen", () => { HideLauncher(); Launch.Start("ms-settings:windowsupdate"); });
+    }
+
+    // ---------- 1-Klick Live-Editor direkt im Startmenü ----------
+    static List<string> NormalizeRightOrder(List<string>? order)
+    {
+        var list = new List<string>();
+        if (order != null)
+            foreach (var k in order)
+                if (k is "quick" or "stats" or "notes" && !list.Contains(k)) list.Add(k);
+        foreach (var def in new[] { "quick", "stats", "notes" })
+            if (!list.Contains(def)) list.Add(def);
+        return list;
+    }
+
+    void ApplyRightPanelOrder(LauncherSettings cfg)
+    {
+        var order = NormalizeRightOrder(cfg.RightPanelOrder);
+        var rows = new[] { RightRow0, RightRow1, RightRow2 };
+        for (int i = 0; i < 3; i++)
+        {
+            string key = order[i];
+            Border card = key switch
+            {
+                "quick" => QuickActionsCard,
+                "stats" => SysStatsCard,
+                _ => NotificationsCard
+            };
+            Grid.SetRow(card, i);
+            rows[i].Height = key == "notes" ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
+            card.Margin = i < 2 ? new Thickness(0, 0, 0, 12) : new Thickness(0);
+        }
+    }
+
+    void ToggleEditMode_Click(object sender, RoutedEventArgs e) => SetEditMode(!_editMode);
+
+    void SetEditMode(bool on, bool save = true)
+    {
+        _editMode = on;
+        EditToolbar.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        QuickEditBtns.Visibility = StatsEditBtns.Visibility = NotesEditBtns.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        BtnEditMenuText.Text = on ? "Fertig" : "Bearbeiten";
+        BtnEditMenu.Style = (Style)FindResource(on ? "AccentButton" : "FlatButton");
+        if (on) BuildEditToolbar();
+        if (save && !on) try { Config.Save(); } catch { }
+        RefreshLiveCustomization();
+    }
+
+    void ApplyEditChange(Action mutate)
+    {
+        mutate();
+        try { Config.Save(); } catch { }
+        RefreshLiveCustomization();
+        LoadPinned();
+        LoadQuickPlaces();
+        Filter();
+        if (_editMode) BuildEditToolbar();
+    }
+
+    void WidgetMoveUp_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string key }) MoveRightWidget(key, -1);
+    }
+
+    void WidgetMoveDown_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string key }) MoveRightWidget(key, +1);
+    }
+
+    void MoveRightWidget(string key, int dir)
+    {
+        ApplyEditChange(() =>
+        {
+            var cfg = Config.Current.Launcher;
+            var order = NormalizeRightOrder(cfg.RightPanelOrder);
+            int idx = order.IndexOf(key);
+            int target = idx + dir;
+            if (idx < 0 || target < 0 || target >= order.Count) return;
+            (order[idx], order[target]) = (order[target], order[idx]);
+            cfg.RightPanelOrder = order;
+        });
+    }
+
+    void WidgetHide_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: string key }) return;
+        ApplyEditChange(() =>
+        {
+            var cfg = Config.Current.Launcher;
+            if (key == "quick") cfg.ShowQuickActions = false;
+            else if (key == "stats") cfg.ShowSystemStats = false;
+            else if (key == "notes") cfg.ShowNotifications = false;
+        });
+    }
+
+    void BuildEditToolbar()
+    {
+        EditToolbarContent.Children.Clear();
+        var cfg = Config.Current.Launcher;
+        var flatStyle = (Style)FindResource("FlatButton");
+        var accentStyle = (Style)FindResource("AccentButton");
+
+        Button Chip(string text, bool active, Action onClick)
+        {
+            var b = new Button
+            {
+                Content = text,
+                Style = active ? accentStyle : flatStyle,
+                Padding = new Thickness(9, 4, 9, 4),
+                FontSize = 11.5,
+                Margin = new Thickness(0, 0, 5, 5)
+            };
+            b.Click += (_, _) => onClick();
+            return b;
+        }
+
+        // Zeile 1: Titel + Spalten tauschen + Bild/Video wählen + Fertig
+        var top = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+        top.Children.Add(new TextBlock
+        {
+            Text = "● Startmenü-Editor  (Ziehen = verschieben · Klick = ein/aus)",
+            FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center
+        });
+        var topBtns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        topBtns.Children.Add(Chip("Spalten ⇄", cfg.SwapColumns, () => ApplyEditChange(() => cfg.SwapColumns = !cfg.SwapColumns)));
+        topBtns.Children.Add(Chip("Bild / Video …", !string.IsNullOrWhiteSpace(cfg.BackgroundImage), PickMediaInEditor));
+        topBtns.Children.Add(Chip("Alle Optionen", false, () => { HideLauncher(); App.Current.OpenSettings(page: "startmenu"); }));
+        topBtns.Children.Add(Chip("Fertig ✓", true, () => SetEditMode(false)));
+        top.Children.Add(topBtns);
+        EditToolbarContent.Children.Add(top);
+
+        // Zeile 2: Alle Module / Widgets mit 1 Klick hinzufügen oder entfernen
+        var modWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 4) };
+        modWrap.Children.Add(Chip("Kopfzeile", cfg.ShowHeader, () => ApplyEditChange(() => cfg.ShowHeader = !cfg.ShowHeader)));
+        modWrap.Children.Add(Chip("Uhr", cfg.ShowClock, () => ApplyEditChange(() => cfg.ShowClock = !cfg.ShowClock)));
+        modWrap.Children.Add(Chip("Suche", cfg.ShowSearch, () => ApplyEditChange(() => cfg.ShowSearch = !cfg.ShowSearch)));
+        modWrap.Children.Add(Chip("Orte", cfg.ShowQuickPlaces, () => ApplyEditChange(() => cfg.ShowQuickPlaces = !cfg.ShowQuickPlaces)));
+        modWrap.Children.Add(Chip("Angeheftete", cfg.ShowPinned, () => ApplyEditChange(() => cfg.ShowPinned = !cfg.ShowPinned)));
+        modWrap.Children.Add(Chip("Alle Apps", cfg.ShowAllApps, () => ApplyEditChange(() => cfg.ShowAllApps = !cfg.ShowAllApps)));
+        modWrap.Children.Add(Chip("Rechte Spalte", cfg.ShowRightPanel, () => ApplyEditChange(() => cfg.ShowRightPanel = !cfg.ShowRightPanel)));
+        modWrap.Children.Add(Chip("Schnellzugriff", cfg.ShowQuickActions, () => ApplyEditChange(() => { cfg.ShowQuickActions = !cfg.ShowQuickActions; if (cfg.ShowQuickActions) cfg.ShowRightPanel = true; })));
+        modWrap.Children.Add(Chip("CPU / RAM", cfg.ShowSystemStats, () => ApplyEditChange(() => { cfg.ShowSystemStats = !cfg.ShowSystemStats; if (cfg.ShowSystemStats) cfg.ShowRightPanel = true; })));
+        modWrap.Children.Add(Chip("Mitteilungen", cfg.ShowNotifications, () => ApplyEditChange(() => { cfg.ShowNotifications = !cfg.ShowNotifications; if (cfg.ShowNotifications) cfg.ShowRightPanel = true; })));
+        modWrap.Children.Add(Chip("Profil", cfg.ShowUserProfile, () => ApplyEditChange(() => cfg.ShowUserProfile = !cfg.ShowUserProfile)));
+        EditToolbarContent.Children.Add(modWrap);
+
+        // Zeile 3: Stil, Look-Presets & Live-Transparenz
+        var styleWrap = new WrapPanel();
+        foreach (var (modeKey, label) in new[] { ("windows", "Win-Größe"), ("fullscreen", "Vollbild"), ("center", "Mitte"), ("left", "Links"), ("sidebar", "Sidebar"), ("spotlight", "Spotlight") })
+            styleWrap.Children.Add(Chip(label, string.Equals(cfg.LayoutMode, modeKey, StringComparison.OrdinalIgnoreCase), () => ApplyEditChange(() => cfg.LayoutMode = modeKey)));
+
+        styleWrap.Children.Add(Chip("Voller Fokus", cfg.BackgroundOpacity <= 0.01 && cfg.CardOpacity <= 0.01, () => ApplyEditChange(() =>
+        {
+            cfg.BackdropMode = "image"; cfg.BackgroundOpacity = 0; cfg.BackgroundImageOpacity = 1; cfg.BackgroundScrimOpacity = 0;
+            cfg.CardOpacity = 0; cfg.CardBorderOpacity = 0; cfg.SearchOpacity = 0.08;
+            cfg.ShowAccentGlow = false; cfg.OuterBorderVisible = false; cfg.TextShadowEnabled = true;
+        })));
+        styleWrap.Children.Add(Chip("Glas", cfg.BackgroundOpacity is > 0.01 and <= 0.25, () => ApplyEditChange(() =>
+        {
+            cfg.BackgroundOpacity = 0.08; cfg.BackgroundScrimOpacity = 0.18; cfg.CardOpacity = 0.08;
+            cfg.CardBorderOpacity = 0.14; cfg.SearchOpacity = 0.14; cfg.OuterBorderVisible = true; cfg.TextShadowEnabled = true;
+        })));
+        styleWrap.Children.Add(Chip("Acryl", cfg.BackgroundOpacity > 0.25 && cfg.BackdropMode == "acrylic", () => ApplyEditChange(() =>
+        {
+            cfg.BackdropMode = "acrylic"; cfg.BackgroundOpacity = 0.80; cfg.BackgroundScrimOpacity = 0.38;
+            cfg.CardOpacity = 0.09; cfg.CardBorderOpacity = 0.12; cfg.OuterBorderVisible = true;
+        })));
+        styleWrap.Children.Add(Chip("Schatten", cfg.TextShadowEnabled, () => ApplyEditChange(() => cfg.TextShadowEnabled = !cfg.TextShadowEnabled)));
+        styleWrap.Children.Add(Chip("Rahmen", cfg.OuterBorderVisible, () => ApplyEditChange(() => cfg.OuterBorderVisible = !cfg.OuterBorderVisible)));
+        styleWrap.Children.Add(Chip("Glow", cfg.ShowAccentGlow, () => ApplyEditChange(() => cfg.ShowAccentGlow = !cfg.ShowAccentGlow)));
+        EditToolbarContent.Children.Add(styleWrap);
+
+        // Zeile 4: Kompakte Live-Slider für Farbe, Karten & Abdunklung
+        var sliders = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
+        void AddMiniSlider(string name, double min, double max, double cur, Action<double> set)
+        {
+            var sp = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 12, 2), VerticalAlignment = VerticalAlignment.Center };
+            var lbl = new TextBlock { Text = $"{name}: {(cur <= 0.005 ? "Aus" : $"{cur * 100:0}%")}", FontSize = 11, Foreground = Brushes.White, Width = 86, VerticalAlignment = VerticalAlignment.Center };
+            var sl = new Slider { Minimum = min, Maximum = max, Value = Math.Clamp(cur, min, max), Width = 84, VerticalAlignment = VerticalAlignment.Center, SmallChange = 0.02, LargeChange = 0.1 };
+            sl.ValueChanged += (_, ev) =>
+            {
+                double v = Math.Round(ev.NewValue, 2);
+                lbl.Text = $"{name}: {(v <= 0.005 ? "Aus" : $"{v * 100:0}%")}";
+                set(v);
+                RefreshLiveCustomization();
+            };
+            sl.PreviewMouseLeftButtonUp += (_, _) => { try { Config.Save(); } catch { } };
+            sp.Children.Add(lbl);
+            sp.Children.Add(sl);
+            sliders.Children.Add(sp);
+        }
+        AddMiniSlider("Farbe", 0, 1, cfg.BackgroundOpacity, v => cfg.BackgroundOpacity = v);
+        AddMiniSlider("Karten", 0, 0.85, cfg.CardOpacity, v => { cfg.CardOpacity = v; cfg.CardBorderOpacity = v <= 0.01 ? 0 : Math.Min(0.4, v + 0.05); });
+        AddMiniSlider("Schleier", 0, 0.85, cfg.BackgroundScrimOpacity, v => cfg.BackgroundScrimOpacity = v);
+        EditToolbarContent.Children.Add(sliders);
+    }
+
+    void PickMediaInEditor()
+    {
+        _suppressDeactivateClose = true;
+        try
+        {
+            var d = new Microsoft.Win32.OpenFileDialog
+            {
+                Filter = "Bilder & Videos|*.mp4;*.m4v;*.wmv;*.mov;*.avi;*.mkv;*.webm;*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.jfif|Alle Dateien|*.*"
+            };
+            if (d.ShowDialog(this) == true)
+            {
+                string imported;
+                try { imported = WallpaperEngine.Import(d.FileName); }
+                catch { imported = d.FileName; }
+                ApplyEditChange(() =>
+                {
+                    Config.Current.Launcher.BackgroundImage = imported;
+                    Config.Current.Launcher.BackdropMode = "image";
+                });
+            }
+        }
+        finally
+        {
+            _openingGuardUntil = Environment.TickCount64 + 350;
+            _suppressDeactivateClose = false;
+            Native.ForceForeground(this);
+        }
     }
 
     void Power(string what, string args)

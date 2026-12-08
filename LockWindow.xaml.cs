@@ -19,7 +19,7 @@ public partial class LockWindow : Window
     readonly DispatcherTimer _clock = new();
     readonly DispatcherTimer _backToClock = new() { Interval = TimeSpan.FromSeconds(30) };
     readonly DispatcherTimer _cooldownTimer = new() { Interval = TimeSpan.FromSeconds(1) };
-    readonly DispatcherTimer _videoWatchdog = new() { Interval = TimeSpan.FromMilliseconds(1300) };
+    readonly DispatcherTimer _videoWatchdog = new() { Interval = TimeSpan.FromMilliseconds(950) };
     bool _pinVisible, _allowClose, _busy;
     readonly bool _previewMode;
     readonly bool _hasVideo;

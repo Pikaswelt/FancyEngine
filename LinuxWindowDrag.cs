@@ -188,7 +188,10 @@ public static class LinuxWindowDragEngine
         {
             if (_hwnd == root && _mode != DragMode.None)
             {
-                ApplyDragTranslucency(root);
+                if (_mode == DragMode.Move && Config.Current.WobblyWindowsEnabled)
+                    WobblyWindowEngine.BeginExternalDrag(root);
+                else
+                    ApplyDragTranslucency(root);
                 EnsureRendering();
             }
         });
@@ -282,6 +285,7 @@ public static class LinuxWindowDragEngine
         if (restoreOnly)
         {
             RestoreDragTranslucency();
+            WobblyWindowEngine.EndExternalDrag();
             StopRendering();
         }
         else
@@ -289,6 +293,7 @@ public static class LinuxWindowDragEngine
             Application.Current?.Dispatcher.BeginInvoke(() =>
             {
                 RestoreDragTranslucency();
+                WobblyWindowEngine.EndExternalDrag();
                 StopRendering();
             });
         }

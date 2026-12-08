@@ -301,8 +301,7 @@ internal sealed class WebVideoBackdropWindow : Window
                 Native.SetDwmAttributeInt(hwnd, DWMWA_CLOAK, 1);
                 SetWindowPos(hwnd, IntPtr.Zero, -32000, -32000, 10, 10, SWP_NOACTIVATE | SWP_HIDEWINDOW);
             }
-            else
-                Hide();
+            if (IsVisible) Hide();
         }
         catch { }
     }
@@ -341,9 +340,29 @@ internal sealed class WebVideoBackdropWindow : Window
     public void SyncToRect(int x, int y, int w, int h, IntPtr insertAfterHwnd, int cornerRadiusPx = 0, bool show = true)
     {
         if (_closed || w <= 0 || h <= 0) return;
+
+        // WPF-Größe & Sichtbarkeit mit aktualisieren, damit WebView2 Controller.Bounds & IsVisible wirklich 100 % auf Vollbild stehen!
+        if (show)
+        {
+            var dpi = VisualTreeHelper.GetDpi(this);
+            double dx = Math.Max(0.5, dpi.DpiScaleX);
+            double dy = Math.Max(0.5, dpi.DpiScaleY);
+            Left = x / dx;
+            Top = y / dy;
+            Width = w / dx;
+            Height = h / dy;
+            if (!IsVisible)
+            {
+                ShowActivated = false;
+                Show();
+            }
+            UpdateLayout();
+        }
+
         var hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd == IntPtr.Zero)
         {
+            ShowActivated = false;
             Show();
             hwnd = new WindowInteropHelper(this).Handle;
         }

@@ -943,3 +943,100 @@ public static class WindowsLockScreen
         return targetPath;
     }
 }
+
+/// <summary>
+/// Steuert HKCU\...\Policies\System\DisableLockWorkstation, damit Win+L direkt von FancyEngine abgefangen wird
+/// und den animierten 60-FPS-Video-Sperrbildschirm öffnet statt dem statischen Windows-Bildschirm.
+/// Beim Deaktivieren oder Beenden von FancyEngine wird der Schlüssel automatisch sauber entfernt.
+/// </summary>
+public static class WinLockPolicy
+{
+    const string SubKey = @"Software\Microsoft\Windows\CurrentVersion\Policies\System";
+    const string ValueName = "DisableLockWorkstation";
+
+    public static bool IsEnabled
+    {
+        get
+        {
+            try
+            {
+                using var k = Registry.CurrentUser.OpenSubKey(SubKey, false);
+                return k?.GetValue(ValueName) is int v && v == 1;
+            }
+            catch { return false; }
+        }
+    }
+
+    public static bool SetEnabled(bool enable, bool allowElevate = false)
+    {
+        try
+        {
+            if (enable)
+            {
+                using var k = Registry.CurrentUser.CreateSubKey(SubKey, writable: true);
+                k?.SetValue(ValueName, 1, RegistryValueKind.DWord);
+                return IsEnabled;
+            }
+            else
+            {
+                using var k = Registry.CurrentUser.OpenSubKey(SubKey, writable: true);
+                k?.DeleteValue(ValueName, throwOnMissingValue: false);
+                return !IsEnabled;
+            }
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            if (!allowElevate) return false;
+            return RunElevatedReg(enable);
+        }
+        catch (Exception ex)
+        {
+            Config.Log(ex);
+            return false;
+        }
+    }
+
+    public static void Restore()
+    {
+        if (IsEnabled) SetEnabled(false, allowElevate: false);
+    }
+
+    static bool RunElevatedReg(bool enable)
+    {
+        try
+        {
+            string args = enable
+                ? $@"add ""HKCU\{SubKey}"" /v {ValueName} /t REG_DWORD /d 1 /f"
+                : $@"delete ""HKCU\{SubKey}"" /v {ValueName} /f";
+            var psi = new ProcessStartInfo("reg.exe", args)
+            {
+                UseShellExecute = true,
+                Verb = "runas",
+                WindowStyle = ProcessWindowStyle.Hidden,
+                CreateNoWindow = true
+            };
+            using var p = Process.Start(psi);
+            p?.WaitForExit(8000);
+            return enable ? IsEnabled : !IsEnabled;
+        }
+        catch { return false; }
+    }
+
+    /// <summary>Prüft, ob ein Windows-Update auf einen Neustart / das Herunterfahren wartet.</summary>
+    public static bool IsWindowsUpdatePending()
+    {
+        try
+        {
+            using var wu = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired");
+            if (wu != null) return true;
+        }
+        catch { }
+        try
+        {
+            using var cbs = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending");
+            if (cbs != null) return true;
+        }
+        catch { }
+        return false;
+    }
+}
