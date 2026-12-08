@@ -293,6 +293,8 @@ public sealed class ShellSettings
     public bool TitlebarEnabled { get; set; } = true;
     public string TitlebarColor { get; set; } = "#17171D";
     public bool TitlebarAccentBorder { get; set; } = true;
+    /// <summary>Synchronisiert die gewählte Titelleistenfarbe auch mit dem Windows-DWM-Akzent, damit Browser- &amp; Explorer-Tab-Leisten die Farbe übernehmen.</summary>
+    public bool TitlebarSyncWindowsAccent { get; set; } = true;
     public Dictionary<string, TaskbarAppearance> TaskbarStates { get; set; } = TaskbarAppearance.Defaults();
 
     // Fenster-Intro-Swipe (Einblend-Animation beim Öffnen & Wiederherstellen)
@@ -358,8 +360,8 @@ public sealed class ShellSettings
     public string? PinSalt { get; set; }
     public int PinLength { get; set; }
 
-    // Fest im Desktop verankern (Widgets werden Teil des Windows-Desktops statt eigener Fenster)
-    public bool EmbedInDesktop { get; set; }
+    // Fest im Desktop verankern (Standard: An – ersetzt den normalen Windows-Homescreen)
+    public bool EmbedInDesktop { get; set; } = true;
 
     // Eigene Benachrichtigungen statt der Windows-Banner
     public bool NotificationsEnabled { get; set; } = true;
@@ -464,7 +466,7 @@ public sealed class ShellSettings
 
 public static class Config
 {
-    public const int CurrentVersion = 3;
+    public const int CurrentVersion = 4;
 
     public static string Dir { get; } = DetermineConfigDir();
 
@@ -542,6 +544,8 @@ public static class Config
             if (Current.Accent == "#7C5CFF") Current.Accent = "#38C6F4";
             // 0.3: Einbetten in Explorer bremst den ganzen Desktop aus -> standardmäßig aus
             if (Current.Version < 3) Current.EmbedInDesktop = false;
+            // 0.6.16: Fest im Windows-Desktop verankern ist ab jetzt Standard für alle (ersetzt den Standard-Homescreen)
+            if (Current.Version < 4) Current.EmbedInDesktop = true;
             Current.Version = CurrentVersion;
             try { Save(); } catch { }
         }

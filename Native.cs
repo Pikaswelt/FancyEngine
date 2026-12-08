@@ -11,7 +11,7 @@ internal static class Native
     // ---------- Fenster ----------
     public static readonly IntPtr HWND_TOPMOST = new(-1);
     public static readonly IntPtr HWND_BOTTOM = new(1);
-    public const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOZORDER = 0x4, SWP_NOACTIVATE = 0x10, SWP_NOOWNERZORDER = 0x200, SWP_NOSENDCHANGING = 0x0400, SWP_ASYNCWINDOWPOS = 0x4000;
+    public const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOZORDER = 0x4, SWP_NOACTIVATE = 0x10, SWP_FRAMECHANGED = 0x0020, SWP_NOOWNERZORDER = 0x200, SWP_NOSENDCHANGING = 0x0400, SWP_ASYNCWINDOWPOS = 0x4000;
     public const int GWL_EXSTYLE = -20, GWL_STYLE = -16;
     public const int WS_EX_TOOLWINDOW = 0x80, WS_EX_NOACTIVATE = 0x08000000, WS_EX_LAYERED = 0x80000, WS_EX_TRANSPARENT = 0x20, WS_EX_TOPMOST = 0x08, WS_EX_APPWINDOW = 0x00040000;
     public const int WS_CHILD = 0x40000000, WS_POPUP = unchecked((int)0x80000000);
@@ -316,9 +316,9 @@ internal static class Native
     public struct WinCompAttrData { public int Attribute; public IntPtr Data; public int SizeOfData; }
     [DllImport("user32.dll")] public static extern int SetWindowCompositionAttribute(IntPtr hWnd, ref WinCompAttrData data);
 
-    public static void SetAccent(IntPtr hwnd, int state, uint abgr)
+    public static void SetAccent(IntPtr hwnd, int state, uint abgr, int flags = 2)
     {
-        var policy = new AccentPolicy { AccentState = state, AccentFlags = 2, GradientColor = abgr };
+        var policy = new AccentPolicy { AccentState = state, AccentFlags = flags, GradientColor = abgr };
         int size = Marshal.SizeOf<AccentPolicy>();
         IntPtr p = Marshal.AllocHGlobal(size);
         try
@@ -329,6 +329,9 @@ internal static class Native
         }
         finally { Marshal.FreeHGlobal(p); }
     }
+
+    public static void SetDwmAttributeInt(IntPtr hwnd, int attr, int value) =>
+        DwmSetWindowAttribute(hwnd, attr, ref value, sizeof(int));
 
     // ---------- Sonstiges ----------
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]

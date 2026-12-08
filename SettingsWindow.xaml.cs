@@ -465,8 +465,8 @@ public partial class SettingsWindow : Window
                 Toggle(Config.Current.TaskbarCompletelyHidden, v => { Config.Current.TaskbarCompletelyHidden = v; RefreshPage("desktop"); }), "\uE711"),
             Row("Taskleiste automatisch ausblenden", "Aus = die untere Leiste bleibt immer sichtbar · Ein = klappt auf dem Desktop animiert weg und fährt am unteren Rand wieder hoch",
                 Toggle(Config.Current.TaskbarHideOnDesktop, v => Config.Current.TaskbarHideOnDesktop = v), "\uE73F"),
-            Row("Fest im Desktop verankern (WorkerW / Progman)",
-                $"Verankert Video-, Web- & Szenen-Wallpaper direkt unter den Desktop-Symbolen – funktioniert auf Windows 10, Windows 11 21H2–24H2+ & Multi-Monitor. Status: {DesktopLayer.EmbedStatusText}",
+            Row("Fest im Windows-Desktop verankern (Standard)",
+                $"Ersetzt den Standard-Homescreen: verankert Video-, Web- & Szenen-Wallpaper sowie Widgets direkt im Windows-Desktop (Windows 10/11 & Multi-Monitor). Status: {DesktopLayer.EmbedStatusText}",
                 Toggle(Config.Current.EmbedInDesktop, v => { Config.Current.EmbedInDesktop = v; RefreshPage("desktop"); }), "")));
 
         p.Children.Add(Card(
@@ -2903,24 +2903,65 @@ public partial class SettingsWindow : Window
 
     FrameworkElement TaskbarPage()
     {
-        var p = Page("Taskleiste", "Durchsichtige, unscharfe oder Acryl-Taskleiste – je nach Situation anders. Übernommen aus deiner TranslucentTB-Einstellung.");
+        var p = Page("Taskleiste", "Transparente, unscharfe oder Acryl-Taskleiste direkt in FancyEngine eingebaut – ersetzt TranslucentTB ohne Zusatz-App.");
         var s = Config.Current;
 
-        var import = Btn("TranslucentTB-Einstellung laden", () =>
+        var deskAccent = s.TaskbarStates.TryGetValue("desktop", out var da) ? da.Accent : "clear";
+        string quickCurrent = !s.TaskbarEnabled ? "normal" : deskAccent;
+        var quickButtons = new WrapPanel { Margin = new Thickness(0, 6, 0, 4) };
+        void AddQuickTaskbar(string key, string label)
         {
-            var backup = System.IO.Path.Combine(Config.Dir, "Backup", "translucenttb-settings.json");
-            if (System.IO.File.Exists(backup) && TaskbarEngine.ImportTranslucentTB(backup)) { Changed(); RefreshPage("taskbar"); }
-        });
-        import.IsEnabled = System.IO.File.Exists(System.IO.Path.Combine(Config.Dir, "Backup", "translucenttb-settings.json"));
-        p.Children.Add(Card(
+            var b = Btn(label, () =>
+            {
+                TaskbarEngine.ApplyQuickPreset(key);
+                Changed();
+                RefreshPage("taskbar");
+            }, accent: string.Equals(quickCurrent, key, StringComparison.OrdinalIgnoreCase));
+            b.Margin = new Thickness(0, 0, 8, 6);
+            quickButtons.Children.Add(b);
+        }
+        AddQuickTaskbar("clear", "Transparent (Klar)");
+        AddQuickTaskbar("blur", "Unscharf (Blur)");
+        AddQuickTaskbar("acrylic", "Acryl (Glas)");
+        AddQuickTaskbar("normal", "Windows-Normal");
+
+        var topRows = new List<UIElement>
+        {
+            Row("Transparente Taskleiste (1-Klick-Stil)",
+                "Aktiviert sofort eine durchsichtige, unscharfe oder Acryl-Taskleiste auf allen Monitoren (ersetzt TranslucentTB)",
+                null, "", quickButtons),
+            Row("Transparente Taskleiste aktiv", "Ein = FancyEngine steuert die Taskleisten-Transparenz · Aus = normales Windows-Aussehen",
+                Toggle(s.TaskbarEnabled, v => { s.TaskbarEnabled = v; RefreshPage("taskbar"); }), "\uE790"),
             Row("Taskleiste komplett ausblenden",
                 "Blendet die Windows-Taskleiste dauerhaft komplett aus – sie erscheint auch am unteren Rand nicht mehr (beim Beenden oder Deaktivieren sofort wieder da).",
                 Toggle(s.TaskbarCompletelyHidden, v => { s.TaskbarCompletelyHidden = v; RefreshPage("taskbar"); }), "\uE711"),
             Row("Taskleiste auf dem Desktop automatisch ausblenden",
                 "Aus = die Leiste bleibt immer sichtbar · Ein = klappt auf dem leeren Desktop animiert weg und fährt am unteren Rand wieder hoch.",
                 Toggle(s.TaskbarHideOnDesktop, v => s.TaskbarHideOnDesktop = v), "\uE73F"),
-            Row("Taskleiste anpassen", "Aus = normales Windows-Aussehen", Toggle(s.TaskbarEnabled, v => s.TaskbarEnabled = v), ""),
-            Row("Gesicherte Einstellung", "Deine alte TranslucentTB-Konfiguration erneut übernehmen", import, "")));
+        };
+
+        if (TaskbarEngine.IsTranslucentTbRunning())
+        {
+            topRows.Add(Row("TranslucentTB erkannt",
+                "TranslucentTB läuft aktuell noch im Hintergrund und kann sich mit FancyEngine überschneiden. Beende es hier und deinstalliere es bei Bedarf.",
+                Btn("TranslucentTB beenden", () =>
+                {
+                    TaskbarEngine.StopTranslucentTb();
+                    TaskbarEngine.Apply();
+                    RefreshPage("taskbar");
+                }, accent: true), "\uE7BA"));
+        }
+
+        var backupPath = System.IO.Path.Combine(Config.Dir, "Backup", "translucenttb-settings.json");
+        if (System.IO.File.Exists(backupPath))
+        {
+            topRows.Add(Row("Gesicherte TranslucentTB-Einstellung", "Deine alte TranslucentTB-Konfiguration übernehmen",
+                Btn("Einstellung laden", () =>
+                {
+                    if (TaskbarEngine.ImportTranslucentTB(backupPath)) { Changed(); RefreshPage("taskbar"); }
+                }), ""));
+        }
+        p.Children.Add(Card(topRows.ToArray()));
 
         string[] accents = ["normal", "opaque", "clear", "blur", "acrylic"];
         string[] labels = ["Normal", "Deckend", "Klar", "Unscharf", "Acryl"];
@@ -3145,12 +3186,29 @@ public partial class SettingsWindow : Window
                 SliderBox(0.10, 0.75, s.AppBackdropOpacity, v => $"{v * 100:0} %", v => { s.AppBackdropOpacity = v; ApplyAppBackdrop(); }))));
 
         var barColor = Input(s.TitlebarColor, v => { if (Theme.TryParse(v, out _)) s.TitlebarColor = v.Trim(); }, 140);
+        string[] barSwatches = ["#17171D", "#000000", "#1E1633", "#111C24", "#38C6F4", "#0A84FF", "#7C5CFF", "#BF5AF2", "#FF375F", "#FF7A45", "#30D158"];
+        var barSwatchPanel = new WrapPanel { Margin = new Thickness(0, 4, 0, 10) };
+        foreach (var bc in barSwatches)
+        {
+            Theme.TryParse(bc, out var bcol);
+            bool bsel = string.Equals(bc, s.TitlebarColor, StringComparison.OrdinalIgnoreCase);
+            var dot = new Grid { Width = 34, Height = 34, Margin = new Thickness(0, 0, 8, 8), Cursor = Cursors.Hand, ToolTip = bc };
+            dot.Children.Add(new Ellipse { Stroke = bsel ? Brushes.White : new SolidColorBrush(Color.FromArgb(0x33, 255, 255, 255)), StrokeThickness = bsel ? 2 : 1 });
+            dot.Children.Add(new Ellipse { Margin = new Thickness(4), Fill = new SolidColorBrush(bcol) });
+            var capturedBc = bc;
+            dot.MouseLeftButtonUp += (_, _) => { s.TitlebarColor = capturedBc; Changed(); RefreshPage("look"); };
+            barSwatchPanel.Children.Add(dot);
+        }
         p.Children.Add(Card(
-            Row("Titelleisten einfärben", "Alle Programmfenster bekommen eine dunkle Leiste im FancyEngine-Look statt der Windows-Farbe", Toggle(s.TitlebarEnabled, v => s.TitlebarEnabled = v), ""),
-            Row("Leistenfarbe", null, Segmented(
-                [("#17171D", "Nacht"), ("#000000", "Schwarz"), ("#1A1726", "Violett"), ("#111C24", "Blaugrau")],
-                s.TitlebarColor.ToUpperInvariant(), v => s.TitlebarColor = v, "look")),
-            Row("Eigene Leistenfarbe", "Hex-Wert, z. B. #17171D", barColor),
+            Row("Titelleisten & Tab-Leisten einfärben",
+                "Färbt die obere Leiste aller Programmfenster sowie Browser- und Explorer-Tab-Leisten in deiner Wunschfarbe ein",
+                Toggle(s.TitlebarEnabled, v => s.TitlebarEnabled = v), ""),
+            barSwatchPanel,
+            Row("Eigene Leistenfarbe", "Hex-Wert, z. B. #7C5CFF, #38C6F4 oder #17171D",
+                Buttons(barColor, Btn("Akzentfarbe", () => { s.TitlebarColor = s.Accent; Changed(); RefreshPage("look"); }))),
+            Row("Auch Tab-Leisten färben (Chrome, Edge, Explorer …)",
+                "Übernimmt die Farbe zusätzlich in den Windows-Titelleisten-Akzent, damit Browser- und Explorer-Tabs oben mitgefärbt werden (wird beim Beenden zurückgesetzt)",
+                Toggle(s.TitlebarSyncWindowsAccent, v => s.TitlebarSyncWindowsAccent = v)),
             Row("Akzent-Rand am aktiven Fenster", "Dünner Rand in deiner Akzentfarbe – inaktive Fenster werden gedimmt", Toggle(s.TitlebarAccentBorder, v => s.TitlebarAccentBorder = v))));
 
         // ---- Fenster-Intro-Swipe (Einblend-Animation) ----
@@ -3511,7 +3569,7 @@ public partial class SettingsWindow : Window
         {
             var d = new OpenFileDialog
             {
-                Filter = "Videos & Bilder|*.mp4;*.m4v;*.wmv;*.mov;*.avi;*.mkv;*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.jfif|Alle Dateien|*.*"
+                Filter = "Videos & Bilder|*.mp4;*.m4v;*.wmv;*.mov;*.avi;*.mkv;*.webm;*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.jfif|Videos|*.mp4;*.m4v;*.wmv;*.mov;*.avi;*.mkv;*.webm|Bilder|*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.jfif|Alle Dateien|*.*"
             };
             if (d.ShowDialog(this) != true) return;
             try { UseLockMedia(WallpaperEngine.Import(d.FileName)); }
@@ -3550,15 +3608,15 @@ public partial class SettingsWindow : Window
 
         // ---- Verhalten & Vorschau ----
         p.Children.Add(Section("Verhalten"));
-        var lockNowBtn = Btn("Jetzt sperren", () => { SaveNow(); App.Current.Lock(); });
-        lockNowBtn.IsEnabled = Config.HasPin;
+        var lockNowBtn = Btn("Jetzt sperren (Live-Video)", () => { SaveNow(); App.Current.Lock(); }, accent: true);
         p.Children.Add(Card(
-            Row("Beim Start sperren", null, Toggle(s.LockOnStart, v => s.LockOnStart = v), ""),
+            Row("Beim Start sperren", "Startet beim PC-Start den animierten FancyEngine-Sperrbildschirm (mit PIN)", Toggle(s.LockOnStart, v => s.LockOnStart = v), ""),
             Row("Nach dem Standby sperren", null, Toggle(s.LockOnResume, v => s.LockOnResume = v), ""),
             Row("Automatisch sperren", "Nach Inaktivität – nicht, während ein Spiel oder Video im Vollbild läuft",
                 SliderBox(0, 60, s.AutoLockMinutes, v => v < 1 ? "aus" : $"{v:0} min", v => s.AutoLockMinutes = (int)v, snap: 1), ""),
-            Row("Ausprobieren", "Vorschau funktioniert auch ohne PIN (Klick oder Esc zum Schließen)",
-                Buttons(Btn("Vorschau", () => { SaveNow(); App.Current.PreviewLockScreen(); }, accent: true), lockNowBtn), "")));
+            Row("Animierten Video-Sperrbildschirm testen",
+                "Funktioniert ab sofort auch ohne PIN (Strg+Alt+L oder Startmenü → Sperren). Hinweis: Auf dem nativen Windows-Sperrbildschirm (Win+L) erlaubt Windows technisch nur Standbilder.",
+                Buttons(lockNowBtn, Btn("Vorschau", () => { SaveNow(); App.Current.PreviewLockScreen(); })), "")));
         return p;
     }
 

@@ -43,20 +43,25 @@ public partial class LockWindow : Window
         if (mediaPath != null && WallpaperEngine.IsVideo(mediaPath))
         {
             _hasVideo = true;
-            WallpaperSharp.Source = WallpaperProvider.GetSharp(screen.Width); // Standbild bis das erste Videobild da ist
+            WallpaperSharp.Source = WallpaperProvider.GetSharp(screen.Width) ?? IconLoader.Thumbnail(mediaPath, 1920);
             _videoBlur = new System.Windows.Media.Effects.BlurEffect
             {
                 Radius = 0,
                 KernelType = System.Windows.Media.Effects.KernelType.Gaussian,
                 RenderingBias = System.Windows.Media.Effects.RenderingBias.Performance
             };
-            WallpaperVideo.Effect = _videoBlur;
             WallpaperVideo.IsMuted = Config.Current.LockVideoMuted;
-            WallpaperVideo.Source = new Uri(mediaPath);
+            WallpaperVideo.Source = new Uri(System.IO.Path.GetFullPath(mediaPath), UriKind.Absolute);
             WallpaperVideo.Visibility = Visibility.Visible;
-            WallpaperVideo.MediaEnded += (_, _) => { WallpaperVideo.Position = TimeSpan.Zero; WallpaperVideo.Play(); };
+            WallpaperVideo.MediaOpened += (_, _) =>
+            {
+                try { WallpaperVideo.Play(); } catch { }
+            };
+            WallpaperVideo.MediaEnded += (_, _) =>
+            {
+                try { WallpaperVideo.Position = TimeSpan.Zero; WallpaperVideo.Play(); } catch { }
+            };
             WallpaperVideo.MediaFailed += (_, e) => Config.Log(e.ErrorException);
-            WallpaperVideo.Play();
         }
         else
         {
@@ -99,6 +104,10 @@ public partial class LockWindow : Window
         Loaded += (_, _) =>
         {
             Native.PlaceOn(this, screen);
+            if (_hasVideo)
+            {
+                try { WallpaperVideo.Play(); } catch (Exception ex) { Config.Log(ex); }
+            }
             Root.BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(400)));
             Zoom(1.0, 1100);
             Keyboard.Focus(this);
@@ -123,6 +132,7 @@ public partial class LockWindow : Window
         MouseDown += (_, _) =>
         {
             if (_previewMode) PreviewClose();
+            else if (!Config.HasPin) UnlockWithoutPin();
             else ShowPin();
         };
     }
@@ -164,11 +174,33 @@ public partial class LockWindow : Window
     {
         var d = TimeSpan.FromMilliseconds(soft ? 350 : 450);
         if (_hasVideo && _videoBlur != null)
-            _videoBlur.BeginAnimation(System.Windows.Media.Effects.BlurEffect.RadiusProperty, new DoubleAnimation(soft ? 42 : 0, d));
+        {
+            if (soft)
+            {
+                WallpaperVideo.Effect = _videoBlur;
+                _videoBlur.BeginAnimation(System.Windows.Media.Effects.BlurEffect.RadiusProperty, new DoubleAnimation(42, d));
+            }
+            else
+            {
+                var clear = new DoubleAnimation(0, d);
+                clear.Completed += (_, _) => { if (!_pinVisible) WallpaperVideo.Effect = null; };
+                _videoBlur.BeginAnimation(System.Windows.Media.Effects.BlurEffect.RadiusProperty, clear);
+            }
+        }
         else if (WallpaperSharp.Source != null)
             WallpaperBlur.BeginAnimation(OpacityProperty, new DoubleAnimation(soft ? 1 : 0, d));
         Dim.BeginAnimation(OpacityProperty, new DoubleAnimation(soft ? 0.36 : 0, d));
         Zoom(soft ? 1.04 : 1.0, soft ? 500 : 600);
+    }
+
+    void UnlockWithoutPin()
+    {
+        if (_allowClose) return;
+        _allowClose = true;
+        _backToClock.Stop();
+        var fade = new DoubleAnimation(0, TimeSpan.FromMilliseconds(160)) { EasingFunction = new CubicEase() };
+        fade.Completed += (_, _) => { Unlocked?.Invoke(); Close(); };
+        Root.BeginAnimation(OpacityProperty, fade);
     }
 
     void Zoom(double to, int ms)
@@ -201,6 +233,11 @@ public partial class LockWindow : Window
         if (_previewMode)
         {
             PreviewClose();
+            return;
+        }
+        if (!Config.HasPin)
+        {
+            UnlockWithoutPin();
             return;
         }
         int digit = e.Key switch

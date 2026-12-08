@@ -373,7 +373,7 @@ public partial class App : Application
     // ---------- Sperren ----------
     public void Lock()
     {
-        if (_lock != null || _booting || !Config.HasPin) return;
+        if (_lock != null || _booting) return;
         _launcher?.HideLauncher();
         SetEditMode(false);
 

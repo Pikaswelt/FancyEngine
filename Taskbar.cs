@@ -17,14 +17,68 @@ namespace FancyEngine;
 /// </summary>
 public static class TaskbarEngine
 {
-    // Windows 10 setzt den Effekt ständig zurück -> oft nachsetzen. Windows 11 malt die Leiste selbst (XAML),
-    // dort reicht ein ruhiger Takt – spart Weckrufe ohne sichtbaren Unterschied.
+    // Kompakter Takt hält den Transparenz-/Blur-/Acryl-Effekt stabil, wenn Explorer die Leiste neu zeichnet.
     static readonly DispatcherTimer Timer = new(DispatcherPriority.Background)
     {
-        Interval = TimeSpan.FromMilliseconds(Environment.OSVersion.Version.Build >= 22000 ? 1000 : 100)
+        Interval = TimeSpan.FromMilliseconds(Environment.OSVersion.Version.Build >= 22000 ? 220 : 100)
     };
+    const int DWMWA_BORDER_COLOR = 34;
+    const int DWMWA_SYSTEMBACKDROP_TYPE = 38;
+    const int DWMSBT_AUTO = 0;
+    const int DWMSBT_NONE = 1;
+    const int DWMWA_COLOR_NONE = unchecked((int)0xFFFFFFFE);
+    const int DWMWA_COLOR_DEFAULT = unchecked((int)0xFFFFFFFF);
+    static readonly bool IsWin11 = Environment.OSVersion.Version.Build >= 22000;
     static bool _running;
     static readonly Dictionary<IntPtr, string> CurrentState = new();
+
+    /// <summary>1-Klick-Preset für die gesamte Taskleiste (wie TranslucentTB): "clear", "blur", "acrylic", "normal".</summary>
+    public static void ApplyQuickPreset(string mode)
+    {
+        var s = Config.Current;
+        if (mode == "normal")
+        {
+            s.TaskbarEnabled = false;
+            return;
+        }
+
+        s.TaskbarEnabled = true;
+        s.TaskbarCompletelyHidden = false;
+        string color = mode switch
+        {
+            "acrylic" => "#5512121A",
+            "blur" => "#22101018",
+            _ => "#00000000"
+        };
+        foreach (var (key, _, _) in TaskbarAppearance.States)
+        {
+            var a = s.TaskbarStates.TryGetValue(key, out var existing) ? existing : s.TaskbarStates[key] = new TaskbarAppearance();
+            a.Accent = mode;
+            a.Color = color;
+            a.Enabled = key is "desktop" or "visible" or "maximized";
+        }
+    }
+
+    public static bool IsTranslucentTbRunning()
+    {
+        try { return Process.GetProcessesByName("TranslucentTB").Length > 0; }
+        catch { return false; }
+    }
+
+    public static int StopTranslucentTb()
+    {
+        int stopped = 0;
+        try
+        {
+            foreach (var p in Process.GetProcessesByName("TranslucentTB"))
+            {
+                try { p.Kill(); stopped++; } catch { }
+                finally { p.Dispose(); }
+            }
+        }
+        catch { }
+        return stopped;
+    }
 
     public static void Apply()
     {
@@ -61,8 +115,10 @@ public static class TaskbarEngine
         if (!_running) return;
         var fgKind = ForegroundKind();
         bool battery = Native.BatterySaverOn();
+        var live = new HashSet<IntPtr>();
         foreach (var tb in Taskbars())
         {
+            live.Add(tb);
             string state = Pick(fgKind, battery, tb);
             if (!CurrentState.TryGetValue(tb, out var old) || old != state)
             {
@@ -70,17 +126,39 @@ public static class TaskbarEngine
                 if (Appearance(state).Accent == "normal") Restore(tb);
             }
         }
+        foreach (var dead in CurrentState.Keys.Where(k => !live.Contains(k)).ToList())
+            CurrentState.Remove(dead);
         Reapply();
     }
 
     static void Reapply()
     {
+        // Nach Explorer-Neustart oder neuem Monitor Taskleisten neu einsammeln
+        if (CurrentState.Count == 0 || CurrentState.Keys.Any(tb => !Native.IsWindow(tb)))
+        {
+            Update();
+            return;
+        }
         foreach (var (tb, state) in CurrentState)
         {
             var a = Appearance(state);
             if (a.Accent == "normal" || !Native.IsWindow(tb) || !Native.IsWindowVisible(tb)) continue;
-            Native.SetAccent(tb, AccentCode(a.Accent), Abgr(a.Color, a.Accent));
+            ApplyToHandle(tb, a);
         }
+    }
+
+    static void ApplyToHandle(IntPtr tb, TaskbarAppearance a)
+    {
+        int code = AccentCode(a.Accent);
+        int flags = a.Accent is "clear" or "blur" ? 0 : 2;
+        uint abgr = Abgr(a.Color, a.Accent);
+        if (IsWin11)
+        {
+            // Windows 11 System-Backdrop & obere 1px-Trennlinie entfernen
+            Native.SetDwmAttributeInt(tb, DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_NONE);
+            Native.SetDwmAttributeInt(tb, DWMWA_BORDER_COLOR, a.Accent is "clear" or "blur" or "acrylic" ? DWMWA_COLOR_NONE : DWMWA_COLOR_DEFAULT);
+        }
+        Native.SetAccent(tb, code, abgr, flags);
     }
 
     static TaskbarAppearance Appearance(string state) =>
@@ -159,7 +237,12 @@ public static class TaskbarEngine
     /// <summary>Explorer sein normales Aussehen zurückgeben lassen.</summary>
     static void Restore(IntPtr tb)
     {
-        Native.SetAccent(tb, 0, 0);
+        if (IsWin11)
+        {
+            Native.SetDwmAttributeInt(tb, DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_AUTO);
+            Native.SetDwmAttributeInt(tb, DWMWA_BORDER_COLOR, DWMWA_COLOR_DEFAULT);
+        }
+        Native.SetAccent(tb, 0, 0, 0);
         Native.PostMessage(tb, 0x031E /* WM_DWMCOMPOSITIONCHANGED */, new IntPtr(1), IntPtr.Zero);
     }
 

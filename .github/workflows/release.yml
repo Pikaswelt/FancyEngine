@@ -60,17 +60,17 @@ jobs:
         run: |
           SETUP_EXE="setup-out/FancyEngine-Setup-${VER}.exe"
           cat <<'EOF' > release-notes.md
-          ## FancyEngine v0.6.15
+          ## FancyEngine v0.6.16
 
-          ### Custom-Startmenü-Fixes, Icon-Reparatur, Textfeld-Cursor & Bild-/Video-Hintergrund
-          - **Kein Flackern mehr beim Öffnen der Windows-Taste:** Abgeschlossene Öffnungs-Animationen werden sauber freigegeben (`FillBehavior.Stop`), alle Inhalte/Positionen werden vor `Show()` vorbereitet, redundante DWM-Acrylic-Resets entfallen und kurze Fokus-Übergänge blenden das Menü nicht mehr weg.
-          - **Alle 4 Ecken wirklich rund:** Der Inhalt der Startmenü-Karte (inkl. Akzent-Glows oben links & unten rechts sowie Hintergrundbilder/-videos) wird per exakter `RectangleGeometry` auf den Eckenradius geclippt – keine eckigen Überstände mehr.
-          - **Keine Mini-Icons & keine oben abgeschnittenen Icons mehr:** `IconLoader` erkennt und entfernt Windows-256px-Jumbo-Rahmen rund um kleine 32/48px-App-Icons (z. B. 7-Zip, Among Us, PowerToys, OneCommander, WinWidgets u. v. m.) und gibt randnahen Icons ein sauberes Sicherheits-Padding; Kachelgrößen (Klein/Mittel/Groß) und Desktop-Apps bieten ausreichend Platz ohne Abschneiden.
-          - **Cursor in allen Eingabefeldern exakt am Anfang:** Das doppelte Padding (`Margin="{TemplateBinding Padding}"` auf `PART_ContentHost`) in `TextBox`, `PasswordBox` und der Startmenü-Suche wurde entfernt – der blinkende Strich sitzt jetzt genau am Textanfang.
-          - **Bild- oder Video-Hintergrund & freies Verschieben fürs Startmenü:** Für die Windows-Taste lassen sich jetzt sowohl eigene Bilder als auch Videos (.mp4/.webm/.mov …) oder Dateien aus der Wallpaper-Bibliothek als Hintergrund wählen – inkl. Sichtbarkeit, Abdunklung, Zoom, X/Y-Verschiebung, Video-Stummschaltung sowie freiem Drag-&-Drop-Verschieben des gesamten Startmenüs.
+          ### WindowSwipe-Vorschau-Fix, Transparente Taskleiste, Tab-Leisten-Farben, Video-Sperrbildschirm & Desktop-Standard
+          - **Tab-/Taskleisten-Vorschau nicht mehr weg-swipen:** `WindowSwipeEngine` ignoriert jetzt Windows-10/11-Taskleisten-Vorschauen (`Xaml_WindowedPopupClass`, `TaskListThumbnailWnd`, `LivePreview`), Browser-Tab-Vorschaukarten und sonstige Hover-Popups vollständig. Bei Multi-Monitor-Setups und maximierten Fenstern werden Fenster nicht mehr auf den anderen Bildschirmrand geschoben und beim Abbruch immer sauber auf die Zielposition zurückgesetzt.
+          - **Transparente Taskleiste (TranslucentTB-Ersatz):** Neue 1-Klick-Schnellwahl (**Transparent / Klar**, **Unscharf**, **Acryl**, **Windows-Normal**) unter *Taskleiste*, Windows-11-Backdrop- & 1px-Rahmen-Entfernung (`DWMWA_SYSTEMBACKDROP_TYPE` / `DWMWA_BORDER_COLOR`), schnelleres Nachsetzen nach Explorer-Neustarts sowie automatische **TranslucentTB-Erkennung** mit 1-Klick-Beenden.
+          - **Titelleisten- & Tab-Leisten-Farben funktionieren wirklich:** `TitlebarEngine` erzwingt sofortiges Neuzeichnen offener Fenster (`SWP_FRAMECHANGED`), berechnet automatischen Text-Kontrast (Hell/Dunkel) und synchronisiert die gewählte Farbe auf Wunsch mit dem Windows-DWM-Titelleisten-Akzent (`ColorPrevalence` + `AccentColor`), sodass auch Browser- und Explorer-Tab-Leisten (Chrome, Edge, Brave, Explorer, Editor) die Farbe übernehmen – mit sauberer Wiederherstellung beim Beenden.
+          - **Video-Sperrbildschirm repariert & auch ohne PIN nutzbar:** `LockWindow` startet Videos zuverlässig nach `Loaded`/`MediaOpened` ohne permanenten GPU-bremsenden `BlurEffect`, unterstützt auch `.webm` und funktioniert jetzt per `Strg+Alt+L` / Startmenü auch ohne eingerichtete PIN. (Auf dem nativen Windows-`Win+L`-Sperrbildschirm setzt FancyEngine automatisch ein hochauflösendes Standbild aus dem Video, da Windows dort technisch keine Live-Videos zulässt.)
+          - **Fest im Windows-Desktop verankern als neuer Standard:** `EmbedInDesktop` ist ab sofort für Neuinstallationen und per Update-Migration (`Config Version 4`) automatisch für alle aktiviert.
 
           ### Download
-          - **`FancyEngine-Setup-0.6.15.exe`** – Empfohlener 1-Klick-Installer
+          - **`FancyEngine-Setup-0.6.16.exe`** – Empfohlener 1-Klick-Installer
           - **`FancyEngine-win-x64.zip`** – Portable / Auto-Updater-Archiv
           EOF
 
