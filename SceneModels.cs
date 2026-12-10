@@ -58,7 +58,11 @@ public static partial class SceneWallpaper
         }
 
         var bytes = vfs.TryReadAny(BuildAssetPathCandidates(path, "models", [".mdl"]));
-        if (bytes == null || bytes.Length < 21) return;
+        if (bytes == null || bytes.Length < 21)
+        {
+            ParityLog.RecordImport("ERROR", "MODEL_3D", "MDL_NOT_FOUND", "3D-Modell (.mdl) nicht im PKG/Projekt gefunden oder zu klein.", ReadStringProp(obj, "name", props), path);
+            return;
+        }
 
         double[] Vec(JsonElement e, string key, double x, double y, double z)
         {
@@ -75,7 +79,10 @@ public static partial class SceneWallpaper
         using var r = new BinaryReader(ms, Encoding.UTF8);
         string version = Encoding.ASCII.GetString(r.ReadBytes(9), 0, 8);
         if (!version.StartsWith("MDLV", StringComparison.Ordinal) || !int.TryParse(version[4..8], out int mdlVer))
+        {
+            ParityLog.RecordImport("ERROR", "MODEL_3D", "MDL_UNSUPPORTED_HEADER", $"Unbekannter 3D-MDL-Header '{version}' (erwartet MDLV*).", ReadStringProp(obj, "name", props), path);
             return;
+        }
         bool modern = mdlVer >= 20;
 
         byte[] Block()
@@ -128,10 +135,15 @@ public static partial class SceneWallpaper
                 {
                     int start = (int)ms.Position;
                     int end = Array.IndexOf(bytes, (byte)0, start);
-                    if (end < start || end - start > 1024) return;
+                    if (end < start || end - start > 1024)
+                    {
+                        ParityLog.RecordImport("WARN", "MODEL_3D", "MDL_PART_BAD_MATERIAL", $"3D-Mesh-Teil #{part} wegen ungültigem Material-String abgebrochen.", ReadStringProp(obj, "name", props), path);
+                        break;
+                    }
                     if (skin == 0) material = Encoding.UTF8.GetString(bytes, start, end - start);
                     ms.Position = end + 1;
                 }
+                if (ms.Position + 4 > ms.Length) break;
                 if (string.IsNullOrWhiteSpace(material) && !string.IsNullOrWhiteSpace(materialOverride))
                     material = materialOverride;
 
@@ -159,7 +171,11 @@ public static partial class SceneWallpaper
                 var indices = Block();
                 if (modern && ms.Position + 6 <= ms.Length) ms.Position += 6;
 
-                if (stride == 0 || vertices.Length % stride != 0 || indices.Length % 6 != 0) continue;
+                if (stride == 0 || vertices.Length % stride != 0 || indices.Length % 6 != 0)
+                {
+                    ParityLog.RecordImport("WARN", "MODEL_3D", "MDL_PART_UNSUPPORTED_FORMAT", $"3D-Mesh-Teil #{part} übersprungen (Vertex-Format 0x{partFormat:X}, Stride {stride}, V={vertices.Length}B, I={indices.Length}B).", ReadStringProp(obj, "name", props), path);
+                    continue;
+                }
                 int vCount = vertices.Length / stride;
                 bool valid = true;
                 for (int i = 0; i < indices.Length; i += 2)
@@ -170,7 +186,11 @@ public static partial class SceneWallpaper
 
                 var mat = resolve(material);
                 var shader = ReadShader(material, vfs, props, texture);
-                if (mat?.Tex == null && shader == null) continue;
+                if (mat?.Tex == null && shader == null)
+                {
+                    ParityLog.RecordImport("WARN", "MODEL_3D", "MDL_PART_NO_MATERIAL", $"3D-Mesh-Teil #{part} übersprungen (weder Textur noch Shader für Material '{material}' aufgelöst).", ReadStringProp(obj, "name", props), material);
+                    continue;
+                }
 
                 loadedParts.Add((
                     material,
@@ -184,10 +204,22 @@ public static partial class SceneWallpaper
                     shader));
             }
         }
-        catch (IOException ex) { Config.Log(ex); }
-        catch (InvalidDataException ex) { Config.Log(ex); }
+        catch (IOException ex)
+        {
+            ParityLog.RecordImport("ERROR", "MODEL_3D", "MDL_IO_ERROR", "Lesefehler im 3D-MDL-Format.", ReadStringProp(obj, "name", props), path, ex.Message);
+            Config.Log(ex);
+        }
+        catch (InvalidDataException ex)
+        {
+            ParityLog.RecordImport("ERROR", "MODEL_3D", "MDL_INVALID_DATA", "Ungültige Binärdaten im 3D-MDL-Format.", ReadStringProp(obj, "name", props), path, ex.Message);
+            Config.Log(ex);
+        }
 
-        if (loadedParts.Count == 0) return;
+        if (loadedParts.Count == 0)
+        {
+            ParityLog.RecordImport("ERROR", "MODEL_3D", "MDL_EMPTY", "3D-Modell enthält 0 ladbare Mesh-Teile — 3D-Objekt fehlt in der Szene.", ReadStringProp(obj, "name", props), path);
+            return;
+        }
 
         // Try reading optional MDLS skeleton & MDLA animations from the remainder of the .mdl file
         MeshSkeleton? skel = null;
@@ -460,7 +492,12 @@ function renderModels(scene, getNodeTransform3D) {
 
   function makeViewProj([eye, center, up], aspect) {
     const f = unit([center[0]-eye[0], center[1]-eye[1], center[2]-eye[2]]);
-    const r = unit(cross(f, up));
+    let rRaw = cross(f, up);
+    if (Math.hypot(rRaw[0], rRaw[1], rRaw[2]) < 1e-5) {
+      const altUp = Math.abs(f[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0];
+      rRaw = cross(f, altUp);
+    }
+    const r = unit(rRaw);
     const u = cross(r, f);
     const v = new Float32Array([
       r[0], u[0], f[0], 0,
@@ -590,6 +627,9 @@ function renderModels(scene, getNodeTransform3D) {
       return rec;
     }
     const img = new Image();
+    img.onerror = () => {
+      if (window.__feReportParity) window.__feReportParity('MODEL_3D', 'WARN', 'MODEL_TEX_LOAD_FAILED', '3D-Modell-Textur konnte nicht geladen werden.', null, null, src);
+    };
     img.onload = () => {
       rec.w = img.naturalWidth || 1; rec.h = img.naturalHeight || 1;
       g.activeTexture(g.TEXTURE0);
@@ -646,18 +686,19 @@ function renderModels(scene, getNodeTransform3D) {
     };
   }
 
-  function eulerMat4(tx, ty, tz, ex, ey, ez, sx, sy, sz) {
+  function eulerMat4(tx, ty, tz, ex, ey, ez, sx, sy, sz, out) {
     const cx=Math.cos(ex*0.5), srx=Math.sin(ex*0.5), cy=Math.cos(ey*0.5), sry=Math.sin(ey*0.5), cz=Math.cos(ez*0.5), srz=Math.sin(ez*0.5);
     const x=srx*cy*cz-cx*sry*srz, y=cx*sry*cz+srx*cy*srz, z=cx*cy*srz-srx*sry*cz, w=cx*cy*cz+srx*sry*srz;
     const x2=x+x, y2=y+y, z2=z+z, xx=x*x2, xy=x*y2, xz=x*z2, yy=y*y2, yz=y*z2, zz=z*z2, wx=w*x2, wy=w*y2, wz=w*z2;
-    return new Float32Array([
-      (1-(yy+zz))*sx, (xy+wz)*sx, (xz-wy)*sx, 0,
-      (xy-wz)*sy, (1-(xx+zz))*sy, (yz+wx)*sy, 0,
-      (xz+wy)*sz, (yz-wx)*sz, (1-(xx+yy))*sz, 0,
-      tx, ty, tz, 1
-    ]);
+    const o = out || new Float32Array(16);
+    o[0]=(1-(yy+zz))*sx; o[1]=(xy+wz)*sx; o[2]=(xz-wy)*sx; o[3]=0;
+    o[4]=(xy-wz)*sy; o[5]=(1-(xx+zz))*sy; o[6]=(yz+wx)*sy; o[7]=0;
+    o[8]=(xz+wy)*sz; o[9]=(yz-wx)*sz; o[10]=(1-(xx+yy))*sz; o[11]=0;
+    o[12]=tx; o[13]=ty; o[14]=tz; o[15]=1;
+    return o;
   }
 
+  const tmpLocalBone = new Float32Array(16);
   function updateSkeleton3D(skRt, dt) {
     for (const l of skRt.layers) {
       if (!l.anim) continue;
@@ -674,20 +715,22 @@ function renderModels(scene, getNodeTransform3D) {
     const count = Math.min(64, skRt.bones.length);
     for (let i = 0; i < count; i++) {
       const b = skRt.bones[i];
-      let localM = new Float32Array(b.mat);
       const active = skRt.layers.find(l => l.anim && l.al.visible && l.anim.boneFrames[i]?.length >= 9);
       if (active) {
         const bf = active.anim.boneFrames[i];
         const maxF = Math.floor(bf.length / 9) - 1;
         const ia = Math.min(active.fa, maxF) * 9, ib = Math.min(active.fb, maxF) * 9, t = active.ft, omt = 1 - t;
-        localM = eulerMat4(
+        eulerMat4(
           bf[ia]*omt+bf[ib]*t, bf[ia+1]*omt+bf[ib+1]*t, bf[ia+2]*omt+bf[ib+2]*t,
           bf[ia+3]*omt+bf[ib+3]*t, bf[ia+4]*omt+bf[ib+4]*t, bf[ia+5]*omt+bf[ib+5]*t,
-          bf[ia+6]*omt+bf[ib+6]*t, bf[ia+7]*omt+bf[ib+7]*t, bf[ia+8]*omt+bf[ib+8]*t
+          bf[ia+6]*omt+bf[ib+6]*t, bf[ia+7]*omt+bf[ib+7]*t, bf[ia+8]*omt+bf[ib+8]*t,
+          tmpLocalBone
         );
+      } else {
+        tmpLocalBone.set(b.mat);
       }
-      if (b.parent >= 0 && b.parent < i) skRt.mMul(skRt.worldMats[b.parent], localM, skRt.worldMats[i]);
-      else skRt.worldMats[i].set(localM);
+      if (b.parent >= 0 && b.parent < i) skRt.mMul(skRt.worldMats[b.parent], tmpLocalBone, skRt.worldMats[i]);
+      else skRt.worldMats[i].set(tmpLocalBone);
       skRt.mMul(skRt.worldMats[i], skRt.invBind[i], skRt.skinMats[i]);
       skRt.flatPalette.set(skRt.skinMats[i], i * 16);
     }
@@ -697,7 +740,10 @@ function renderModels(scene, getNodeTransform3D) {
     let p = basic;
     if (s) {
       try { p = shaderRt.compileProgram(s.vertex, s.fragment, s.pass, true); }
-      catch (e) { console.warn('3D shader fallback:', e.message); }
+      catch (e) {
+        console.warn('3D shader fallback:', e.message);
+        if (window.__feReportParity) window.__feReportParity('MODEL_3D', 'ERROR', 'MODEL_SHADER_FALLBACK', 'Original-3D-Shader fehlgeschlagen — Fallback auf Basis-3D-Shader.', e && e.message ? e.message : String(e), baseTexSrc || null);
+      }
     }
     const cache = new Map();
     const loc = k => { if (!cache.has(k)) cache.set(k, g.getUniformLocation(p, k)); return cache.get(k); };
@@ -864,7 +910,7 @@ function renderModels(scene, getNodeTransform3D) {
         g.uniform3fv(loc('g_LightAmbientColor'), env.ambient);
         g.uniform3fv(loc('g_LightSkylightColor'), env.sky);
 
-        if (pt.skelRt) {
+        if (pt.skinned && pt.skelRt) {
           g.uniform1i(loc('g_Skinned'), 1);
           const boneSlot = loc('g_Bones[0]');
           if (boneSlot !== null) g.uniformMatrix4fv(boneSlot, false, pt.skelRt.flatPalette);

@@ -90,6 +90,7 @@ public sealed class MediaWidget : WidgetWindow
     bool _volDragging;
     float _volValue = 1f;
     bool _volMuted;
+    bool _closed;
 
     const double BarWidth = 210;
     const double VolTrackWidth = 148;
@@ -210,6 +211,7 @@ public sealed class MediaWidget : WidgetWindow
         DesktopLayer.CoveredChanged += OnCovered;
         Closed += (_, _) =>
         {
+            _closed = true;
             _progress.Stop();
             DesktopLayer.CoveredChanged -= OnCovered;
             if (_mgr != null)
@@ -387,7 +389,9 @@ public sealed class MediaWidget : WidgetWindow
     {
         try
         {
-            _mgr = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
+            var mgr = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
+            if (_closed) return;
+            _mgr = mgr;
             _mgr.SessionsChanged += OnManagerSessionsChanged;
             _mgr.CurrentSessionChanged += OnManagerCurrentSessionChanged;
             PickSession();
@@ -481,7 +485,7 @@ public sealed class MediaWidget : WidgetWindow
         {
             using var ras = await reference.OpenReadAsync();
             using var stream = ras.AsStreamForRead();
-            var ms = new MemoryStream();
+            using var ms = new MemoryStream();
             await stream.CopyToAsync(ms);
             ms.Position = 0;
             var bmp = new BitmapImage();

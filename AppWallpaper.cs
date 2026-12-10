@@ -43,9 +43,13 @@ public sealed class AppWallpaperWindow : Window, IVideoSurface
     CancellationTokenSource? _launchCts;
     string? _loadedManifest;
     bool _paused;
+    System.Drawing.Rectangle _bounds;
+    readonly bool _isPrimary;
 
-    public AppWallpaperWindow()
+    public AppWallpaperWindow(System.Drawing.Rectangle? targetBounds = null, bool isPrimary = true)
     {
+        _bounds = targetBounds ?? Native.PrimaryScreenBounds();
+        _isPrimary = isPrimary;
         Title = "FancyEngine App Wallpaper";
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
@@ -61,15 +65,15 @@ public sealed class AppWallpaperWindow : Window, IVideoSurface
         {
             Native.AddExStyle(this, Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE);
             Native.ClearOwner(this);
-            Native.PlaceOn(this, Native.PrimaryScreenBounds(), topmost: false);
+            Native.PlaceOn(this, _bounds, topmost: false);
             DesktopLayer.LockZOrder(this, noActivate: true);
-            DesktopLayer.Attach(this, bottom: true, embed: DesktopLayer.CanEmbed);
+            DesktopLayer.Attach(this, bottom: true, embed: DesktopLayer.CanEmbed, bounds: _bounds);
             InstallMouseHook();
         };
         Loaded += (_, _) =>
         {
-            if (!DesktopLayer.IsEmbedded)
-                Native.PlaceOn(this, Native.PrimaryScreenBounds(), topmost: false);
+            if (!DesktopLayer.IsWindowEmbedded(this))
+                Native.PlaceOn(this, _bounds, topmost: false);
             DesktopLayer.Restack();
         };
         DesktopLayer.CoveredChanged += OnCovered;
@@ -103,9 +107,22 @@ public sealed class AppWallpaperWindow : Window, IVideoSurface
         _mouseProc = null;
     }
 
+    public void UpdateBounds(System.Drawing.Rectangle bounds)
+    {
+        if (_bounds == bounds) return;
+        _bounds = bounds;
+        if (!IsLoaded) return;
+        if (DesktopLayer.IsWindowEmbedded(this))
+            DesktopLayer.UpdateEmbeddedBounds(this, _bounds);
+        else
+            Native.PlaceOn(this, _bounds, topmost: false);
+        if (_childHwnd != IntPtr.Zero && Native.IsWindow(_childHwnd))
+            Native.MoveWindow(_childHwnd, 0, 0, _bounds.Width, _bounds.Height, true);
+    }
+
     IntPtr OnLowLevelMouse(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        if (nCode >= 0 && !_paused && _childHwnd != IntPtr.Zero && !DesktopLayer.Covered)
+        if (nCode >= 0 && !_paused && _childHwnd != IntPtr.Zero && !DesktopLayer.IsBoundsCovered(_bounds) && Native.IsWindow(_childHwnd))
         {
             int msg = wParam.ToInt32();
             if (msg is Native.WM_MOUSEMOVE or Native.WM_LBUTTONDOWN or Native.WM_LBUTTONUP
@@ -116,11 +133,11 @@ public sealed class AppWallpaperWindow : Window, IVideoSurface
                 {
                     var info = Marshal.PtrToStructure<Native.MSLLHOOKSTRUCT>(lParam);
                     var hostHwnd = Native.Handle(this);
-                    if (Native.IsPointOverDesktop(info.pt.x, info.pt.y, hostHwnd))
+                    if (_bounds.Contains(info.pt.x, info.pt.y) && Native.IsPointOverDesktop(info.pt.x, info.pt.y, hostHwnd))
                     {
                         var pt = info.pt;
                         Native.ScreenToClient(_childHwnd, ref pt);
-                        IntPtr lp = new((pt.y << 16) | (pt.x & 0xFFFF));
+                        IntPtr lp = new(unchecked((int)(((pt.y & 0xFFFF) << 16) | (pt.x & 0xFFFF))));
                         IntPtr wp = msg == Native.WM_MOUSEWHEEL
                             ? new((int)(info.mouseData & 0xFFFF0000))
                             : (msg == Native.WM_LBUTTONDOWN ? new IntPtr(1) : IntPtr.Zero);
@@ -137,10 +154,12 @@ public sealed class AppWallpaperWindow : Window, IVideoSurface
     {
         Dispatcher.BeginInvoke(() =>
         {
-            var scr = Native.PrimaryScreenBounds();
-            if (!DesktopLayer.IsEmbedded) Native.PlaceOn(this, scr, topmost: false);
+            if (DesktopLayer.IsWindowEmbedded(this))
+                DesktopLayer.UpdateEmbeddedBounds(this, _bounds);
+            else
+                Native.PlaceOn(this, _bounds, topmost: false);
             if (_childHwnd != IntPtr.Zero && Native.IsWindow(_childHwnd))
-                Native.MoveWindow(_childHwnd, 0, 0, scr.Width, scr.Height, true);
+                Native.MoveWindow(_childHwnd, 0, 0, _bounds.Width, _bounds.Height, true);
         });
     }
 
@@ -159,6 +178,7 @@ public sealed class AppWallpaperWindow : Window, IVideoSurface
         var dir = Path.GetDirectoryName(manifestPath) ?? "";
 
         // Sofort Vorschau-Bild anzeigen, damit es nie schwarz flackert
+        _preview.Source = null;
         var previewPath = WallpaperEngine.GetPreviewPath(manifestPath);
         if (!string.IsNullOrEmpty(previewPath) && File.Exists(previewPath))
         {
@@ -181,8 +201,22 @@ public sealed class AppWallpaperWindow : Window, IVideoSurface
             _status.Text = "";
             return;
         }
-        var exePath = Path.IsPathRooted(exeRel) ? exeRel : Path.Combine(dir, exeRel.Replace('/', '\\').TrimStart('\\'));
-        if (!File.Exists(exePath))
+        string exePath;
+        if (Path.IsPathRooted(exeRel))
+        {
+            exePath = Path.GetFullPath(exeRel);
+        }
+        else
+        {
+            var baseDir = Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            exePath = Path.GetFullPath(Path.Combine(dir, exeRel.Replace('/', '\\').TrimStart('\\')));
+            if (!exePath.StartsWith(baseDir, StringComparison.OrdinalIgnoreCase))
+            {
+                _status.Text = "";
+                return;
+            }
+        }
+        if (!string.Equals(Path.GetExtension(exePath), ".exe", StringComparison.OrdinalIgnoreCase) || !File.Exists(exePath))
         {
             _status.Text = "";
             return;
@@ -195,10 +229,13 @@ public sealed class AppWallpaperWindow : Window, IVideoSurface
 
     async Task LaunchAndEmbedAsync(string exePath, string workDir, string extraArgs, bool muted, double volume, CancellationToken ct)
     {
+        Process? proc = null;
+        bool embedded = false;
         try
         {
+            if (ct.IsCancellationRequested) return;
             var hostHwnd = Native.Handle(this);
-            var scr = Native.PrimaryScreenBounds();
+            var scr = _bounds;
 
             var psi = new ProcessStartInfo(exePath)
             {
@@ -210,8 +247,9 @@ public sealed class AppWallpaperWindow : Window, IVideoSurface
                 WindowStyle = ProcessWindowStyle.Normal
             };
 
-            var proc = Process.Start(psi);
+            proc = Process.Start(psi);
             if (proc == null) return;
+            if (ct.IsCancellationRequested) return;
             _childProc = proc;
             WallpaperAudioDucking.RegisterOwnPid((uint)proc.Id);
 
@@ -250,12 +288,32 @@ public sealed class AppWallpaperWindow : Window, IVideoSurface
                 _status.Text = "";
                 SetAudio(muted, volume);
                 UpdatePause();
+                embedded = true;
             });
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
             Config.Log(ex);
+        }
+        finally
+        {
+            if (!embedded && proc != null)
+            {
+                try { WallpaperAudioDucking.UnregisterOwnPid((uint)proc.Id); } catch { }
+                try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
+                if (ReferenceEquals(_childProc, proc))
+                {
+                    _childProc = null;
+                    _childHwnd = IntPtr.Zero;
+                    proc.Dispose();
+                }
+                else
+                {
+                    try { proc.Dispose(); } catch { }
+                }
+                try { _ = Dispatcher.BeginInvoke(() => _status.Text = ""); } catch { }
+            }
         }
     }
 
@@ -294,10 +352,10 @@ public sealed class AppWallpaperWindow : Window, IVideoSurface
         catch { }
     }
 
-    static bool ShouldPause()
+    bool ShouldPause()
     {
         var s = Config.Current;
-        return (DesktopLayer.Covered && s.WallpaperPauseWhenCovered) ||
+        return (DesktopLayer.IsBoundsCovered(_bounds) && s.WallpaperPauseWhenCovered) ||
                (s.WallpaperPauseOnBatterySaver && Native.BatterySaverOn());
     }
 
@@ -311,6 +369,11 @@ public sealed class AppWallpaperWindow : Window, IVideoSurface
 
     void UpdatePause()
     {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(UpdatePause);
+            return;
+        }
         if (_childHwnd == IntPtr.Zero || !Native.IsWindow(_childHwnd)) return;
         bool pause = ShouldPause();
         if (pause == _paused) return;

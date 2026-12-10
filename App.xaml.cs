@@ -35,21 +35,23 @@ public partial class App : Application
 
     WF.NotifyIcon? _tray;
     WF.ToolStripMenuItem? _editItem;
-    EventWaitHandle? _openSignal, _introSignal, _quitSignal;
-    RegisteredWaitHandle? _openWait, _introWait, _quitWait;
+    EventWaitHandle? _openSignal, _introSignal, _taskMgrSignal, _quitSignal;
+    RegisteredWaitHandle? _openWait, _introWait, _taskMgrWait, _quitWait;
     readonly Dictionary<string, WidgetWindow> _widgets = new();
     LauncherWindow? _launcher;
     BootWindow? _boot;
     Action? _bootThen;
-    LockWindow? _lock;
+    volatile LockWindow? _lock;
     readonly List<Window> _blackouts = new();
     SettingsWindow? _settings;
+    FancyTaskManagerWindow? _taskMgr;
     Window? _editBar;
     KeyboardHook? _kb;
     HwndSource? _msg;
     readonly DispatcherTimer _idleTimer = new() { Interval = TimeSpan.FromSeconds(15) };
     bool _booting;
     bool _bootPending; // Intro steht noch aus (läuft direkt nach der ersten PIN-Eingabe)
+    bool _taskMgrPending; // Task-Manager nach dem Entsperren direkt öffnen (bei --taskmgr mit aktivem LockOnStart)
     bool _deferred;    // Hintergrundarbeit wartet, bis das Intro durch ist
 
     public bool IsLocked => _lock != null;
@@ -75,6 +77,9 @@ public partial class App : Application
             (_, _) => Dispatcher.BeginInvoke(() => OpenSettings()), null, Timeout.Infinite, executeOnlyOnce: false);
         _introWait = ThreadPool.RegisterWaitForSingleObject(_introSignal,
             (_, _) => Dispatcher.BeginInvoke(() => PlayBoot(null)), null, Timeout.Infinite, executeOnlyOnce: false);
+        _taskMgrSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\FancyEngine.TaskManager");
+        _taskMgrWait = ThreadPool.RegisterWaitForSingleObject(_taskMgrSignal,
+            (_, _) => Dispatcher.BeginInvoke(() => OpenTaskManager(force: true)), null, Timeout.Infinite, executeOnlyOnce: false);
         _quitSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\FancyEngine.Quit");
         _quitWait = ThreadPool.RegisterWaitForSingleObject(_quitSignal,
             (_, _) => Dispatcher.BeginInvoke(() => { if (!IsLocked) { Exiting = true; Shutdown(); } }), null, Timeout.Infinite, executeOnlyOnce: false);
@@ -89,6 +94,8 @@ public partial class App : Application
 
         _kb = new KeyboardHook();
         _kb.WinKeyTapped += () => Dispatcher.BeginInvoke(ToggleLauncher);
+        _kb.TaskManagerRequested += () => Dispatcher.BeginInvoke(() => OpenTaskManager());
+        _kb.WinLTapped += () => Dispatcher.BeginInvoke(Lock);
         CreateHotkeys();
 
         _idleTimer.Tick += (_, _) => CheckIdle();
@@ -104,13 +111,15 @@ public partial class App : Application
             return;
         }
 
-        _bootPending = Config.Current.BootAnimation && !e.Args.Contains("--no-boot");
-        if (Config.Current.LockOnStart && Config.HasPin)
+        bool launchTaskMgr = e.Args.Contains("--taskmgr");
+        _bootPending = Config.Current.BootAnimation && !e.Args.Contains("--no-boot") && !launchTaskMgr;
+        if (Config.Current.LockOnStart)
         {
-            // Zuerst sofort die PIN-Abfrage, erst danach den Rest aufbauen.
-            // Das Intro startet direkt nach der PIN (OnUnlocked) und ist bis dahin schon bereit.
+            // Zuerst sofort den Sperrbildschirm zeigen (mit oder ohne PIN), erst danach den Rest aufbauen.
+            // Das Intro bzw. --taskmgr startet direkt nach dem Entsperren (OnUnlocked) und ist bis dahin schon bereit.
+            _taskMgrPending = launchTaskMgr;
             Lock();
-            Dispatcher.BeginInvoke(() => { CreateTray(); WarmBoot(); FinishStartup(); }, DispatcherPriority.Background);
+            Dispatcher.BeginInvoke(() => { CreateTray(); WarmBoot(); FinishStartup(openLockSetup: !launchTaskMgr); }, DispatcherPriority.Background);
         }
         else if (_bootPending)
         {
@@ -128,8 +137,9 @@ public partial class App : Application
         else
         {
             CreateTray();
-            FinishStartup();
+            FinishStartup(openLockSetup: !launchTaskMgr);
             WarmBootLater(); // Intro samt Video im Hintergrund bereitstellen
+            if (launchTaskMgr) Dispatcher.BeginInvoke(() => OpenTaskManager(force: true), DispatcherPriority.Loaded);
         }
     }
 
@@ -148,6 +158,7 @@ public partial class App : Application
         var t = new DispatcherTimer(DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(100) };
         t.Tick += (_, _) =>
         {
+            if (Exiting) { t.Stop(); return; }
             if (!Native.UserDesktopVisible() && DateTime.UtcNow - started < TimeSpan.FromSeconds(60)) return;
             t.Stop();
             then();
@@ -185,10 +196,10 @@ public partial class App : Application
         _hostWait.Start();
     }
 
-    void FinishStartup()
+    void FinishStartup(bool openLockSetup = true)
     {
         ApplySettings();
-        if (!Config.HasPin && Config.Current.LockOnStart) OpenSettings(page: "lock");
+        if (openLockSetup && !Config.HasPin && Config.Current.LockOnStart) { /* LockScreen funktioniert auch ohne PIN */ }
         Dispatcher.BeginInvoke(() =>
         {
             TraceLabel("Alles bereit");
@@ -207,10 +218,23 @@ public partial class App : Application
         try { System.Diagnostics.Process.GetCurrentProcess().PriorityClass = System.Diagnostics.ProcessPriorityClass.Normal; } catch { }
         WallpaperEngine.Apply();
         RgbEngine.Init();
+        KeyboardRgbEngine.Init();
+        FancyMcpServer.Apply();
         _workStarted = true;
         NotificationCenter.Apply();                         // eigene Benachrichtigungen
+        PrewarmLauncher();                                  // Startmenü + Bild/Video im Hintergrund vorwärmen (0 ms Öffnen)
         AutoUpdater.ScheduleAutoCheck();                    // prüft alle 20 s auf GitHub-Updates (einmaliges Popup pro Sitzung)
         if (!_booting) Native.TrimMemory();
+    }
+
+    void PrewarmLauncher()
+    {
+        try
+        {
+            _launcher ??= new LauncherWindow();
+            _launcher.Prewarm();
+        }
+        catch (Exception ex) { Config.Log(ex); }
     }
 
     /// <summary>Übernimmt geänderte Einstellungen sofort, ohne Neustart.</summary>
@@ -231,7 +255,10 @@ public partial class App : Application
 
         foreach (var (key, _, create) in WidgetTypes)
         {
-            bool on = s.Widget(key).Enabled;
+            var wc = s.Widget(key);
+            var mon = MonitorHelper.ResolveMonitor(wc.MonitorId);
+            var prof = s.Monitor(mon.DeviceName, mon.IsPrimary);
+            bool on = wc.Enabled && prof.AllowsWidgets;
             _widgets.TryGetValue(key, out var w);
             if (on && w == null)
             {
@@ -247,8 +274,14 @@ public partial class App : Application
             else w?.ApplyConfig();
         }
 
-        // Desktop-Apps: ein Symbol-Widget pro App
-        var wanted = s.DesktopApps.ToDictionary(a => "icon:" + a.Id);
+        // Desktop-Apps: ein Symbol-Widget pro App (nur auf Monitoren, die Desktop-Apps erlauben)
+        var wanted = s.DesktopApps
+            .Where(a =>
+            {
+                var mon = MonitorHelper.ResolveMonitor(a.MonitorId);
+                return s.Monitor(mon.DeviceName, mon.IsPrimary).AllowsDesktopApps;
+            })
+            .ToDictionary(a => "icon:" + a.Id);
         foreach (var key in _widgets.Keys.Where(k => k.StartsWith("icon:") && !wanted.ContainsKey(k)).ToList())
         {
             _widgets[key].CloseByApp();
@@ -272,24 +305,36 @@ public partial class App : Application
         TaskbarHider.Apply();
         TitlebarEngine.Apply();
         WindowSwipeEngine.Apply();
+        LinuxWindowDragEngine.Apply();
+        WobblyWindowEngine.Apply();
+
+        // Win+L durch FancyEngine-Video-Sperrbildschirm ersetzen (wenn aktiviert)
+        if (s.ReplaceWinLock) WinLockPolicy.SetEnabled(true, allowElevate: false);
+        else WinLockPolicy.Restore();
 
         _kb!.WinKeyMode = s.Launcher.WinKeyMode;
+        _kb.InterceptWinL = s.ReplaceWinLock && WinLockPolicy.IsEnabled;
         _kb.ExtraMenuKeyEnabled = s.Launcher.ExtraMenuKeyEnabled;
         _kb.ExtraMenuKeyVk = s.Launcher.ExtraMenuKeyVk;
         _kb.ExtraMenuKeyCtrl = s.Launcher.ExtraMenuKeyCtrl;
         _kb.ExtraMenuKeyAlt = s.Launcher.ExtraMenuKeyAlt;
         _kb.ExtraMenuKeyShift = s.Launcher.ExtraMenuKeyShift;
+        _kb.InterceptTaskManagerShortcut = s.TaskManagerEnabled && s.TaskManagerInterceptShortcut;
         _kb.Update();
         if (_workStarted) NotificationCenter.Apply();
 
         VolumeEngine.Apply();
         RgbEngine.Apply();
+        KeyboardRgbEngine.Apply();
+        FancyMcpServer.Apply();
+        CursorEngine.Apply();
 
-        if (s.AutoLockMinutes > 0 && Config.HasPin) _idleTimer.Start();
+        if (s.AutoLockMinutes > 0) _idleTimer.Start();
         else _idleTimer.Stop();
 
         UpdateTrayIcon();
         _settings?.ApplyAppBackdrop();
+        _launcher?.RefreshLiveCustomization();
     }
 
     bool? _embedApplied;
@@ -321,9 +366,49 @@ public partial class App : Application
         _settings?.SyncEditMode();
     }
 
-    public void ResetWidgetPositions()
+    public void ResetWidgetPositions() => ResetWidgetPositions(null);
+
+    public void ResetWidgetPositions(string? monitorId)
     {
-        foreach (var c in Config.Current.Widgets.Values) c.X = c.Y = null;
+        if (string.IsNullOrWhiteSpace(monitorId))
+        {
+            foreach (var c in Config.Current.Widgets.Values) c.X = c.Y = null;
+        }
+        else
+        {
+            foreach (var (key, _, _) in WidgetTypes)
+            {
+                var c = Config.Current.Widget(key);
+                if (MonitorHelper.SameMonitor(c.MonitorId, monitorId))
+                    c.X = c.Y = null;
+            }
+            foreach (var app in Config.Current.DesktopApps)
+            {
+                if (MonitorHelper.SameMonitor(app.MonitorId, monitorId))
+                {
+                    var c = Config.Current.Widget("icon:" + app.Id);
+                    c.X = c.Y = null;
+                }
+            }
+        }
+        Config.Save();
+        ApplySettings();
+    }
+
+    public void ResetDesktopAppPositions() => ResetDesktopAppPositions(null);
+
+    /// <summary>Ordnet Desktop-Apps sauber ohne Überlappung im Desktop-Raster an (optional nur für einen bestimmten Monitor).</summary>
+    public void ResetDesktopAppPositions(string? monitorId)
+    {
+        foreach (var app in Config.Current.DesktopApps)
+        {
+            if (!string.IsNullOrWhiteSpace(monitorId) && !MonitorHelper.SameMonitor(app.MonitorId, monitorId))
+                continue;
+            var c = Config.Current.Widget("icon:" + app.Id);
+            c.X = null;
+            c.Y = null;
+            c.Scale = 1.0;
+        }
         Config.Save();
         ApplySettings();
     }
@@ -371,7 +456,7 @@ public partial class App : Application
     // ---------- Sperren ----------
     public void Lock()
     {
-        if (_lock != null || _booting || !Config.HasPin) return;
+        if (_lock != null || _booting) return;
         _launcher?.HideLauncher();
         SetEditMode(false);
 
@@ -407,10 +492,13 @@ public partial class App : Application
         _lock = null; // die PIN-Ebene schließt sich gleich selbst
         bool boot = _bootPending;
         _bootPending = false;
+        bool openTaskMgr = _taskMgrPending;
+        _taskMgrPending = false;
         // Erst das Intro (deckt den Bildschirm ab), dann kommt der Desktop zum Vorschein – kein Flackern
         if (boot) PlayBoot(null);
         foreach (var b in _blackouts) b.Close();
         _blackouts.Clear();
+        if (openTaskMgr) Dispatcher.BeginInvoke(() => OpenTaskManager(force: true), DispatcherPriority.Loaded);
         if (boot) return;
         Dispatcher.BeginInvoke(Native.TrimMemory, DispatcherPriority.ApplicationIdle);
     }
@@ -512,6 +600,13 @@ public partial class App : Application
         else _launcher.ShowLauncher();
     }
 
+    public void OpenLauncherEditor()
+    {
+        if (IsLocked || _booting) return;
+        _launcher ??= new LauncherWindow();
+        _launcher.ShowLauncherInEditMode();
+    }
+
     public void PinToDock(string name, string target)
     {
         var items = Config.Current.DockItems;
@@ -530,11 +625,30 @@ public partial class App : Application
         _settings?.RefreshDockPage();
     }
 
-    public void AddDesktopApp(string name, string path)
+    public void AddDesktopApp(string name, string path) => AddDesktopApp(name, path, null);
+
+    public void AddDesktopApp(string name, string path, string? monitorId)
     {
         var list = Config.Current.DesktopApps;
-        if (list.Any(a => string.Equals(a.Path, path, StringComparison.OrdinalIgnoreCase))) return;
-        list.Add(new DesktopApp { Name = name, Path = path });
+        var existing = list.FirstOrDefault(a => string.Equals(a.Path, path, StringComparison.OrdinalIgnoreCase));
+        if (existing != null)
+        {
+            if (!string.IsNullOrWhiteSpace(monitorId))
+            {
+                existing.MonitorId = monitorId;
+                var wc = Config.Current.Widget("icon:" + existing.Id);
+                wc.MonitorId = monitorId;
+                wc.X = wc.Y = null;
+                Config.Save();
+                ApplySettings();
+                _settings?.RefreshPage("apps");
+            }
+            return;
+        }
+        var app = new DesktopApp { Name = name, Path = path, MonitorId = monitorId };
+        list.Add(app);
+        if (!string.IsNullOrWhiteSpace(monitorId))
+            Config.Current.Widget("icon:" + app.Id).MonitorId = monitorId;
         Config.Save();
         ApplySettings();
         _settings?.RefreshPage("apps");
@@ -586,6 +700,26 @@ public partial class App : Application
         Native.ForceForeground(_settings);
     }
 
+    public void OpenTaskManager(bool force = false)
+    {
+        if (IsLocked) return;
+        if (!force && !Config.Current.TaskManagerEnabled) return;
+        bool wasMinimized = false;
+        if (_taskMgr == null)
+        {
+            _taskMgr = new FancyTaskManagerWindow();
+            _taskMgr.Closed += (_, _) => _taskMgr = null;
+            _taskMgr.Show();
+        }
+        else if (_taskMgr.WindowState == WindowState.Minimized)
+        {
+            _taskMgr.WindowState = WindowState.Normal;
+            wasMinimized = true;
+        }
+        if (wasMinimized) _taskMgr.PlaySlideIn();
+        Native.ForceForeground(_taskMgr);
+    }
+
     // ---------- Hotkeys (Strg+Alt+L sperren, Strg+Alt+Leertaste Startmenü) ----------
     void CreateHotkeys()
     {
@@ -611,7 +745,9 @@ public partial class App : Application
     {
         var menu = new WF.ContextMenuStrip();
         menu.Items.Add("Einstellungen", null, (_, _) => OpenSettings());
+        menu.Items.Add("Task-Manager öffnen", null, (_, _) => OpenTaskManager(force: true));
         menu.Items.Add("PC-Beleuchtung (RGB)", null, (_, _) => OpenSettings(page: "rgb"));
+        menu.Items.Add("Tastatur-RGB", null, (_, _) => OpenSettings(page: "keyboard"));
         menu.Items.Add("Lautstärke & Sound-Booster", null, (_, _) => OpenSettings(page: "volume"));
         _editItem = new WF.ToolStripMenuItem("Widgets anordnen", null, (_, _) => SetEditMode(!EditMode));
         menu.Items.Add(_editItem);
@@ -627,10 +763,14 @@ public partial class App : Application
         _tray.DoubleClick += (_, _) => OpenSettings();
     }
 
+    Color? _lastTrayAccent;
+
     void UpdateTrayIcon()
     {
         if (_tray == null) return;
         var c = Theme.Accent;
+        if (_lastTrayAccent == c && _tray.Icon != null) return;
+        _lastTrayAccent = c;
         using var bmp = new SD.Bitmap(32, 32);
         using (var g = SD.Graphics.FromImage(bmp))
         {
@@ -644,7 +784,8 @@ public partial class App : Application
         }
         IntPtr h = bmp.GetHicon();
         var old = _tray.Icon;
-        _tray.Icon = (SD.Icon)SD.Icon.FromHandle(h).Clone();
+        using var tmpIcon = SD.Icon.FromHandle(h);
+        _tray.Icon = (SD.Icon)tmpIcon.Clone();
         Native.DestroyIcon(h);
         old?.Dispose();
     }
@@ -665,22 +806,41 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         Exiting = true;
+        _idleTimer.Stop();
+        _hostWait?.Stop();
+        _rebuild?.Stop();
         AutoUpdater.Stop();
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         AudioMonitor.Instance.Stop();
         VolumeEngine.Shutdown();
         RgbEngine.Shutdown();
+        KeyboardRgbEngine.Shutdown();
+        AiEasySetup.StopRunningAgent();
+        FancyMcpServer.Shutdown();
+        CursorEngine.Shutdown();
         NotificationCenter.Stop();
         TaskbarHider.Stop();          // Taskleiste wieder einblenden
         TitlebarEngine.Stop();        // Titelleisten wieder normal
         WindowSwipeEngine.Stop();     // Fenster-Swipe-Hooks lösen
+        LinuxWindowDragEngine.Stop(); // Linux-Fensterziehen-Hook lösen
+        WobblyWindowEngine.Stop();    // Wobbly-Windows sauber beenden & Fenster wiederherstellen
+        WinLockPolicy.Restore();      // Normales Win+L wiederherstellen
         TaskbarEngine.Stop();         // Taskleiste wieder normal
+        MonitorHelper.CloseIdentifyOverlays();
         WallpaperEngine.Shutdown();
         DesktopLayer.RestoreIcons(); // Windows-Symbole wieder einblenden
         DesktopLayer.Shutdown();
+        try { _taskMgr?.Close(); } catch { }
+        try { _settings?.Close(); } catch { }
+        try { _editBar?.Close(); } catch { }
+        try { _boot?.Close(); } catch { }
+        try { _launcher?.Close(); } catch { }
+        foreach (var b in _blackouts.ToList()) { try { b.Close(); } catch { } }
+        _blackouts.Clear();
         _kb?.Dispose();
         try { _openWait?.Unregister(_openSignal); _openSignal?.Dispose(); } catch { }
         try { _introWait?.Unregister(_introSignal); _introSignal?.Dispose(); } catch { }
+        try { _taskMgrWait?.Unregister(_taskMgrSignal); _taskMgrSignal?.Dispose(); } catch { }
         try { _quitWait?.Unregister(_quitSignal); _quitSignal?.Dispose(); } catch { }
         if (_msg != null)
         {

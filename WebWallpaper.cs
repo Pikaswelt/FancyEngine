@@ -28,6 +28,7 @@ public sealed class WebWallpaperManifest
     public string? Executable { get; set; }   // für application (.exe)
     public string? Arguments { get; set; }    // optionale Start-Argumente für application
     public string? SourceId { get; set; }     // Steam Workshop ID / Projektordnername
+    public string? SourceFolder { get; set; } // Original-Quellordner für automatische Re-Konvertierung bei Updates
     public string? UserPropertiesJson { get; set; } // Preset-/User-Property-Overrides
     public bool HasModelRendererUpdate { get; set; }
     public int ConverterVersion { get; set; } = 1;  // Konverter-Generation (alt < aktuell -> automatisch neu konvertieren)
@@ -51,15 +52,21 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
     readonly float[] _audioRight = new float[2048];
     readonly NAudio.Dsp.Complex[] _fftL = new NAudio.Dsp.Complex[2048];
     readonly NAudio.Dsp.Complex[] _fftR = new NAudio.Dsp.Complex[2048];
+    readonly float[] _spectrum128 = new float[128];
     static readonly float[] HannWindow = BuildHann(2048);
 
     bool _ready;
     bool _initializing;
+    bool _disposed;
     bool _suspended;
+    bool _pauseSyncing;
+    bool _pausePending;
     bool _audioSubscribedByPage;
     bool _audioStartedByMe;
     bool _mediaSubscribedByPage;
     bool _bridgeBusy;
+    int _processCrashCount;
+    DateTime _lastProcessCrashUtc = DateTime.MinValue;
     int _lastCursorX = int.MinValue, _lastCursorY = int.MinValue;
     string? _pendingTarget;
     bool _muted = true;
@@ -86,8 +93,13 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
         return w;
     }
 
-    public WebWallpaperWindow()
+    System.Drawing.Rectangle _bounds;
+    readonly bool _isPrimary;
+
+    public WebWallpaperWindow(System.Drawing.Rectangle? targetBounds = null, bool isPrimary = true)
     {
+        _bounds = targetBounds ?? Native.PrimaryScreenBounds();
+        _isPrimary = isPrimary;
         Title = "FancyEngine Web Wallpaper";
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
@@ -104,15 +116,15 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
         {
             Native.AddExStyle(this, Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE);
             Native.ClearOwner(this);
-            Native.PlaceOn(this, Native.PrimaryScreenBounds(), topmost: false);
+            Native.PlaceOn(this, _bounds, topmost: false);
             DesktopLayer.LockZOrder(this, noActivate: true);
-            DesktopLayer.Attach(this, bottom: true, embed: DesktopLayer.CanEmbed);
+            DesktopLayer.Attach(this, bottom: true, embed: DesktopLayer.CanEmbed, bounds: _bounds);
             InstallMouseHook();
         };
         Loaded += (_, _) =>
         {
-            if (!DesktopLayer.IsEmbedded)
-                Native.PlaceOn(this, Native.PrimaryScreenBounds(), topmost: false);
+            if (!DesktopLayer.IsWindowEmbedded(this))
+                Native.PlaceOn(this, _bounds, topmost: false);
             DesktopLayer.Restack();
             _ = EnsureInitAsync();
         };
@@ -120,6 +132,7 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
         Microsoft.Win32.SystemEvents.PowerModeChanged += OnPower;
         Closed += (_, _) =>
         {
+            _disposed = true;
             UninstallMouseHook();
             _bridgeTimer.Stop();
             if (_audioStartedByMe)
@@ -139,15 +152,18 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
 
     async Task EnsureInitAsync()
     {
-        if (_ready || _initializing) return;
+        if (_ready || _initializing || _disposed) return;
         _initializing = true;
         try
         {
-            Directory.CreateDirectory(UserDataDir);
-            var opts = new CoreWebView2EnvironmentOptions(
-                "--autoplay-policy=no-user-gesture-required --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-features=CalculateNativeWinOcclusion --enable-gpu-rasterization --ignore-gpu-blocklist");
-            var env = await CoreWebView2Environment.CreateAsync(null, UserDataDir, opts);
+            var env = await WebViewShared.GetEnvironmentAsync();
+            if (_disposed) return;
             await _web.EnsureCoreWebView2Async(env);
+            if (_disposed)
+            {
+                try { _web.Dispose(); } catch { }
+                return;
+            }
 
             var core = _web.CoreWebView2;
             _browserPid = core.BrowserProcessId;
@@ -158,10 +174,20 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
             core.Settings.IsZoomControlEnabled = false;
             core.Settings.IsBuiltInErrorPageEnabled = false;
             core.NewWindowRequested += (_, e) => e.Handled = true;
-            core.ProcessFailed += (_, _) =>
+            core.ProcessFailed += (_, e) =>
             {
-                if (!App.Exiting && !string.IsNullOrEmpty(_loadedTarget))
-                    Dispatcher.BeginInvoke(() => NavigateTarget(_loadedTarget));
+                if (!string.IsNullOrEmpty(_loadedTarget))
+                    ParityLog.RecordRuntime(_loadedTarget, "ERROR", "WEBVIEW", "WEBVIEW_PROCESS_FAILED", $"WebView2-Renderer-Prozess abgestürzt ({e.ProcessFailedKind}).");
+                if (App.Exiting || _disposed || string.IsNullOrEmpty(_loadedTarget)) return;
+                var now = DateTime.UtcNow;
+                if ((now - _lastProcessCrashUtc).TotalSeconds > 30) _processCrashCount = 0;
+                _lastProcessCrashUtc = now;
+                if (++_processCrashCount > 3)
+                {
+                    ParityLog.RecordRuntime(_loadedTarget, "ERROR", "WEBVIEW", "WEBVIEW_CRASH_LOOP", "WebView2-Prozess wiederholt abgestürzt — automatischer Neustart gestoppt.");
+                    return;
+                }
+                Dispatcher.BeginInvoke(() => { if (!_disposed && !string.IsNullOrEmpty(_loadedTarget)) NavigateTarget(_loadedTarget); });
             };
             core.WebMessageReceived += (_, e) =>
             {
@@ -171,7 +197,7 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
                     if (msg == "fe:audio-register")
                     {
                         _audioSubscribedByPage = true;
-                        if (!DesktopLayer.Covered)
+                        if (!DesktopLayer.IsBoundsCovered(_bounds))
                         {
                             AudioMonitor.Instance.Start();
                             _audioStartedByMe = true;
@@ -181,6 +207,30 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
                     {
                         _mediaSubscribedByPage = true;
                         _ = EnsureMediaBridgeAsync();
+                    }
+                    else if (msg.StartsWith("fe:diag:", StringComparison.Ordinal) && !string.IsNullOrEmpty(_loadedTarget))
+                    {
+                        using var doc = JsonDocument.Parse(msg.AsMemory(8));
+                        var r = doc.RootElement;
+                        string sev = r.TryGetProperty("severity", out var sEl) ? (sEl.GetString() ?? "WARN") : "WARN";
+                        string cat = r.TryGetProperty("category", out var cEl) ? (cEl.GetString() ?? "RUNTIME") : "RUNTIME";
+                        string code = r.TryGetProperty("code", out var cdEl) ? (cdEl.GetString() ?? "JS_DIAG") : "JS_DIAG";
+                        string text = r.TryGetProperty("message", out var mEl) ? (mEl.GetString() ?? "") : "";
+                        string? obj = r.TryGetProperty("obj", out var oEl) && oEl.ValueKind == JsonValueKind.String ? oEl.GetString() : null;
+                        string? srcRef = r.TryGetProperty("ref", out var rfEl) && rfEl.ValueKind == JsonValueKind.String ? rfEl.GetString() : null;
+                        string? details = r.TryGetProperty("details", out var dEl) && dEl.ValueKind == JsonValueKind.String ? dEl.GetString() : null;
+                        ParityLog.RecordRuntime(_loadedTarget, sev, cat, code, text, obj, srcRef, details);
+                    }
+                    else if (msg.StartsWith("fe:env:", StringComparison.Ordinal) && !string.IsNullOrEmpty(_loadedTarget))
+                    {
+                        using var doc = JsonDocument.Parse(msg.AsMemory(7));
+                        if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                        {
+                            var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                            foreach (var p in doc.RootElement.EnumerateObject())
+                                env[p.Name] = p.Value.ValueKind == JsonValueKind.String ? (p.Value.GetString() ?? "") : p.Value.ToString();
+                            ParityLog.RecordRuntimeEnv(_loadedTarget, env);
+                        }
                     }
                 }
                 catch { }
@@ -410,6 +460,61 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
                   } catch (e) {}
                   if (typeof cb === 'function') try { cb(prop, picked); } catch (e) {}
                 };
+                // 1:1 Paritäts- & Laufzeit-Diagnose-Bridge
+                window.__feDiagSent = 0;
+                window.__feDiagSeen = Object.create(null);
+                window.__feReportParity = function(category, severity, code, message, details, obj, ref) {
+                  try {
+                    const key = (category||'') + '|' + (code||'') + '|' + (obj||'') + '|' + (ref||'') + '|' + String(message||'').slice(0, 120);
+                    const n = (window.__feDiagSeen[key] || 0) + 1;
+                    window.__feDiagSeen[key] = n;
+                    if (n > 3 && n !== 10 && n !== 50 && n !== 200) return;
+                    if (window.__feDiagSent >= 240) return;
+                    window.__feDiagSent++;
+                    const payload = JSON.stringify({
+                      category: String(category || 'RUNTIME'),
+                      severity: String(severity || 'WARN'),
+                      code: String(code || 'RUNTIME_ISSUE'),
+                      message: String(message || ''),
+                      details: details ? String(details).slice(0, 1200) : undefined,
+                      obj: obj ? String(obj).slice(0, 100) : undefined,
+                      ref: ref ? String(ref).slice(0, 200) : undefined
+                    });
+                    if (window.chrome && window.chrome.webview) window.chrome.webview.postMessage('fe:diag:' + payload);
+                  } catch (e) {}
+                };
+                window.__feReportEnv = function(envObj) {
+                  try {
+                    if (window.chrome && window.chrome.webview && envObj)
+                      window.chrome.webview.postMessage('fe:env:' + JSON.stringify(envObj));
+                  } catch (e) {}
+                };
+                window.addEventListener('error', function(ev) {
+                  try {
+                    const t = ev && ev.target;
+                    if (t && t !== window && t.tagName) {
+                      const tag = String(t.tagName).toUpperCase();
+                      if (tag === 'IMG' || tag === 'VIDEO' || tag === 'AUDIO' || tag === 'SCRIPT' || tag === 'LINK') {
+                        const src = t.currentSrc || t.src || t.href || '';
+                        if (src) window.__feReportParity('ASSETS', 'ERROR', 'RESOURCE_LOAD_FAILED', tag + '-Asset konnte zur Laufzeit nicht geladen werden.', null, tag, src);
+                        return;
+                      }
+                    }
+                    if (ev && ev.message) {
+                      window.__feReportParity('RUNTIME', 'ERROR', 'JS_UNCAUGHT_ERROR', ev.message, (ev.filename || '') + ':' + (ev.lineno || 0) + ':' + (ev.colno || 0));
+                    }
+                  } catch (e) {}
+                }, true);
+                window.addEventListener('unhandledrejection', function(ev) {
+                  try {
+                    const r = ev && ev.reason;
+                    const msg = r && r.message ? r.message : String(r || 'Unhandled Promise Rejection');
+                    window.__feReportParity('RUNTIME', 'ERROR', 'JS_UNHANDLED_REJECTION', msg, r && r.stack ? String(r.stack).slice(0, 600) : null);
+                  } catch (e) {}
+                });
+                window.addEventListener('webglcontextlost', function() {
+                  window.__feReportParity('WEBGL', 'ERROR', 'WEBGL_CONTEXT_LOST', 'WebGL-Kontext ging zur Laufzeit verloren.');
+                }, true);
                 """);
 
             core.DOMContentLoaded += async (_, _) =>
@@ -418,15 +523,21 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
                 await ApplyAudioJsAsync();
             };
 
-            core.NavigationCompleted += async (_, _) =>
+            core.NavigationCompleted += async (_, e) =>
             {
+                if (_disposed) return;
+                if (!e.IsSuccess && !string.IsNullOrEmpty(_loadedTarget))
+                    ParityLog.RecordRuntime(_loadedTarget, "ERROR", "WEBVIEW", "NAVIGATION_FAILED", $"WebView2-Navigation fehlgeschlagen ({e.WebErrorStatus}).", sourceRef: _loadedTarget);
+                else if (e.IsSuccess)
+                    _processCrashCount = 0;
                 core.IsMuted = _muted;
                 await ApplyAudioJsAsync();
                 await PushProjectPropertiesAsync(_loadedTarget);
                 await UpdatePauseAsync();
-                if (!_suspended && !_bridgeTimer.IsEnabled) _bridgeTimer.Start();
+                if (!_disposed && !_suspended && !_bridgeTimer.IsEnabled) _bridgeTimer.Start();
             };
 
+            if (_disposed) return;
             _ready = true;
             if (!string.IsNullOrEmpty(_pendingTarget))
             {
@@ -517,9 +628,20 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
         _keyProc = null;
     }
 
+    public void UpdateBounds(System.Drawing.Rectangle bounds)
+    {
+        if (_bounds == bounds) return;
+        _bounds = bounds;
+        if (!IsLoaded) return;
+        if (DesktopLayer.IsWindowEmbedded(this))
+            DesktopLayer.UpdateEmbeddedBounds(this, _bounds);
+        else
+            Native.PlaceOn(this, _bounds, topmost: false);
+    }
+
     IntPtr OnLowLevelKey(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        if (nCode >= 0 && _ready && !_suspended && !DesktopLayer.Covered && _web.CoreWebView2 != null)
+        if (nCode >= 0 && _ready && !_suspended && !DesktopLayer.IsBoundsCovered(_bounds) && _web.CoreWebView2 != null)
         {
             int msg = wParam.ToInt32();
             if (msg is Native.WM_KEYDOWN or Native.WM_KEYUP)
@@ -561,7 +683,7 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
 
     IntPtr OnLowLevelMouse(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        if (nCode >= 0 && _ready && !_suspended && !DesktopLayer.Covered && _web.CoreWebView2 != null)
+        if (nCode >= 0 && _ready && !_suspended && !DesktopLayer.IsBoundsCovered(_bounds) && _web.CoreWebView2 != null)
         {
             int msg = wParam.ToInt32();
             if (msg is Native.WM_LBUTTONDOWN or Native.WM_LBUTTONUP or Native.WM_RBUTTONDOWN or Native.WM_RBUTTONUP
@@ -571,9 +693,9 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
                 {
                     var info = Marshal.PtrToStructure<Native.MSLLHOOKSTRUCT>(lParam);
                     var hostHwnd = Native.Handle(this);
-                    if (Native.IsPointOverDesktop(info.pt.x, info.pt.y, hostHwnd))
+                    if (_bounds.Contains(info.pt.x, info.pt.y) && Native.IsPointOverDesktop(info.pt.x, info.pt.y, hostHwnd))
                     {
-                        var scr = Native.PrimaryScreenBounds();
+                        var scr = _bounds;
                         int lx = Math.Clamp(info.pt.x - scr.Left, 0, scr.Width);
                         int ly = Math.Clamp(info.pt.y - scr.Top, 0, scr.Height);
                         string? js = null;
@@ -617,6 +739,7 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
     {
         if (!_ready || _web.CoreWebView2 == null) return;
         _loadedTarget = target;
+        ParityLog.ResetRuntimeSession(target);
         _loadedWriteUtc = File.Exists(target) ? File.GetLastWriteTimeUtc(target) : DateTime.MinValue;
         _audioSubscribedByPage = false;
         _mediaSubscribedByPage = false;
@@ -651,7 +774,11 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
                 {
                     if (!string.IsNullOrWhiteSpace(m.Url))
                     {
-                        core.Navigate(m.Url);
+                        if (Uri.TryCreate(m.Url, UriKind.Absolute, out var webUri) &&
+                            (webUri.Scheme == Uri.UriSchemeHttp || webUri.Scheme == Uri.UriSchemeHttps))
+                        {
+                            core.Navigate(m.Url);
+                        }
                         return;
                     }
                     var dir = Path.GetDirectoryName(target)!;
@@ -659,6 +786,11 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
                     var entry = string.IsNullOrWhiteSpace(m.Entry) ? "index.html" : m.Entry.Replace('\\', '/').TrimStart('/');
                     core.SetVirtualHostNameToFolderMapping(host, dir, CoreWebView2HostResourceAccessKind.Allow);
                     core.Navigate($"https://{host}/{EscapeRelativeUrlPath(entry)}");
+                    if (string.Equals(m.Type, "scene", StringComparison.OrdinalIgnoreCase) &&
+                        m.ConverterVersion < SceneWallpaper.CurrentConverterVersion)
+                    {
+                        TryUpgradeSceneInBackground(target, dir, m);
+                    }
                     return;
                 }
             }
@@ -703,6 +835,128 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
         catch (Exception ex) { Config.Log(ex); }
     }
 
+    static readonly HashSet<string> AutoUpgradedManifests = new(StringComparer.OrdinalIgnoreCase);
+
+    void TryUpgradeSceneInBackground(string manifestPath, string targetDir, WebWallpaperManifest manifest)
+    {
+        lock (AutoUpgradedManifests)
+        {
+            if (!AutoUpgradedManifests.Add(manifestPath)) return;
+        }
+        _ = Task.Run(async () =>
+        {
+            string? stageDir = null;
+            try
+            {
+                string? src = !string.IsNullOrWhiteSpace(manifest.SourceFolder) && Directory.Exists(manifest.SourceFolder)
+                    ? manifest.SourceFolder
+                    : null;
+                IReadOnlyList<string>? libs = null;
+                if (src == null && !string.IsNullOrWhiteSpace(manifest.SourceId))
+                {
+                    libs = WallpaperEngineImporter.DiscoverSteamLibraries();
+                    foreach (var lib in libs)
+                    {
+                        var cand = Path.Combine(lib, "steamapps", "workshop", "content", "431960", manifest.SourceId);
+                        if (Directory.Exists(cand)) { src = cand; break; }
+                    }
+                }
+                if (src == null) return;
+
+                var parentDir = Path.GetDirectoryName(targetDir);
+                if (string.IsNullOrWhiteSpace(parentDir)) return;
+                stageDir = Path.Combine(parentDir, Path.GetFileName(targetDir) + ".__upgrade");
+                try { if (Directory.Exists(stageDir)) Directory.Delete(stageDir, true); } catch { }
+
+                var stageManifestPath = await SceneWallpaper.ImportSceneAsync(
+                    src,
+                    string.IsNullOrWhiteSpace(manifest.Title) ? Path.GetFileName(targetDir) : manifest.Title,
+                    pkgRelative: null,
+                    previewFile: null,
+                    System.Threading.CancellationToken.None,
+                    sourceId: manifest.SourceId,
+                    userPropertiesOverrideJson: manifest.UserPropertiesJson,
+                    steamLibraries: libs,
+                    explicitTargetDir: stageDir);
+
+                if (string.IsNullOrWhiteSpace(stageManifestPath) ||
+                    !File.Exists(Path.Combine(stageDir, "index.html")))
+                    return;
+
+                bool wasActive = false;
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    try
+                    {
+                        wasActive = _ready && _web.CoreWebView2 != null &&
+                            string.Equals(_loadedTarget, manifestPath, StringComparison.OrdinalIgnoreCase);
+                        if (wasActive) _web.CoreWebView2!.Navigate("about:blank");
+                    }
+                    catch { }
+                });
+                if (wasActive) await Task.Delay(120);
+
+                var stageAssets = Path.Combine(stageDir, "assets");
+                var targetAssets = Path.Combine(targetDir, "assets");
+                try { if (Directory.Exists(targetAssets)) Directory.Delete(targetAssets, true); } catch { }
+                if (Directory.Exists(stageAssets))
+                {
+                    if (!Directory.Exists(targetAssets))
+                    {
+                        Directory.Move(stageAssets, targetAssets);
+                    }
+                    else
+                    {
+                        foreach (var srcFile in Directory.EnumerateFiles(stageAssets, "*", SearchOption.AllDirectories))
+                        {
+                            var rel = Path.GetRelativePath(stageAssets, srcFile);
+                            var dstFile = Path.Combine(targetAssets, rel);
+                            Directory.CreateDirectory(Path.GetDirectoryName(dstFile)!);
+                            try { File.Copy(srcFile, dstFile, true); } catch { }
+                        }
+                    }
+                }
+
+                File.Copy(Path.Combine(stageDir, "index.html"), Path.Combine(targetDir, "index.html"), true);
+
+                var stagedManifest = TryReadManifest(stageManifestPath);
+                if (stagedManifest != null)
+                {
+                    if (!string.IsNullOrWhiteSpace(manifest.Preview) &&
+                        !manifest.Preview.StartsWith("assets/", StringComparison.OrdinalIgnoreCase) &&
+                        File.Exists(Path.Combine(targetDir, manifest.Preview)))
+                    {
+                        stagedManifest.Preview = manifest.Preview;
+                    }
+                    File.WriteAllText(manifestPath, JsonSerializer.Serialize(stagedManifest, new JsonSerializerOptions { WriteIndented = true }));
+                }
+
+                _ = Dispatcher.BeginInvoke(() =>
+                {
+                    try
+                    {
+                        if (!_disposed && _ready && _web.CoreWebView2 != null &&
+                            string.Equals(_loadedTarget, manifestPath, StringComparison.OrdinalIgnoreCase))
+                        {
+                            var host = VirtualHostForDir(targetDir);
+                            var entryRaw = stagedManifest?.Entry ?? manifest.Entry;
+                            var entry = string.IsNullOrWhiteSpace(entryRaw) ? "index.html" : entryRaw.Replace('\\', '/').TrimStart('/');
+                            _web.CoreWebView2.SetVirtualHostNameToFolderMapping(host, targetDir, CoreWebView2HostResourceAccessKind.Allow);
+                            _web.CoreWebView2.Navigate($"https://{host}/{EscapeRelativeUrlPath(entry)}");
+                        }
+                    }
+                    catch { }
+                });
+            }
+            catch (Exception ex) { Config.Log(ex); }
+            finally
+            {
+                if (!string.IsNullOrWhiteSpace(stageDir))
+                    try { if (Directory.Exists(stageDir)) Directory.Delete(stageDir, true); } catch { }
+            }
+        });
+    }
+
     static string EscapeRelativeUrlPath(string rel)
     {
         string pathPart = rel;
@@ -713,12 +967,14 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
             pathPart = rel[..qIdx];
             suffix = rel[qIdx..];
         }
-        return string.Join("/", pathPart.Split('/', StringSplitOptions.RemoveEmptyEntries).Select(Uri.EscapeDataString)) + suffix;
+        return string.Join("/", pathPart.Split('/', StringSplitOptions.RemoveEmptyEntries)
+            .Where(seg => seg != "." && seg != "..")
+            .Select(Uri.EscapeDataString)) + suffix;
     }
 
     async Task PushLiveBridgeAsync()
     {
-        if (_bridgeBusy || !_ready || _suspended || _web.CoreWebView2 == null || DesktopLayer.Covered) return;
+        if (_disposed || _bridgeBusy || !_ready || _suspended || _web.CoreWebView2 == null || DesktopLayer.IsBoundsCovered(_bounds)) return;
         _bridgeBusy = true;
         try
         {
@@ -729,7 +985,7 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
             {
                 _lastCursorX = pt.x;
                 _lastCursorY = pt.y;
-                var scr = Native.PrimaryScreenBounds();
+                var scr = _bounds;
                 double nx = Math.Clamp((pt.x - scr.Left) / (double)Math.Max(1, scr.Width), 0, 1);
                 double ny = Math.Clamp((pt.y - scr.Top) / (double)Math.Max(1, scr.Height), 0, 1);
                 int lx = Math.Clamp(pt.x - scr.Left, 0, scr.Width);
@@ -1003,7 +1259,7 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
         NAudio.Dsp.FastFourierTransform.FFT(true, 11, _fftL);
         NAudio.Dsp.FastFourierTransform.FFT(true, 11, _fftR);
 
-        var outArr = new float[128];
+        var outArr = _spectrum128;
         double binHz = AudioMonitor.Instance.SampleRate / 2048.0;
         const double lo = 30, hi = 15000;
         for (int b = 0; b < 64; b++)
@@ -1050,7 +1306,7 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
         try
         {
             var lang = CultureInfo.CurrentUICulture.Name.ToLowerInvariant();
-            var scr = Native.PrimaryScreenBounds();
+            var scr = _bounds;
             var genJson = JsonSerializer.Serialize(new
             {
                 fps = 60,
@@ -1117,25 +1373,26 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
             // Directory-Properties für wallpaperRequestRandomFileForProperty auflösen
             var dirFilesMap = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
             var host = VirtualHostForDir(dir);
+            var dirBase = Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
             foreach (var (propName, propEl) in merged)
             {
                 if (propEl.ValueKind != JsonValueKind.Object) continue;
                 var pType = propEl.TryGetProperty("type", out var tEl) && tEl.ValueKind == JsonValueKind.String ? tEl.GetString() : null;
                 if (!string.Equals(pType, "directory", StringComparison.OrdinalIgnoreCase)) continue;
                 var pVal = propEl.TryGetProperty("value", out var vEl) && vEl.ValueKind == JsonValueKind.String ? vEl.GetString() : null;
-                string searchDir = !string.IsNullOrWhiteSpace(pVal) && Directory.Exists(pVal)
-                    ? pVal
-                    : (!string.IsNullOrWhiteSpace(pVal) && Directory.Exists(Path.Combine(dir, pVal.Replace('/', '\\').TrimStart('\\')))
-                        ? Path.Combine(dir, pVal.Replace('/', '\\').TrimStart('\\'))
-                        : dir);
+                string searchDir = dir;
+                if (!string.IsNullOrWhiteSpace(pVal) && !Path.IsPathRooted(pVal))
+                {
+                    var cand = Path.GetFullPath(Path.Combine(dir, pVal.Replace('/', '\\').TrimStart('\\')));
+                    if ((cand.StartsWith(dirBase, StringComparison.OrdinalIgnoreCase) || string.Equals(cand, Path.GetFullPath(dir), StringComparison.OrdinalIgnoreCase)) && Directory.Exists(cand))
+                        searchDir = cand;
+                }
                 try
                 {
                     var files = Directory.EnumerateFiles(searchDir)
                         .Where(f => WallpaperEngine.IsImage(f) || WallpaperEngine.IsVideo(f) || f.EndsWith(".gif", StringComparison.OrdinalIgnoreCase))
                         .Take(256)
-                        .Select(f => f.StartsWith(dir, StringComparison.OrdinalIgnoreCase)
-                            ? $"https://{host}/{EscapeRelativeUrlPath(Path.GetRelativePath(dir, f).Replace('\\', '/'))}"
-                            : new Uri(f).AbsoluteUri)
+                        .Select(f => $"https://{host}/{EscapeRelativeUrlPath(Path.GetRelativePath(dir, f).Replace('\\', '/'))}")
                         .ToList();
                     if (files.Count > 0) dirFilesMap[propName] = files;
                 }
@@ -1150,14 +1407,18 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
         catch { }
     }
 
-    static bool ShouldPause()
+    bool ShouldPause()
     {
         var s = Config.Current;
-        return (DesktopLayer.Covered && s.WallpaperPauseWhenCovered) ||
+        return (DesktopLayer.IsBoundsCovered(_bounds) && s.WallpaperPauseWhenCovered) ||
                (s.WallpaperPauseOnBatterySaver && Native.BatterySaverOn());
     }
 
-    void OnCovered(bool covered) { _ = UpdatePauseAsync(); }
+    void OnCovered(bool covered)
+    {
+        if (!Dispatcher.CheckAccess()) { Dispatcher.BeginInvoke(() => _ = UpdatePauseAsync()); return; }
+        _ = UpdatePauseAsync();
+    }
 
     void OnPower(object? sender, Microsoft.Win32.PowerModeChangedEventArgs e)
     {
@@ -1167,45 +1428,60 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
 
     async Task UpdatePauseAsync()
     {
-        if (!_ready || _web.CoreWebView2 == null) return;
-        bool pause = ShouldPause();
+        if (_disposed || !_ready || _web.CoreWebView2 == null) return;
+        if (_pauseSyncing) { _pausePending = true; return; }
+        _pauseSyncing = true;
         try
         {
-            if (pause && !_suspended)
+            do
             {
-                _bridgeTimer.Stop();
-                try
+                _pausePending = false;
+                if (_disposed || !_ready || _web.CoreWebView2 == null) break;
+                bool pause = ShouldPause();
+                if (pause && !_suspended)
                 {
-                    await _web.CoreWebView2.ExecuteScriptAsync(
-                        "try { if (window.wallpaperPropertyListener && window.wallpaperPropertyListener.setPaused) window.wallpaperPropertyListener.setPaused(true); } catch(e) {}");
+                    _bridgeTimer.Stop();
+                    if (_audioStartedByMe)
+                    {
+                        _audioStartedByMe = false;
+                        if (!Config.Current.Widget("visualizer").Enabled) AudioMonitor.Instance.Stop();
+                    }
+                    try
+                    {
+                        await _web.CoreWebView2.ExecuteScriptAsync(
+                            "try { if (window.wallpaperPropertyListener && window.wallpaperPropertyListener.setPaused) window.wallpaperPropertyListener.setPaused(true); } catch(e) {}");
+                    }
+                    catch { }
+                    if (_disposed) break;
+                    _web.CoreWebView2.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Low;
+                    await _web.CoreWebView2.TrySuspendAsync();
+                    _suspended = true;
                 }
-                catch { }
-                _web.CoreWebView2.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Low;
-                await _web.CoreWebView2.TrySuspendAsync();
-                _suspended = true;
-            }
-            else if (!pause && _suspended)
-            {
-                _web.CoreWebView2.Resume();
-                _web.CoreWebView2.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Normal;
-                _suspended = false;
-                _web.CoreWebView2.IsMuted = _muted;
-                if (_audioSubscribedByPage && !AudioMonitor.Instance.IsActive)
+                else if (!pause && _suspended)
                 {
-                    AudioMonitor.Instance.Start();
-                    _audioStartedByMe = true;
+                    _web.CoreWebView2.Resume();
+                    _web.CoreWebView2.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Normal;
+                    _suspended = false;
+                    _web.CoreWebView2.IsMuted = _muted;
+                    if (_audioSubscribedByPage && !AudioMonitor.Instance.IsActive)
+                    {
+                        AudioMonitor.Instance.Start();
+                        _audioStartedByMe = true;
+                    }
+                    await ApplyAudioJsAsync();
+                    if (_disposed) break;
+                    try
+                    {
+                        await _web.CoreWebView2.ExecuteScriptAsync(
+                            "try { window.__feResumeMedia && window.__feResumeMedia(); if (window.wallpaperPropertyListener && window.wallpaperPropertyListener.setPaused) window.wallpaperPropertyListener.setPaused(false); } catch(e) {}");
+                    }
+                    catch { }
+                    if (!_disposed && !_suspended) _bridgeTimer.Start();
                 }
-                await ApplyAudioJsAsync();
-                try
-                {
-                    await _web.CoreWebView2.ExecuteScriptAsync(
-                        "try { window.__feResumeMedia && window.__feResumeMedia(); if (window.wallpaperPropertyListener && window.wallpaperPropertyListener.setPaused) window.wallpaperPropertyListener.setPaused(false); } catch(e) {}");
-                }
-                catch { }
-                _bridgeTimer.Start();
-            }
+            } while (_pausePending && !_disposed);
         }
         catch { }
+        finally { _pauseSyncing = false; }
     }
 
     public static WebWallpaperManifest? TryReadManifest(string path)

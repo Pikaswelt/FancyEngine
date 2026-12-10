@@ -30,7 +30,7 @@ sealed class SetupWindow : Window
 {
     static readonly string VersionText = typeof(SetupWindow).Assembly.GetName().Version is { } v
         ? $"{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}"
-        : "0.6.12";
+        : "0.6.24";
     readonly string _installDir = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "FancyEngine");
 
@@ -216,6 +216,7 @@ sealed class SetupWindow : Window
 
         root.Children.Add(layout);
         Content = root;
+        Closing += (_, e) => { if (_installing) e.Cancel = true; };
     }
 
     static Button MakeButton(string text, bool accent)
@@ -273,7 +274,10 @@ sealed class SetupWindow : Window
                 catch { }
                 foreach (var p in Process.GetProcessesByName("FancyEngine"))
                 {
-                    try { if (!p.WaitForExit(1500)) p.Kill(); } catch { }
+                    using (p)
+                    {
+                        try { if (!p.WaitForExit(1500)) p.Kill(); } catch { }
+                    }
                 }
                 Thread.Sleep(300);
 
@@ -291,11 +295,13 @@ sealed class SetupWindow : Window
                 using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
                 int total = Math.Max(1, archive.Entries.Count);
                 int idx = 0;
+                string fullInstallRoot = Path.GetFullPath(_installDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                                         + Path.DirectorySeparatorChar;
                 foreach (var entry in archive.Entries)
                 {
                     idx++;
                     var dest = Path.GetFullPath(Path.Combine(_installDir, entry.FullName));
-                    if (!dest.StartsWith(Path.GetFullPath(_installDir), StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!dest.StartsWith(fullInstallRoot, StringComparison.OrdinalIgnoreCase)) continue;
                     if (string.IsNullOrEmpty(entry.Name))
                     {
                         Directory.CreateDirectory(dest);

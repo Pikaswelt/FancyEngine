@@ -22,6 +22,14 @@ public static class Program
     [STAThread]
     public static void Main(string[] args)
     {
+        // "--mcp": Headless Stdio-MCP-Bridge für Claude Desktop, Claude Code, Antigravity CLI & Antigravity IDE
+        // Läuft komplett ohne WPF-Fenster und ohne Single-Instance-Mutex-Konflikt!
+        if (args.Contains("--mcp"))
+        {
+            Environment.ExitCode = FancyMcpServer.RunStdioBridge();
+            return;
+        }
+
         // "--uninstall" muss auch dann laufen, wenn die App gerade läuft (beendet sie selbst).
         if (!args.Contains("--uninstall"))
         {
@@ -31,9 +39,20 @@ public static class Program
                 // Läuft schon: nur melden, was gewünscht ist, und sofort beenden.
                 try
                 {
-                    var name = args.Contains("--intro") ? @"Local\FancyEngine.Intro" : @"Local\FancyEngine.OpenSettings";
-                    using var signal = new EventWaitHandle(false, EventResetMode.AutoReset, name);
-                    signal.Set();
+                    var name = args.Contains("--intro")
+                        ? @"Local\FancyEngine.Intro"
+                        : (args.Contains("--taskmgr") ? @"Local\FancyEngine.TaskManager" : @"Local\FancyEngine.OpenSettings");
+                    EventWaitHandle? signal = null;
+                    for (int attempt = 0; attempt < 20; attempt++)
+                    {
+                        if (EventWaitHandle.TryOpenExisting(name, out signal))
+                            break;
+                        Thread.Sleep(50);
+                    }
+                    if (signal == null)
+                        signal = new EventWaitHandle(false, EventResetMode.AutoReset, name);
+                    using (signal)
+                        signal.Set();
                 }
                 catch { }
                 return;
@@ -57,6 +76,8 @@ public static class Program
         var app = new App();
         app.InitializeComponent();
         app.Run();
+        try { _instance?.ReleaseMutex(); } catch { }
+        _instance?.Dispose();
     }
 
     static void WarmVideoFileCacheAsync()

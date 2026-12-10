@@ -19,6 +19,7 @@ public partial class SettingsWindow : Window
     static readonly (string Key, string Glyph, string Title, string? Group)[] Pages =
     [
         ("home",      "\uE80F", "Home",             "ÜBERSICHT"),
+        ("os",        "\uE770", "OS",               null),
         ("desktop",   "",      "Desktop",          "DESKTOP"),
         ("presets",   "",      "Homescreens",      null),
         ("apps",      "",      "Desktop-Apps",     null),
@@ -27,12 +28,16 @@ public partial class SettingsWindow : Window
         ("wallpaper", "",      "Hintergrund",      "MEDIEN & OPTIK"),
         ("weimport",  "\uE896", "Wallpaper Engine", null),
         ("look",      "",      "Aussehen",         null),
+        ("cursor",    "\uE962", "Mauszeiger",       null),
         ("rgb",       "\uE790", "PC-Beleuchtung",   null),
+        ("keyboard",  "\uE765", "Tastatur-RGB",     null),
         ("taskbar",   "",      "Taskleiste",       "SYSTEM & AUDIO"),
+        ("taskmgr",   "\uE9D9", "Task-Manager",     null),
         ("volume",    "",      "Lautstärke",       null),
         ("notify",    "",      "Benachrichtigungen", null),
         ("lock",      "",      "Sperrbildschirm",  null),
         ("boot",      "",      "Start-Animation",  null),
+        ("mcp",       "\uE99A", "KI & MCP",         null),
         ("system",    "",      "System",           null),
     ];
 
@@ -45,6 +50,8 @@ public partial class SettingsWindow : Window
     readonly DispatcherTimer _apply = new() { Interval = TimeSpan.FromMilliseconds(70) };
     readonly DispatcherTimer _save = new() { Interval = TimeSpan.FromMilliseconds(500) };
     readonly Dictionary<string, RadioButton> _nav = new();
+    System.Threading.CancellationTokenSource? _kbResCts;
+    bool _easySetupBusy;
     string _page = "home";
 
     public SettingsWindow()
@@ -59,7 +66,15 @@ public partial class SettingsWindow : Window
         {
             try { _ytCts?.Cancel(); } catch { }
             try { _weCts?.Cancel(); } catch { }
+            try { _kbResCts?.Cancel(); } catch { }
+            if (_apply.IsEnabled)
+            {
+                _apply.Stop();
+                if (!App.Exiting) App.Current.ApplySettings();
+            }
             if (_save.IsEnabled) { _save.Stop(); SaveNow(); }
+            AppBackdropImage.Source = null;
+            PageHost.Content = null;
         };
 
         foreach (var (key, glyph, title, group) in Pages)
@@ -106,6 +121,7 @@ public partial class SettingsWindow : Window
         PageHost.Content = key switch
         {
             "home" => HomePage(),
+            "os" => OsPage(),
             "desktop" => DesktopPage(),
             "presets" => PresetsPage(),
             "dock" => DockPage(),
@@ -114,12 +130,16 @@ public partial class SettingsWindow : Window
             "wallpaper" => WallpaperPage(),
             "weimport" => WallpaperEngineImportPage(),
             "rgb" => RgbPage(),
+            "keyboard" => KeyboardRgbPage(),
             "taskbar" => TaskbarPage(),
+            "taskmgr" => TaskManagerPage(),
             "notify" => NotifyPage(),
             "volume" => VolumePage(),
             "look" => LookPage(),
+            "cursor" => CursorPage(),
             "lock" => LockPage(),
             "boot" => BootPage(),
+            "mcp" => McpPage(),
             "system" => SystemPage(),
             _ => HomePage(),
         };
@@ -176,6 +196,7 @@ public partial class SettingsWindow : Window
 
     void UpdateWeSyncProgress(double percent, string status)
     {
+        if (!IsLoaded) return;
         double p = Math.Clamp(percent, 0, 100);
         WeSyncSubtitle.Text = status;
         double maxW = WeSyncBarWrap.ActualWidth > 40 ? WeSyncBarWrap.ActualWidth : 540;
@@ -317,8 +338,13 @@ public partial class SettingsWindow : Window
             b.Margin = new Thickness(0, 0, 8, 8);
             heroBtns.Children.Add(b);
         }
-        AddQuickBtn("Wallpaper Engine 1-Klick-Sync", () => ShowPage("weimport"), accent: true);
+        AddQuickBtn("OS-Zentrale", () => ShowPage("os"), accent: true);
+        AddQuickBtn("Wallpaper Engine 1-Klick-Sync", () => ShowPage("weimport"));
         AddQuickBtn("Startmenü anpassen", () => ShowPage("startmenu"));
+        AddQuickBtn("Tastatur-RGB", () => ShowPage("keyboard"));
+        AddQuickBtn("Task-Manager", () => ShowPage("taskmgr"));
+        AddQuickBtn("KI & MCP", () => ShowPage("mcp"));
+        AddQuickBtn("Mauszeiger", () => ShowPage("cursor"));
         AddQuickBtn("Discord-Widget", () => { s.Widget("discord").Enabled = !s.Widget("discord").Enabled; Changed(); RefreshPage("home"); });
         AddQuickBtn(App.Current.EditMode ? "Anordnen beenden" : "Widgets anordnen", () => { App.Current.SetEditMode(!App.Current.EditMode); RefreshPage("home"); });
         AddQuickBtn("Homescreens", () => ShowPage("presets"));
@@ -451,6 +477,602 @@ public partial class SettingsWindow : Window
         return p;
     }
 
+    static readonly string[] DefaultDesktopWidgets = ["label", "clock", "calendar", "visualizer", "media"];
+    static List<string>? _savedDesktopWidgets;
+    static string _savedWinKeyMode = "both";
+    static string? _savedAppBackdrop;
+
+    static bool IsFromInteractiveControl(DependencyObject? src)
+    {
+        while (src != null)
+        {
+            if (src is System.Windows.Controls.Primitives.ButtonBase) return true;
+            src = src is Visual or System.Windows.Media.Media3D.Visual3D
+                ? VisualTreeHelper.GetParent(src)
+                : LogicalTreeHelper.GetParent(src);
+        }
+        return false;
+    }
+
+    FrameworkElement OsPage()
+    {
+        var s = Config.Current;
+        var p = Page("OS",
+            "Alle Windows-11-Design- & System-Module von FancyEngine an einem Ort – Schalter zum Ein-/Ausschalten, Doppelklick auf eine Kachel öffnet direkt die zugehörigen Einstellungen.");
+
+        bool HasCustomWallpaper() =>
+            !string.IsNullOrWhiteSpace(s.WallpaperFile) ||
+            s.WallpaperRandomEnabled ||
+            WallpaperEngine.ActiveScheduleEntry() != null;
+
+        bool AnyDesktopWidgetOn() =>
+            App.WidgetTypes.Any(w => w.Key != "dock" && s.Widget(w.Key).Enabled);
+
+        void SetDesktopWidgets(bool on)
+        {
+            if (on)
+            {
+                var restore = (_savedDesktopWidgets != null && _savedDesktopWidgets.Count > 0)
+                    ? _savedDesktopWidgets
+                    : DefaultDesktopWidgets.ToList();
+                foreach (var key in restore) s.Widget(key).Enabled = true;
+            }
+            else
+            {
+                _savedDesktopWidgets = App.WidgetTypes
+                    .Where(w => w.Key != "dock" && s.Widget(w.Key).Enabled)
+                    .Select(w => w.Key)
+                    .ToList();
+                foreach (var w in App.WidgetTypes)
+                    if (w.Key != "dock") s.Widget(w.Key).Enabled = false;
+            }
+        }
+
+        void SetCustomWallpaper(bool on)
+        {
+            if (on)
+            {
+                s.WallpaperEnabled = true;
+                if (!HasCustomWallpaper())
+                {
+                    var lib = WallpaperEngine.Library();
+                    if (lib.Length > 0) s.WallpaperFile = lib[0];
+                }
+            }
+            else
+            {
+                s.WallpaperEnabled = false;
+            }
+        }
+
+        void SetStartMenu(bool on)
+        {
+            if (on)
+            {
+                s.Launcher.WinKeyMode = string.IsNullOrWhiteSpace(_savedWinKeyMode) || _savedWinKeyMode == "off"
+                    ? "both"
+                    : _savedWinKeyMode;
+                s.WinKeyOpensLauncher = true;
+            }
+            else
+            {
+                if (s.Launcher.WinKeyMode != "off") _savedWinKeyMode = s.Launcher.WinKeyMode;
+                s.Launcher.WinKeyMode = "off";
+                s.WinKeyOpensLauncher = false;
+                s.Launcher.ExtraMenuKeyEnabled = false;
+            }
+        }
+
+        void SetAppBackdrop(bool on)
+        {
+            if (on)
+            {
+                s.AppBackdrop = !string.IsNullOrWhiteSpace(_savedAppBackdrop)
+                    ? _savedAppBackdrop
+                    : AppBackdrops.DefaultFileName;
+            }
+            else
+            {
+                if (!string.IsNullOrWhiteSpace(s.AppBackdrop)) _savedAppBackdrop = s.AppBackdrop;
+                s.AppBackdrop = "";
+            }
+            ApplyAppBackdrop();
+        }
+
+        var moduleSyncs = new List<Action>();
+        var moduleGetters = new List<Func<bool>>();
+        var summaryText = new TextBlock
+        {
+            FontSize = 13,
+            Foreground = Subtle,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 4, 0, 0)
+        };
+
+        void SyncSummaryAndCards()
+        {
+            foreach (var sync in moduleSyncs) sync();
+            int active = moduleGetters.Count(g => g());
+            summaryText.Text = $"{active} von {moduleGetters.Count} OS-Modulen aktiv · Doppelklick auf eine Kachel springt direkt zu den Detail-Einstellungen.";
+        }
+
+        Border OsToggleCard(
+            string glyph,
+            string title,
+            Func<string> statusProvider,
+            string targetPage,
+            string targetLabel,
+            Func<bool> getValue,
+            Action<bool> setValue,
+            bool callChanged = true)
+        {
+            moduleGetters.Add(getValue);
+
+            var iconText = new TextBlock
+            {
+                Text = glyph,
+                FontFamily = (FontFamily)FindResource("IconFont"),
+                FontSize = 16,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            var iconBadge = new Border
+            {
+                Width = 36,
+                Height = 36,
+                CornerRadius = new CornerRadius(10),
+                Margin = new Thickness(0, 0, 12, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                BorderBrush = Theme.Frozen(new SolidColorBrush(Color.FromArgb(0x20, 255, 255, 255))),
+                BorderThickness = new Thickness(1),
+                Child = iconText
+            };
+
+            var titleTb = new TextBlock
+            {
+                Text = title,
+                FontSize = 14,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Brushes.White,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            var statusTb = new TextBlock
+            {
+                FontSize = 11.5,
+                Foreground = Subtle,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Margin = new Thickness(0, 2, 0, 0)
+            };
+
+            var cb = new CheckBox
+            {
+                IsChecked = getValue(),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(10, 0, 0, 0)
+            };
+
+            var topRow = new DockPanel();
+            DockPanel.SetDock(iconBadge, Dock.Left);
+            DockPanel.SetDock(cb, Dock.Right);
+            topRow.Children.Add(iconBadge);
+            topRow.Children.Add(cb);
+            topRow.Children.Add(new StackPanel
+            {
+                VerticalAlignment = VerticalAlignment.Center,
+                Children = { titleTb, statusTb }
+            });
+
+            var stateDot = new Ellipse
+            {
+                Width = 6,
+                Height = 6,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 6, 0)
+            };
+            var stateLabel = new TextBlock
+            {
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            var stateWrap = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center,
+                Children = { stateDot, stateLabel }
+            };
+            var jumpHint = new TextBlock
+            {
+                Text = $"Doppelklick → {targetLabel}",
+                FontSize = 11,
+                Foreground = new SolidColorBrush(Color.FromArgb(0x78, 255, 255, 255)),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+
+            var bottomRow = new DockPanel { LastChildFill = false, Margin = new Thickness(0, 11, 0, 0) };
+            DockPanel.SetDock(stateWrap, Dock.Left);
+            DockPanel.SetDock(jumpHint, Dock.Right);
+            bottomRow.Children.Add(stateWrap);
+            bottomRow.Children.Add(jumpHint);
+
+            var card = new Border
+            {
+                Margin = new Thickness(6),
+                Padding = new Thickness(16, 14, 16, 12),
+                CornerRadius = new CornerRadius(14),
+                Cursor = Cursors.Hand,
+                Background = (Brush)FindResource("CardGlassBrush"),
+                BorderThickness = new Thickness(1),
+                ToolTip = $"Schalter: Ein/Aus · Doppelklick: {targetLabel}-Einstellungen öffnen",
+                Child = new StackPanel { Children = { topRow, bottomRow } }
+            };
+
+            bool hovering = false;
+            bool syncing = false;
+
+            void SyncVisual()
+            {
+                bool on = getValue();
+                syncing = true;
+                if (cb.IsChecked != on) cb.IsChecked = on;
+                syncing = false;
+
+                statusTb.Text = statusProvider();
+                stateLabel.Text = on ? "Aktiv" : "Aus";
+                stateLabel.Foreground = on
+                    ? new SolidColorBrush(Color.FromRgb(0x63, 0xE6, 0x8C))
+                    : new SolidColorBrush(Color.FromArgb(0x88, 255, 255, 255));
+                stateDot.Fill = on
+                    ? new SolidColorBrush(Color.FromRgb(0x30, 0xD1, 0x58))
+                    : new SolidColorBrush(Color.FromArgb(0x44, 255, 255, 255));
+
+                if (on)
+                {
+                    iconBadge.SetResourceReference(Border.BackgroundProperty, "AccentSoftBrush");
+                    iconText.Foreground = Brushes.White;
+                }
+                else
+                {
+                    iconBadge.Background = new SolidColorBrush(Color.FromArgb(0x14, 255, 255, 255));
+                    iconText.Foreground = Subtle;
+                }
+
+                if (hovering)
+                {
+                    card.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
+                    jumpHint.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+                }
+                else if (on)
+                {
+                    card.BorderBrush = new SolidColorBrush(Color.FromArgb(0x48, 255, 255, 255));
+                    jumpHint.Foreground = new SolidColorBrush(Color.FromArgb(0x88, 255, 255, 255));
+                }
+                else
+                {
+                    card.BorderBrush = (Brush)FindResource("CardEdgeBrush");
+                    jumpHint.Foreground = new SolidColorBrush(Color.FromArgb(0x66, 255, 255, 255));
+                }
+            }
+
+            void OnToggle(bool v)
+            {
+                if (syncing) return;
+                setValue(v);
+                if (callChanged) Changed();
+                SyncSummaryAndCards();
+            }
+
+            cb.Checked += (_, _) => OnToggle(true);
+            cb.Unchecked += (_, _) => OnToggle(false);
+
+            card.MouseEnter += (_, _) => { hovering = true; SyncVisual(); };
+            card.MouseLeave += (_, _) => { hovering = false; SyncVisual(); };
+            card.MouseLeftButtonDown += (_, e) =>
+            {
+                if (e.ClickCount == 2 && !IsFromInteractiveControl(e.OriginalSource as DependencyObject))
+                {
+                    e.Handled = true;
+                    ShowPage(targetPage);
+                }
+            };
+
+            moduleSyncs.Add(SyncVisual);
+            return card;
+        }
+
+        // ---- Hero-Steuerleiste ----
+        var allOnBtn = Btn("OS-Modus aktivieren", () =>
+        {
+            s.TaskbarEnabled = true;
+            SetStartMenu(true);
+            SetCustomWallpaper(true);
+            s.Widget("dock").Enabled = true;
+            if (!AnyDesktopWidgetOn()) SetDesktopWidgets(true);
+            s.TitlebarEnabled = true;
+            s.CustomCursorEnabled = true;
+            s.WindowSwipeOwnEnabled = true;
+            s.WindowSwipeExternalEnabled = true;
+            s.HideDesktopIcons = true;
+            s.NotificationsEnabled = true;
+            s.BootAnimation = true;
+            if (string.IsNullOrWhiteSpace(s.AppBackdrop)) SetAppBackdrop(true);
+            Changed();
+            SyncSummaryAndCards();
+        }, accent: true);
+
+        var allOffBtn = Btn("Windows-Standard (Alles aus)", () =>
+        {
+            s.TaskbarEnabled = false;
+            s.TaskbarCompletelyHidden = false;
+            s.TaskbarHideOnDesktop = false;
+            SetStartMenu(false);
+            SetCustomWallpaper(false);
+            s.Widget("dock").Enabled = false;
+            if (AnyDesktopWidgetOn()) SetDesktopWidgets(false);
+            s.TitlebarEnabled = false;
+            s.CustomCursorEnabled = false;
+            s.WindowSwipeOwnEnabled = false;
+            s.WindowSwipeExternalEnabled = false;
+            s.HideDesktopIcons = false;
+            s.NotificationsEnabled = false;
+            s.LockOnStart = false;
+            s.LockOnResume = false;
+            s.BootAnimation = false;
+            s.SoundBoostEnabled = false;
+            s.VolumeKeepMax = false;
+            s.VolumeKeepMicMax = false;
+            s.VolumeKeepMicBoost = false;
+            s.RgbEnabled = false;
+            s.KeyboardRgbEnabled = false;
+            s.TaskManagerEnabled = false;
+            s.McpEnabled = false;
+            SetAppBackdrop(false);
+            Changed();
+            SyncSummaryAndCards();
+        });
+
+        p.Children.Add(Card(
+            Row("FancyEngine OS-Zentrale", null, Buttons(allOnBtn, allOffBtn), "\uE770", summaryText)));
+
+        System.Windows.Controls.Primitives.UniformGrid MakeGrid() =>
+            new() { Columns = 2, Margin = new Thickness(-6, 0, -6, 6) };
+
+        // ---- Sektion 1: Shell & Oberfläche ----
+        p.Children.Add(Section("Shell & Oberfläche"));
+        var gShell = MakeGrid();
+
+        gShell.Children.Add(OsToggleCard(
+            "", "Taskleiste (Design)",
+            () => s.TaskbarCompletelyHidden
+                ? "Ausgeblendet · Design bereit"
+                : (s.TaskbarEnabled
+                    ? $"Aktiv · {(s.TaskbarHideOnDesktop ? "Auto-Ausblenden auf Desktop" : "Transparent / Acryl")}"
+                    : "Normales Windows-Aussehen"),
+            "taskbar", "Taskleiste",
+            () => s.TaskbarEnabled,
+            v => s.TaskbarEnabled = v));
+
+        gShell.Children.Add(OsToggleCard(
+            "\uE711", "Taskleiste komplett ausblenden",
+            () => s.TaskbarCompletelyHidden
+                ? "Windows-Taskleiste dauerhaft versteckt"
+                : (s.TaskbarHideOnDesktop ? "Nur auf Desktop ausgeblendet" : "Windows-Taskleiste sichtbar"),
+            "taskbar", "Taskleiste",
+            () => s.TaskbarCompletelyHidden,
+            v => s.TaskbarCompletelyHidden = v));
+
+        gShell.Children.Add(OsToggleCard(
+            "\uE71D", "Windows-Menü (Startmenü)",
+            () => (s.Launcher.WinKeyMode != "off" || s.Launcher.ExtraMenuKeyEnabled)
+                ? $"Layout: {s.Launcher.LayoutMode} · Win-Taste: {s.Launcher.WinKeyMode}"
+                : "Standard Windows-11-Startmenü",
+            "startmenu", "Startmenü",
+            () => s.Launcher.WinKeyMode != "off" || s.Launcher.ExtraMenuKeyEnabled,
+            SetStartMenu));
+
+        gShell.Children.Add(OsToggleCard(
+            "", "Custom Hintergrund",
+            () =>
+            {
+                if (!s.WallpaperEnabled) return "Aus (Windows-Hintergrund)";
+                var active = WallpaperEngine.ActiveFile ?? s.WallpaperFile;
+                if (!string.IsNullOrWhiteSpace(active))
+                {
+                    var src = WallpaperEngine.ActiveSourceLabel;
+                    if (string.IsNullOrEmpty(src) || src == "Aus")
+                        src = WallpaperEngine.ActiveScheduleEntry() != null ? "Zeitplan" : (s.WallpaperRandomEnabled ? "Zufall" : "Aktiv");
+                    return $"{WallpaperEngine.GetDisplayName(active)} · {src}";
+                }
+                return s.WallpaperRandomEnabled ? "Zufälliger Hintergrund aktiv" : "Kein Hintergrund gewählt";
+            },
+            "wallpaper", "Hintergrund",
+            () => s.WallpaperEnabled && HasCustomWallpaper(),
+            SetCustomWallpaper));
+
+        gShell.Children.Add(OsToggleCard(
+            "", "Dock (App-Leiste)",
+            () => s.Widget("dock").Enabled
+                ? $"{s.DockItems.Count} angeheftete Apps im Dock"
+                : "Dock ausgeblendet",
+            "dock", "Dock",
+            () => s.Widget("dock").Enabled,
+            v => s.Widget("dock").Enabled = v));
+
+        gShell.Children.Add(OsToggleCard(
+            "", "Desktop-Widgets",
+            () =>
+            {
+                int cnt = App.WidgetTypes.Count(w => w.Key != "dock" && s.Widget(w.Key).Enabled);
+                int max = App.WidgetTypes.Length - 1;
+                return cnt > 0 ? $"{cnt} von {max} Widgets aktiv" : "Alle Desktop-Widgets aus";
+            },
+            "desktop", "Desktop",
+            AnyDesktopWidgetOn,
+            SetDesktopWidgets));
+
+        p.Children.Add(gShell);
+
+        // ---- Sektion 2: Fenster, Optik & Eingabe ----
+        p.Children.Add(Section("Fenster, Optik & Eingabe"));
+        var gVisual = MakeGrid();
+
+        gVisual.Children.Add(OsToggleCard(
+            "", "Titelleisten einfärben",
+            () => s.TitlebarEnabled
+                ? $"Farbe {s.TitlebarColor} · Akzent-Rand {(s.TitlebarAccentBorder ? "an" : "aus")}"
+                : "Standard Windows-Titelleisten",
+            "look", "Aussehen",
+            () => s.TitlebarEnabled,
+            v => s.TitlebarEnabled = v));
+
+        gVisual.Children.Add(OsToggleCard(
+            "\uE962", "Custom Mauszeiger",
+            () => s.CustomCursorEnabled
+                ? $"Stil: {s.CustomCursorStyle} · {s.CustomCursorSize} px"
+                : "Standard Windows-Mauszeiger",
+            "cursor", "Mauszeiger",
+            () => s.CustomCursorEnabled,
+            v => s.CustomCursorEnabled = v));
+
+        gVisual.Children.Add(OsToggleCard(
+            "\uE73E", "Fenster-Animationen (Swipe)",
+            () => (s.WindowSwipeOwnEnabled || s.WindowSwipeExternalEnabled)
+                ? $"{(s.WindowSwipeExternalEnabled ? "Alle Fenster" : "Nur FancyEngine")} · {s.WindowSwipeDirection} ({s.WindowSwipeDurationMs:0} ms)"
+                : "Keine Swipe-Einblendung",
+            "look", "Aussehen",
+            () => s.WindowSwipeOwnEnabled || s.WindowSwipeExternalEnabled,
+            v => { s.WindowSwipeOwnEnabled = v; s.WindowSwipeExternalEnabled = v; }));
+
+        gVisual.Children.Add(OsToggleCard(
+            "", "Desktop-Symbole ersetzen",
+            () => s.HideDesktopIcons
+                ? $"Windows-Symbole aus · {s.DesktopApps.Count} FancyEngine-Apps"
+                : "Normale Windows-Desktopsymbole",
+            "apps", "Desktop-Apps",
+            () => s.HideDesktopIcons,
+            v => s.HideDesktopIcons = v));
+
+        gVisual.Children.Add(OsToggleCard(
+            "", "Fest im Desktop verankern",
+            () => s.EmbedInDesktop ? DesktopLayer.EmbedStatusText : "Standard-Fenstermodus",
+            "desktop", "Desktop",
+            () => s.EmbedInDesktop,
+            v => s.EmbedInDesktop = v));
+
+        gVisual.Children.Add(OsToggleCard(
+            "\uEB9F", "App-Hintergrundbild",
+            () =>
+            {
+                if (string.IsNullOrWhiteSpace(s.AppBackdrop)) return "Schlichtes Dunkel";
+                var name = AppBackdrops.All.FirstOrDefault(b => string.Equals(b.FileName, s.AppBackdrop, StringComparison.OrdinalIgnoreCase))?.Title
+                    ?? System.IO.Path.GetFileNameWithoutExtension(s.AppBackdrop);
+                return $"{name} ({s.AppBackdropOpacity * 100:0} %)";
+            },
+            "look", "Aussehen",
+            () => !string.IsNullOrWhiteSpace(s.AppBackdrop),
+            SetAppBackdrop));
+
+        p.Children.Add(gVisual);
+
+        // ---- Sektion 3: System, Boot & Hardware ----
+        p.Children.Add(Section("System, Boot & Hardware"));
+        var gSystem = MakeGrid();
+
+        gSystem.Children.Add(OsToggleCard(
+            "", "Eigene Benachrichtigungen",
+            () => s.NotificationsEnabled
+                ? (s.NotificationsDoNotDisturb ? "Aktiv · Nicht stören" : NotificationCenter.Status)
+                : "Standard Windows-Banner",
+            "notify", "Benachrichtigungen",
+            () => s.NotificationsEnabled,
+            v => s.NotificationsEnabled = v));
+
+        gSystem.Children.Add(OsToggleCard(
+            "", "Sperrbildschirm (PIN)",
+            () => (s.LockOnStart || s.LockOnResume)
+                ? (Config.HasPin ? $"Aktiv · PIN ({s.PinLength} Ziffern)" : "Aktiv · Keine PIN gesetzt!")
+                : "Aus",
+            "lock", "Sperrbildschirm",
+            () => s.LockOnStart || s.LockOnResume,
+            v => { s.LockOnStart = v; s.LockOnResume = v; }));
+
+        gSystem.Children.Add(OsToggleCard(
+            "", "Start-Animation (Boot-Intro)",
+            () => s.BootAnimation
+                ? $"Stil: {(s.BootStyle == "stripe" ? "Streifen-Logo" : "Standard")} · max. {s.BootMaxSeconds:0} s"
+                : "Kein Intro beim Start",
+            "boot", "Start-Animation",
+            () => s.BootAnimation,
+            v => s.BootAnimation = v));
+
+        gSystem.Children.Add(OsToggleCard(
+            "", "Sound-Booster & Lautstärke",
+            () => s.SoundBoostEnabled
+                ? $"Booster: {s.SoundBoostPercent:0} % · Bass +{s.SoundBassBoostDb:0} dB"
+                : (s.VolumeKeepMax || s.VolumeKeepMicMax
+                    ? "Auto-Maximum aktiv"
+                    : $"Ausgabe: {Math.Round(VolumeEngine.GetOutput() * 100):0} %"),
+            "volume", "Lautstärke",
+            () => s.SoundBoostEnabled || s.VolumeKeepMax || s.VolumeKeepMicMax,
+            v =>
+            {
+                if (v) s.SoundBoostEnabled = true;
+                else { s.SoundBoostEnabled = false; s.VolumeKeepMax = false; s.VolumeKeepMicMax = false; s.VolumeKeepMicBoost = false; }
+            }));
+
+        gSystem.Children.Add(OsToggleCard(
+            "\uE790", "PC-Beleuchtung (RGB)",
+            () => s.RgbEnabled
+                ? (RgbEngine.HardwareFound ? $"Aktiv · Modus: {s.RgbMode}" : "An (kein RGB-Gerät erkannt)")
+                : "RGB-Steuerung aus",
+            "rgb", "PC-Beleuchtung",
+            () => s.RgbEnabled,
+            v => s.RgbEnabled = v));
+
+        gSystem.Children.Add(OsToggleCard(
+            "\uE765", "Tastatur-RGB (FUN68 & mehr)",
+            () => s.KeyboardRgbEnabled
+                ? (KeyboardRgbEngine.ActiveControllerReady ? $"Aktiv · {KeyboardRgbEngine.PrimaryDeviceLabel}" : KeyboardRgbEngine.PrimaryDeviceLabel)
+                : (KeyboardRgbEngine.HasSupportedKeyboard ? "Unterstützte Tastatur erkannt · Aus" : "Tastatur-RGB aus"),
+            "keyboard", "Tastatur-RGB",
+            () => s.KeyboardRgbEnabled,
+            v => { s.KeyboardRgbEnabled = v; KeyboardRgbEngine.Apply(); }));
+
+        gSystem.Children.Add(OsToggleCard(
+            "\uE9D9", "Custom Task-Manager",
+            () => s.TaskManagerEnabled
+                ? (TaskManagerSystemHook.IsSystemReplaced()
+                    ? "Aktiv · Ersetzt Windows Task-Manager systemweit"
+                    : (s.TaskManagerInterceptShortcut ? "Aktiv · Strg+Shift+Esc öffnet FancyEngine" : "Aktiv (über Tray / Einstellungen)"))
+                : "Aus (Standard Windows Task-Manager)",
+            "taskmgr", "Task-Manager",
+            () => s.TaskManagerEnabled,
+            v => s.TaskManagerEnabled = v));
+
+        gSystem.Children.Add(OsToggleCard(
+            "\uE99A", "KI & MCP-Server (/fancyengine)",
+            () => s.McpEnabled
+                ? (FancyMcpServer.IsRunning ? $"Aktiv · Port {FancyMcpServer.ActivePort} · {FancyMcpServer.ToolCount} Tools" : "Aktiv (startet …)")
+                : "Aus (muss erst aktiviert werden)",
+            "mcp", "KI & MCP",
+            () => s.McpEnabled,
+            v => { s.McpEnabled = v; FancyMcpServer.Apply(); }));
+
+        gSystem.Children.Add(OsToggleCard(
+            "", "Mit Windows starten",
+            () => Autostart.IsEnabled ? "Startet automatisch nach Anmeldung" : "Nur manueller Start",
+            "system", "System",
+            () => Autostart.IsEnabled,
+            v => { try { Autostart.Set(v); } catch (Exception ex) { Config.Log(ex); } },
+            callChanged: false));
+
+        p.Children.Add(gSystem);
+
+        SyncSummaryAndCards();
+        return p;
+    }
+
     FrameworkElement DesktopPage()
     {
         var p = Page("Desktop", "Widgets liegen direkt auf deinem Desktop – immer hinter deinen Fenstern. Apps bleiben ganz normal im Vollbild.");
@@ -462,8 +1084,8 @@ public partial class SettingsWindow : Window
                 Toggle(Config.Current.TaskbarCompletelyHidden, v => { Config.Current.TaskbarCompletelyHidden = v; RefreshPage("desktop"); }), "\uE711"),
             Row("Taskleiste automatisch ausblenden", "Aus = die untere Leiste bleibt immer sichtbar · Ein = klappt auf dem Desktop animiert weg und fährt am unteren Rand wieder hoch",
                 Toggle(Config.Current.TaskbarHideOnDesktop, v => Config.Current.TaskbarHideOnDesktop = v), "\uE73F"),
-            Row("Fest im Desktop verankern (WorkerW / Progman)",
-                $"Verankert Video-, Web- & Szenen-Wallpaper direkt unter den Desktop-Symbolen – funktioniert auf Windows 10, Windows 11 21H2–24H2+ & Multi-Monitor. Status: {DesktopLayer.EmbedStatusText}",
+            Row("Fest im Windows-Desktop verankern (Standard)",
+                $"Ersetzt den Standard-Homescreen: verankert Video-, Web- & Szenen-Wallpaper sowie Widgets direkt im Windows-Desktop (Windows 10/11 & Multi-Monitor). Status: {DesktopLayer.EmbedStatusText}",
                 Toggle(Config.Current.EmbedInDesktop, v => { Config.Current.EmbedInDesktop = v; RefreshPage("desktop"); }), "")));
 
         p.Children.Add(Card(
@@ -806,7 +1428,8 @@ public partial class SettingsWindow : Window
         var p = Page("Startmenü", "100 % anpassbares Windows-Tasten- & Extra-Menü-Tasten-Startmenü – Layout, Design, Module, angeheftete Apps, Rechner, Websuche und Energie-Buttons.");
 
         // ---- Aktivierung & Auslöse-Tasten ----
-        var testBtn = Btn("Startmenü jetzt testen", () => { SaveNow(); App.Current.ToggleLauncher(); }, accent: true);
+        var editLiveBtn = Btn("Startmenü direkt live bearbeiten", () => { SaveNow(); App.Current.OpenLauncherEditor(); }, accent: true);
+        var testBtn = Btn("Normal öffnen", () => { SaveNow(); App.Current.ToggleLauncher(); });
 
         var recBtn = Btn(_recordingExtraKey ? "Beliebige Taste drücken … (Esc = Abbruch)" : $"Taste aufnehmen ({cfg.ExtraMenuKeyLabel})", () =>
         {
@@ -880,7 +1503,8 @@ public partial class SettingsWindow : Window
         AddKeyPreset("F12", 0x7B);
 
         p.Children.Add(Card(
-            Row("Vorschau", "Öffnet dein konfiguriertes Custom-Startmenü sofort zum Ausprobieren", testBtn, "\uE71D"),
+            Row("Direkt im Startmenü bearbeiten", "Öffnet dein Custom-Startmenü im Live-Editor: Widgets mit 1 Klick hinzufügen/entfernen, Spalten tauschen, Reihenfolge verschieben, Design & Bild/Video direkt live einstellen",
+                Buttons(editLiveBtn, testBtn), "\uE70F"),
             Row("Windows-Taste abfangen", "Kombinationen wie Win+E, Win+D, Win+R oder Win+Shift+S bleiben immer erhalten",
                 Segmented([("off", "Aus"), ("both", "Beide"), ("left", "Links"), ("right", "Rechts")],
                     cfg.WinKeyMode, v => { cfg.WinKeyMode = v; s.WinKeyOpensLauncher = v != "off"; }, "startmenu"), ""),
@@ -892,8 +1516,8 @@ public partial class SettingsWindow : Window
         p.Children.Add(Section("Layout & Position"));
         var layoutRows = new List<UIElement>
         {
-            Row("Menü-Stil", "Vollbild, schwebendes Win11-Panel, klassisch unten links, Seitenleiste oder kompaktes Spotlight",
-                Segmented([("fullscreen", "Vollbild"), ("center", "Mitte"), ("left", "Links"), ("sidebar", "Sidebar"), ("spotlight", "Spotlight")],
+            Row("Menü-Stil", "Vollbild, echte Windows-Startmenü-Größe (im Custom-Style), schwebendes Panel, Links, Sidebar oder Spotlight",
+                Segmented([("fullscreen", "Vollbild"), ("windows", "Win-Größe"), ("center", "Mitte"), ("left", "Links"), ("sidebar", "Sidebar"), ("spotlight", "Spotlight")],
                     cfg.LayoutMode, v => cfg.LayoutMode = v, "startmenu"), "\uE8A9"),
             Row("Animation", "Öffnungs-Animation beim Drücken der Windows-/Menü-Taste",
                 Segmented([("zoom", "Zoom"), ("slide-up", "Hoch"), ("slide-left", "Links"), ("fade", "Sanft"), ("none", "Aus")],
@@ -905,42 +1529,195 @@ public partial class SettingsWindow : Window
                 Segmented([("small", "Klein"), ("medium", "Mittel"), ("large", "Groß")],
                     cfg.TileSize, v => cfg.TileSize = v, "startmenu"), "\uE740")
         };
-        if (cfg.LayoutMode != "fullscreen")
+        if (cfg.LayoutMode == "windows")
+        {
+            var (winW, winH, alignLeft, isWin11) = LauncherWindow.GetWindowsStartMenuMetrics();
+            layoutRows.Add(Row("Windows-Menü-Größe",
+                $"Übernimmt automatisch Größe & Position des {(isWin11 ? "Windows 11" : "Windows 10")}-Startmenüs ({winW:0} × {winH:0} px, {(alignLeft ? "unten links" : "unten mittig")}) – Custom-Style bleibt aktiv",
+                null, "\uE740"));
+            layoutRows.Add(Row("Eckenradius", null, SliderBox(0, 36, cfg.CornerRadius, v => $"{v:0} px", v => cfg.CornerRadius = v, snap: 2)));
+        }
+        else if (cfg.LayoutMode != "fullscreen")
         {
             layoutRows.Add(Row("Breite", null, SliderBox(360, 1360, cfg.Width, v => $"{v:0} px", v => cfg.Width = v, snap: 10)));
             if (cfg.LayoutMode != "sidebar")
                 layoutRows.Add(Row("Höhe", null, SliderBox(380, 900, cfg.Height, v => $"{v:0} px", v => cfg.Height = v, snap: 10)));
             layoutRows.Add(Row("Eckenradius", null, SliderBox(0, 36, cfg.CornerRadius, v => $"{v:0} px", v => cfg.CornerRadius = v, snap: 2)));
         }
+        if (cfg.LayoutMode != "fullscreen")
+        {
+            bool hasCustomPos = (cfg.CustomOffsetX ?? 0) != 0 || (cfg.CustomOffsetY ?? 0) != 0;
+            var resetPosBtn = Btn("Position zurücksetzen", () =>
+            {
+                cfg.CustomOffsetX = null;
+                cfg.CustomOffsetY = null;
+                Changed();
+                RefreshPage("startmenu");
+            });
+            resetPosBtn.IsEnabled = hasCustomPos;
+            layoutRows.Add(Row("Startmenü frei verschieben",
+                "Ziehe das Startmenü einfach an der Kopfzeile oder einer freien Fläche an jede beliebige Stelle (Doppelklick auf Kopfzeile setzt zurück)",
+                Toggle(cfg.AllowDragMove, v => cfg.AllowDragMove = v), "\uE7C2"));
+            layoutRows.Add(Row("Eigene Position",
+                hasCustomPos ? $"Verschoben um X: {cfg.CustomOffsetX ?? 0:+0;-0;0} px · Y: {cfg.CustomOffsetY ?? 0:+0;-0;0} px" : "Standard-Position aktiv",
+                resetPosBtn));
+        }
         p.Children.Add(Card(layoutRows.ToArray()));
 
         // ---- Optik & Hintergrund ----
         p.Children.Add(Section("Design & Hintergrund"));
         var bgColorInput = Input(cfg.BackgroundColor, v => { if (Theme.TryParse(v, out _)) cfg.BackgroundColor = v.Trim(); }, 130);
+        var currentBackdrop = string.Equals(cfg.BackdropMode, "video", StringComparison.OrdinalIgnoreCase) ||
+                              string.Equals(cfg.BackdropMode, "media", StringComparison.OrdinalIgnoreCase)
+            ? "image"
+            : cfg.BackdropMode;
+        var designPresets = new WrapPanel { Margin = new Thickness(0, 6, 0, 4) };
+        void AddDesignPreset(string label, Action apply, bool accent = false)
+        {
+            var b = Btn(label, () => { apply(); Changed(); RefreshPage("startmenu"); }, accent: accent);
+            b.Padding = new Thickness(11, 6, 11, 6);
+            b.FontSize = 12;
+            b.Margin = new Thickness(0, 0, 8, 6);
+            designPresets.Children.Add(b);
+        }
+        AddDesignPreset("Voller Fokus (Video / Bild)", () =>
+        {
+            cfg.BackdropMode = "image";
+            cfg.BackgroundOpacity = 0.0;
+            cfg.BackgroundImageOpacity = 1.0;
+            cfg.BackgroundScrimOpacity = 0.0;
+            cfg.CardOpacity = 0.0;
+            cfg.CardBorderOpacity = 0.0;
+            cfg.SearchOpacity = 0.08;
+            cfg.ShowAccentGlow = false;
+            cfg.OuterBorderVisible = false;
+            cfg.AccentBorder = false;
+            cfg.TextShadowEnabled = true;
+        }, accent: cfg.BackgroundOpacity <= 0.01 && cfg.CardOpacity <= 0.01);
+        AddDesignPreset("Klares Glas über Video / Bild", () =>
+        {
+            cfg.BackdropMode = "image";
+            cfg.BackgroundOpacity = 0.08;
+            cfg.BackgroundImageOpacity = 1.0;
+            cfg.BackgroundScrimOpacity = 0.18;
+            cfg.CardOpacity = 0.08;
+            cfg.CardBorderOpacity = 0.14;
+            cfg.SearchOpacity = 0.14;
+            cfg.ShowAccentGlow = false;
+            cfg.OuterBorderVisible = true;
+            cfg.TextShadowEnabled = true;
+        });
+        AddDesignPreset("Dunkles Acryl (Standard)", () =>
+        {
+            cfg.BackdropMode = "acrylic";
+            cfg.BackgroundOpacity = 0.80;
+            cfg.BackgroundScrimOpacity = 0.38;
+            cfg.CardOpacity = 0.09;
+            cfg.CardBorderOpacity = 0.12;
+            cfg.SearchOpacity = 0.14;
+            cfg.ShowAccentGlow = true;
+            cfg.OuterBorderVisible = true;
+            cfg.TextShadowEnabled = false;
+        });
+
         var designRows = new List<UIElement>
         {
-            Row("Hintergrund-Modus", "Acryl-Unschärfe, dunkles Glas, eigenes Hintergrundbild oder deckende Farbe",
-                Segmented([("acrylic", "Acryl"), ("glass", "Glas"), ("image", "Bild"), ("solid", "Solid")],
-                    cfg.BackdropMode, v => cfg.BackdropMode = v, "startmenu"), "\uE790"),
-            Row("Hintergrundfarbe", "Hex-Farbe (z. B. #140E1E, #0C0E14, #101824)", bgColorInput),
-            Row("Deckkraft", "Transparenz des Menü-Hintergrunds",
-                SliderBox(0.35, 1.0, cfg.BackgroundOpacity, v => $"{v * 100:0} %", v => cfg.BackgroundOpacity = v)),
+            Row("Schnell-Presets (Look)", "Mit 1 Klick Farben/Karten komplett ausblenden für 100 % Fokus auf dein Video oder Bild", null, "\uE790", designPresets),
+            Row("Hintergrund-Modus", "Acryl-Unschärfe, dunkles Glas, eigenes Bild oder Video oder deckende Farbe",
+                Segmented([("acrylic", "Acryl"), ("glass", "Glas"), ("image", "Bild / Video"), ("solid", "Solid")],
+                    currentBackdrop, v => cfg.BackdropMode = v, "startmenu"), "\uE790"),
+            Row("Hintergrundfarbe", "Hex-Farbe (z. B. #140E1E, #0C0E14, #101824) – bei 0 % Deckkraft komplett aus", bgColorInput),
+            Row("Farb-Deckkraft", "0 % = Farbe komplett aus (voller Fokus auf Bild/Video) · 100 % = vollständig deckend",
+                SliderBox(0.0, 1.0, cfg.BackgroundOpacity, v => v <= 0.005 ? "Aus (0 %)" : $"{v * 100:0} %", v => cfg.BackgroundOpacity = Math.Round(v, 2), snap: 0.02)),
+            Row("Karten-Hintergrund", "Deckkraft der App-, Schnellzugriff- & Mitteilungs-Karten (0 % = komplett durchsichtig)",
+                SliderBox(0.0, 0.85, cfg.CardOpacity, v => v <= 0.005 ? "Aus (0 %)" : $"{v * 100:0} %", v => cfg.CardOpacity = Math.Round(v, 2), snap: 0.02)),
+            Row("Karten-Rahmen", "Sichtbarkeit der dünnen Rahmen um die Karten (0 % = keine Rahmen)",
+                SliderBox(0.0, 0.60, cfg.CardBorderOpacity, v => v <= 0.005 ? "Aus (0 %)" : $"{v * 100:0} %", v => cfg.CardBorderOpacity = Math.Round(v, 2), snap: 0.02)),
+            Row("Suchfeld-Deckkraft", "Hintergrund des Suchfelds (0 % = komplett transparent)",
+                SliderBox(0.0, 0.85, cfg.SearchOpacity, v => v <= 0.005 ? "Aus (0 %)" : $"{v * 100:0} %", v => cfg.SearchOpacity = Math.Round(v, 2), snap: 0.02)),
+            Row("Text-Schatten", "Feiner Schatten unter Uhr & Überschriften – perfekt lesbar über hellen Videos/Bildern ohne Abdunklung",
+                Toggle(cfg.TextShadowEnabled, v => cfg.TextShadowEnabled = v)),
+            Row("Äußerer Menü-Rahmen", "Blendet den äußeren Rahmen um das gesamte Startmenü ein oder komplett aus",
+                Toggle(cfg.OuterBorderVisible, v => cfg.OuterBorderVisible = v)),
             Row("Akzent-Leuchten", "Weiche Farb-Glows im Hintergrund des Startmenüs", Toggle(cfg.ShowAccentGlow, v => cfg.ShowAccentGlow = v)),
             Row("Akzent-Rahmen", "Leuchtender Rahmen in deiner Akzentfarbe um das Startmenü", Toggle(cfg.AccentBorder, v => cfg.AccentBorder = v)),
         };
-        if (cfg.BackdropMode == "image")
+
+        void UseLauncherMedia(string? file)
         {
-            designRows.Add(Row("Eigenes Startmenü-Bild",
-                string.IsNullOrWhiteSpace(cfg.BackgroundImage) ? "Kein Bild gewählt" : System.IO.Path.GetFileName(cfg.BackgroundImage),
-                Buttons(
-                    Btn("Bild wählen …", () =>
+            cfg.BackgroundImage = file;
+            if (!string.IsNullOrWhiteSpace(file))
+                cfg.BackdropMode = "image";
+            Changed();
+            RefreshPage("startmenu");
+        }
+
+        bool isMediaMode = currentBackdrop == "image";
+        bool hasMediaFile = !string.IsNullOrWhiteSpace(cfg.BackgroundImage) && System.IO.File.Exists(cfg.BackgroundImage);
+        bool mediaIsVideo = hasMediaFile && (WallpaperEngine.IsVideo(cfg.BackgroundImage!) ||
+            System.IO.Path.GetExtension(cfg.BackgroundImage!).Equals(".webm", StringComparison.OrdinalIgnoreCase));
+
+        designRows.Add(Row("Eigenes Bild oder Video",
+            hasMediaFile
+                ? $"Aktiv ({(mediaIsVideo ? "Video" : "Bild")}): {System.IO.Path.GetFileName(cfg.BackgroundImage)}"
+                : "Wähle ein Bild (.png/.jpg/.webp) oder Video (.mp4/.webm/.mov) für dein Custom-Startmenü",
+            Buttons(
+                Btn("Bild / Video wählen …", () =>
+                {
+                    var d = new OpenFileDialog
                     {
-                        var d = new OpenFileDialog { Filter = "Bilder|*.png;*.jpg;*.jpeg;*.webp;*.bmp" };
-                        if (d.ShowDialog(this) == true) { cfg.BackgroundImage = d.FileName; Changed(); RefreshPage("startmenu"); }
-                    }, accent: true),
-                    Btn("Entfernen", () => { cfg.BackgroundImage = null; Changed(); RefreshPage("startmenu"); }))));
-            designRows.Add(Row("Bild-Helligkeit", null,
+                        Filter = "Bilder & Videos|*.mp4;*.m4v;*.wmv;*.mov;*.avi;*.mkv;*.webm;*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.jfif|Bilder|*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.jfif|Videos|*.mp4;*.m4v;*.wmv;*.mov;*.avi;*.mkv;*.webm|Alle Dateien|*.*"
+                    };
+                    if (d.ShowDialog(this) != true) return;
+                    try { UseLauncherMedia(WallpaperEngine.Import(d.FileName)); }
+                    catch { UseLauncherMedia(d.FileName); }
+                }, accent: true),
+                Btn("Entfernen", () =>
+                {
+                    cfg.BackgroundImage = null;
+                    if (isMediaMode) cfg.BackdropMode = "acrylic";
+                    Changed();
+                    RefreshPage("startmenu");
+                })), "\uEB9F"));
+
+        if (isMediaMode || hasMediaFile)
+        {
+            // Schnellwahl aus der vorhandenen Wallpaper-Bibliothek (Bilder & Videos)
+            var mediaLib = WallpaperEngine.Library()
+                .Where(f => WallpaperEngine.IsImage(f) || WallpaperEngine.IsVideo(f) ||
+                            System.IO.Path.GetExtension(f).Equals(".webm", StringComparison.OrdinalIgnoreCase))
+                .ToArray();
+            if (mediaLib.Length > 0 || hasMediaFile)
+            {
+                var gallery = new WrapPanel { Margin = new Thickness(0, 6, 0, 8) };
+                if (hasMediaFile && !mediaLib.Any(f => string.Equals(f, cfg.BackgroundImage, StringComparison.OrdinalIgnoreCase)))
+                    gallery.Children.Add(MediaTile(cfg.BackgroundImage, System.IO.Path.GetFileNameWithoutExtension(cfg.BackgroundImage!), true, UseLauncherMedia, allowDelete: false));
+                foreach (var f in mediaLib.Take(24))
+                    gallery.Children.Add(MediaTile(f, WallpaperEngine.GetDisplayName(f), string.Equals(f, cfg.BackgroundImage, StringComparison.OrdinalIgnoreCase), UseLauncherMedia, allowDelete: false));
+                designRows.Add(gallery);
+            }
+
+            designRows.Add(Row("Medien-Sichtbarkeit", "Wie stark das Bild oder Video im Startmenü sichtbar ist",
                 SliderBox(0.10, 1.0, cfg.BackgroundImageOpacity, v => $"{v * 100:0} %", v => cfg.BackgroundImageOpacity = v)));
+            designRows.Add(Row("Abdunklung (Lesbarkeit)", "Dunkler Schleier über dem Bild/Video, damit App-Namen gut lesbar bleiben",
+                SliderBox(0.0, 0.85, cfg.BackgroundScrimOpacity, v => $"{v * 100:0} %", v => cfg.BackgroundScrimOpacity = v)));
+            designRows.Add(Row("Ausschnitt-Zoom", "Bild oder Video vergrößern, um den perfekten Ausschnitt zu wählen",
+                SliderBox(1.0, 2.5, cfg.BackgroundMediaScale <= 0 ? 1.0 : cfg.BackgroundMediaScale, v => $"{v * 100:0} %", v => cfg.BackgroundMediaScale = Math.Round(v, 2), snap: 0.05)));
+            designRows.Add(Row("Horizontal verschieben (X)", "Verschiebt das Bild oder Video nach links/rechts",
+                SliderBox(-1.0, 1.0, cfg.BackgroundMediaOffsetX, v => $"{v * 100:+0;-0;0} %", v => cfg.BackgroundMediaOffsetX = Math.Round(v, 2), snap: 0.05)));
+            designRows.Add(Row("Vertikal verschieben (Y)", "Verschiebt das Bild oder Video nach oben/unten",
+                SliderBox(-1.0, 1.0, cfg.BackgroundMediaOffsetY, v => $"{v * 100:+0;-0;0} %", v => cfg.BackgroundMediaOffsetY = Math.Round(v, 2), snap: 0.05)));
+            designRows.Add(Row("Ausschnitt zurücksetzen", "Setzt Zoom und Bild-/Video-Verschiebung auf Standard zurück",
+                Btn("Zurücksetzen", () =>
+                {
+                    cfg.BackgroundMediaScale = 1.0;
+                    cfg.BackgroundMediaOffsetX = 0;
+                    cfg.BackgroundMediaOffsetY = 0;
+                    Changed();
+                    RefreshPage("startmenu");
+                })));
+            if (mediaIsVideo)
+                designRows.Add(Row("Video stummschalten", "Startmenü-Video ohne Ton abspielen", Toggle(cfg.BackgroundVideoMuted, v => cfg.BackgroundVideoMuted = v), ""));
         }
         p.Children.Add(Card(designRows.ToArray()));
 
@@ -1039,8 +1816,10 @@ public partial class SettingsWindow : Window
                 Toggle(s.HideDesktopIcons, v => s.HideDesktopIcons = v), ""),
             Row("Symbolgröße", "Für alle Desktop-Apps (einzelne kannst du im Anordnen-Modus an der Ecke ziehen)",
                 SliderBox(28, 96, s.DesktopIconSize, v => $"{v:0} px", v => s.DesktopIconSize = v, snap: 2), ""),
-            Row("Anordnen", "Ziehen = verschieben · Ecke oder Mausrad = Größe",
-                Btn(App.Current.EditMode ? "Fertig" : "Widgets anordnen", () => { App.Current.SetEditMode(!App.Current.EditMode); RefreshPage("apps"); }, accent: true), "")));
+            Row("Anordnen & Raster", "Apps kannst du jederzeit direkt auf dem Desktop ziehen (rastet sauber im Raster ein · Alt = frei). Oder alle sauber neu anordnen:",
+                Buttons(
+                    Btn(App.Current.EditMode ? "Fertig" : "Widgets anordnen", () => { App.Current.SetEditMode(!App.Current.EditMode); RefreshPage("apps"); }, accent: true),
+                    Btn("Sauber im Raster anordnen", () => { App.Current.ResetDesktopAppPositions(); })), "")));
 
         // ---- Aktuelle Desktop-Apps ----
         var apps = s.DesktopApps;
@@ -1217,20 +1996,489 @@ public partial class SettingsWindow : Window
     string? _newScheduleFile;
     System.Threading.CancellationTokenSource? _ytCts;
     string _ytLastUrl = "";
+    string? _selectedMonitorId;
 
     FrameworkElement WallpaperPage()
     {
-        var p = Page("Hintergrund", "Videos, YouTube-Links (mit Sound) oder Bilder als Hintergrund. Optional zufällig aus einem Ordner oder nach Zeitplan.");
+        var p = Page("Hintergrund", "Verwalte jeden Bildschirm einzeln: eigenes animiertes Wallpaper, Widgets & Desktop-Apps pro Monitor – oder nur Hintergrund auf Nebenmonitoren.");
         var s = Config.Current;
+
+        var monitors = MonitorHelper.GetMonitors();
+        var selectedMon = monitors.FirstOrDefault(m => string.Equals(m.DeviceName, _selectedMonitorId, StringComparison.OrdinalIgnoreCase))
+                          ?? monitors.FirstOrDefault(m => m.IsPrimary)
+                          ?? monitors[0];
+        _selectedMonitorId = selectedMon.DeviceName;
+        bool isPrimary = selectedMon.IsPrimary;
+        var prof = s.Monitor(selectedMon.DeviceName, isPrimary);
+        string layoutMode = (s.MonitorLayoutMode ?? "per-monitor").ToLowerInvariant();
+        bool editPrimaryWallpaper = isPrimary || layoutMode is "span" or "clone";
+
+        void ApplyAll()
+        {
+            SaveNow();
+            App.Current.ApplySettings();
+            RefreshPage("wallpaper");
+        }
 
         void Use(string? file)
         {
-            s.WallpaperFile = file;
-            s.WallpaperRandomEnabled = false;
-            SaveNow();
-            WallpaperEngine.Apply();
-            RefreshPage("wallpaper");
+            if (editPrimaryWallpaper)
+            {
+                s.WallpaperFile = file;
+                s.WallpaperRandomEnabled = false;
+                var prim = MonitorHelper.PrimaryMonitor();
+                var primProf = s.Monitor(prim.DeviceName, isPrimary: true);
+                if (!string.IsNullOrWhiteSpace(file))
+                {
+                    s.WallpaperEnabled = true;
+                    if (primProf.IsOff) primProf.Mode = "wallpaper";
+                    primProf.WallpaperSource = "custom";
+                }
+                primProf.WallpaperFile = file;
+            }
+            else
+            {
+                prof.WallpaperFile = file;
+                prof.WallpaperRandomEnabled = false;
+                if (!string.IsNullOrWhiteSpace(file))
+                {
+                    if (prof.IsOff) prof.Mode = "wallpaper";
+                    prof.WallpaperSource = "custom";
+                }
+                else
+                {
+                    prof.WallpaperSource = "none";
+                }
+            }
+            ApplyAll();
         }
+
+        // ---- 1. Multi-Monitor-Übersicht ----
+        p.Children.Add(Section("Bildschirme & Multi-Monitor"));
+        var monitorRows = new List<UIElement>
+        {
+            Row("Angeschlossene Bildschirme",
+                monitors.Length > 1
+                    ? $"{monitors.Length} Bildschirme erkannt · Klicke auf einen Bildschirm, um Hintergrund, Widgets und Apps genau für ihn einzustellen."
+                    : $"1 Bildschirm erkannt ({selectedMon.ResolutionLabel}) · Schließe weitere Monitore an, um jeden einzeln zu steuern.",
+                Buttons(
+                    Btn("Identifizieren", MonitorHelper.ShowIdentifyOverlays),
+                    Btn("Neu erkennen", () => RefreshPage("wallpaper"))),
+                "\uE7F4"),
+            BuildMonitorLayoutStage(monitors, selectedMon),
+            Row("Multi-Monitor-Modus",
+                layoutMode switch
+                {
+                    "clone" => "Alle aktiven Bildschirme zeigen denselben Hintergrund wie der Hauptmonitor.",
+                    "span" => "Ein einziger Hintergrund erstreckt sich nahtlos über alle angeschlossenen Bildschirme.",
+                    _ => "Jeder Bildschirm hat eigene Einstellungen für Hintergrund, Widgets und Desktop-Apps."
+                },
+                Segmented(
+                    [("per-monitor", "Pro Bildschirm"), ("clone", "Alle gleich (Klonen)"), ("span", "Über alle spannen")],
+                    layoutMode,
+                    v =>
+                    {
+                        s.MonitorLayoutMode = v;
+                        if (v is "clone" or "span")
+                        {
+                            foreach (var m in monitors)
+                            {
+                                var mp = s.Monitor(m.DeviceName, m.IsPrimary);
+                                if (mp.IsOff && (v == "clone" || m.IsPrimary))
+                                {
+                                    mp.Mode = "wallpaper";
+                                    if (m.IsPrimary) { s.WallpaperEnabled = true; mp.WallpaperSource = "custom"; }
+                                }
+                            }
+                        }
+                        SaveNow();
+                        App.Current.ApplySettings();
+                    },
+                    "wallpaper"),
+                "\uE7F8")
+        };
+
+        if (monitors.Length > 1)
+        {
+            var presetMainOnly = Btn("Nur Hauptmonitor", () =>
+            {
+                s.MonitorLayoutMode = "per-monitor";
+                foreach (var m in monitors)
+                {
+                    var mp = s.Monitor(m.DeviceName, m.IsPrimary);
+                    if (m.IsPrimary)
+                    {
+                        mp.Mode = "full"; mp.ShowWidgets = true; mp.ShowDesktopApps = true;
+                        mp.WallpaperSource = "custom"; s.WallpaperEnabled = true;
+                    }
+                    else
+                    {
+                        mp.Mode = "off"; mp.ShowWidgets = false; mp.ShowDesktopApps = false;
+                    }
+                }
+                ApplyAll();
+            });
+            var presetMainFullSubWall = Btn("Haupt = Voll · Neben = Nur Hintergrund", () =>
+            {
+                s.MonitorLayoutMode = "per-monitor";
+                foreach (var m in monitors)
+                {
+                    var mp = s.Monitor(m.DeviceName, m.IsPrimary);
+                    if (m.IsPrimary)
+                    {
+                        mp.Mode = "full"; mp.ShowWidgets = true; mp.ShowDesktopApps = true;
+                        mp.WallpaperSource = "custom"; s.WallpaperEnabled = true;
+                    }
+                    else
+                    {
+                        mp.Mode = "wallpaper"; mp.ShowWidgets = false; mp.ShowDesktopApps = false;
+                        if (string.Equals(mp.WallpaperSource, "none", StringComparison.OrdinalIgnoreCase))
+                            mp.WallpaperSource = string.IsNullOrWhiteSpace(mp.WallpaperFile) ? "clone" : "custom";
+                    }
+                }
+                ApplyAll();
+            }, accent: true);
+            var presetAllFull = Btn("Alle vollständig", () =>
+            {
+                s.MonitorLayoutMode = "per-monitor";
+                foreach (var m in monitors)
+                {
+                    var mp = s.Monitor(m.DeviceName, m.IsPrimary);
+                    mp.Mode = "full"; mp.ShowWidgets = true; mp.ShowDesktopApps = true;
+                    if (m.IsPrimary) { mp.WallpaperSource = "custom"; s.WallpaperEnabled = true; }
+                    else if (string.Equals(mp.WallpaperSource, "none", StringComparison.OrdinalIgnoreCase))
+                        mp.WallpaperSource = string.IsNullOrWhiteSpace(mp.WallpaperFile) ? "clone" : "custom";
+                }
+                ApplyAll();
+            });
+            var presetWrap = new WrapPanel { Margin = new Thickness(0, 2, 0, 2) };
+            presetMainFullSubWall.Margin = new Thickness(0, 2, 8, 2);
+            presetMainOnly.Margin = new Thickness(0, 2, 8, 2);
+            presetAllFull.Margin = new Thickness(0, 2, 0, 2);
+            presetWrap.Children.Add(presetMainFullSubWall);
+            presetWrap.Children.Add(presetMainOnly);
+            presetWrap.Children.Add(presetAllFull);
+            monitorRows.Add(Row("Schnell-Vorlagen", "Ein Klick für typische Multi-Monitor-Setups", presetWrap, "\uE945"));
+        }
+
+        p.Children.Add(Card(monitorRows.ToArray()));
+
+        // ---- 2. Konfiguration für den ausgewählten Bildschirm ----
+        p.Children.Add(Section($"{selectedMon.ShortName} · {selectedMon.ResolutionLabel}"));
+
+        var monModeRows = new List<UIElement>
+        {
+            Row($"Modus für {selectedMon.ShortName}",
+                prof.Mode.ToLowerInvariant() switch
+                {
+                    "off" => "FancyEngine ist auf diesem Bildschirm aus (Windows-Standard, keine Widgets/Apps).",
+                    "wallpaper" => "Nur animierter Hintergrund auf diesem Bildschirm – keine Widgets und keine Desktop-Apps.",
+                    _ => "Vollständiger FancyEngine-Desktop: Hintergrund, Widgets und Desktop-Apps frei konfigurierbar."
+                },
+                Segmented(
+                    [("full", "Vollständig"), ("wallpaper", "Nur Hintergrund"), ("off", "Aus")],
+                    prof.Mode.ToLowerInvariant(),
+                    v =>
+                    {
+                        prof.Mode = v;
+                        if (v == "full")
+                        {
+                            prof.ShowWidgets = true;
+                            prof.ShowDesktopApps = true;
+                            if (isPrimary) { s.WallpaperEnabled = true; prof.WallpaperSource = "custom"; }
+                            else if (string.Equals(prof.WallpaperSource, "none", StringComparison.OrdinalIgnoreCase))
+                                prof.WallpaperSource = "custom";
+                        }
+                        else if (v == "wallpaper")
+                        {
+                            prof.ShowWidgets = false;
+                            prof.ShowDesktopApps = false;
+                            if (isPrimary) { s.WallpaperEnabled = true; prof.WallpaperSource = "custom"; }
+                            else if (string.Equals(prof.WallpaperSource, "none", StringComparison.OrdinalIgnoreCase))
+                                prof.WallpaperSource = "custom";
+                        }
+                        else
+                        {
+                            prof.ShowWidgets = false;
+                            prof.ShowDesktopApps = false;
+                            if (isPrimary) s.WallpaperEnabled = false;
+                        }
+                        SaveNow();
+                        App.Current.ApplySettings();
+                    },
+                    "wallpaper"),
+                "\uE7F4")
+        };
+
+        if (!prof.IsOff)
+        {
+            if (isPrimary)
+            {
+                monModeRows.Add(Row("Custom Hintergrund aktiv",
+                    s.WallpaperEnabled
+                        ? "FancyEngine-Hintergrund ist auf diesem Bildschirm eingeschaltet (Video, Szene, Web, YouTube oder Bild)."
+                        : "Pausiert – aktuell läuft der Windows-Standard-Hintergrund.",
+                    Toggle(s.WallpaperEnabled, v =>
+                    {
+                        s.WallpaperEnabled = v;
+                        prof.WallpaperSource = v ? "custom" : "none";
+                        ApplyAll();
+                    }), ""));
+            }
+            else if (layoutMode == "per-monitor")
+            {
+                monModeRows.Add(Row("Hintergrund-Quelle",
+                    prof.WallpaperSource.ToLowerInvariant() switch
+                    {
+                        "clone" => "Zeigt automatisch denselben Hintergrund wie der Hauptmonitor.",
+                        "none" => "Kein FancyEngine-Hintergrund (Windows-Standard bleibt sichtbar).",
+                        _ => "Eigener unabhängiger Hintergrund nur für diesen Bildschirm (unten wählen)."
+                    },
+                    Segmented(
+                        [("custom", "Eigener Hintergrund"), ("clone", "Wie Hauptmonitor"), ("none", "Windows-Standard")],
+                        prof.WallpaperSource.ToLowerInvariant(),
+                        v =>
+                        {
+                            prof.WallpaperSource = v;
+                            SaveNow();
+                            WallpaperEngine.Apply();
+                        },
+                        "wallpaper"),
+                    ""));
+            }
+
+            monModeRows.Add(Row("Widgets auf diesem Bildschirm",
+                prof.AllowsWidgets
+                    ? "Widgets können auf diesem Bildschirm angezeigt und platziert werden."
+                    : "Aus – auf diesem Bildschirm werden keine Widgets angezeigt.",
+                Toggle(prof.AllowsWidgets, v =>
+                {
+                    if (v) { prof.Mode = "full"; prof.ShowWidgets = true; }
+                    else { prof.ShowWidgets = false; if (!prof.ShowDesktopApps) prof.Mode = "wallpaper"; }
+                    ApplyAll();
+                }), ""));
+
+            monModeRows.Add(Row("Desktop-Apps auf diesem Bildschirm",
+                prof.AllowsDesktopApps
+                    ? "Desktop-App-Symbole können auf diesem Bildschirm liegen."
+                    : "Aus – auf diesem Bildschirm werden keine Desktop-Apps angezeigt.",
+                Toggle(prof.AllowsDesktopApps, v =>
+                {
+                    if (v) { prof.Mode = "full"; prof.ShowDesktopApps = true; }
+                    else { prof.ShowDesktopApps = false; if (!prof.ShowWidgets) prof.Mode = "wallpaper"; }
+                    ApplyAll();
+                }), ""));
+        }
+
+        p.Children.Add(Card(monModeRows.ToArray()));
+
+        // ---- 2b. Widgets pro Bildschirm ----
+        if (prof.AllowsWidgets)
+        {
+            var moveAllWidgets = Btn("Alle aktiven hierher", () =>
+            {
+                foreach (var (wKey, _, _) in App.WidgetTypes)
+                {
+                    var wc = s.Widget(wKey);
+                    if (!wc.Enabled) continue;
+                    wc.MonitorId = selectedMon.DeviceName;
+                    wc.X = wc.Y = null;
+                }
+                ApplyAll();
+            });
+            var resetMonWidgets = Btn("Positionen zurücksetzen", () =>
+            {
+                App.Current.ResetWidgetPositions(selectedMon.DeviceName);
+                RefreshPage("wallpaper");
+            });
+
+            var widgetChips = new WrapPanel { Margin = new Thickness(0, 6, 0, 10) };
+            foreach (var (wKey, wName, _) in App.WidgetTypes)
+            {
+                var wc = s.Widget(wKey);
+                var wMon = MonitorHelper.ResolveMonitor(wc.MonitorId);
+                bool onThisMon = wc.Enabled && MonitorHelper.SameMonitor(wc.MonitorId, selectedMon.DeviceName);
+                string chipText = onThisMon
+                    ? $"✓ {wName}"
+                    : (wc.Enabled ? $"{wName} (B{wMon.Index})" : wName);
+                var chip = Btn(chipText, () =>
+                {
+                    if (onThisMon)
+                    {
+                        wc.Enabled = false;
+                    }
+                    else
+                    {
+                        wc.Enabled = true;
+                        wc.MonitorId = selectedMon.DeviceName;
+                        wc.X = wc.Y = null;
+                    }
+                    ApplyAll();
+                }, accent: onThisMon);
+                chip.Padding = new Thickness(12, 6, 12, 6);
+                chip.Margin = new Thickness(0, 3, 6, 3);
+                chip.ToolTip = onThisMon
+                    ? $"Aktiv auf {selectedMon.ShortName} · Klicken zum Ausschalten"
+                    : (wc.Enabled
+                        ? $"Aktuell auf {wMon.ShortName} · Klicken zum Verschieben auf {selectedMon.ShortName}"
+                        : $"Aus · Klicken zum Einschalten auf {selectedMon.ShortName}");
+                widgetChips.Children.Add(chip);
+            }
+
+            p.Children.Add(Card(
+                Row($"Widgets auf {selectedMon.ShortName}",
+                    "Klicke ein Widget an, um es auf diesem Bildschirm einzuschalten, hierher zu holen oder auszuschalten.",
+                    Buttons(moveAllWidgets, resetMonWidgets), ""),
+                widgetChips));
+        }
+
+        // ---- 2c. Desktop-Apps pro Bildschirm ----
+        if (prof.AllowsDesktopApps)
+        {
+            var addAppOnMon = Btn("App hier hinzufügen …", () =>
+            {
+                var d = new OpenFileDialog
+                {
+                    Title = $"Desktop-App für {selectedMon.ShortName} wählen",
+                    Filter = "Programme & Verknüpfungen|*.exe;*.lnk;*.url;*.bat;*.cmd|Alle Dateien|*.*"
+                };
+                if (d.ShowDialog(this) != true) return;
+                var name = System.IO.Path.GetFileNameWithoutExtension(d.FileName);
+                App.Current.AddDesktopApp(name, d.FileName, selectedMon.DeviceName);
+                RefreshPage("wallpaper");
+            }, accent: true);
+            var moveAllApps = Btn("Alle Apps hierher", () =>
+            {
+                foreach (var a in s.DesktopApps)
+                {
+                    a.MonitorId = selectedMon.DeviceName;
+                    var wc = s.Widget("icon:" + a.Id);
+                    wc.MonitorId = selectedMon.DeviceName;
+                    wc.X = wc.Y = null;
+                }
+                ApplyAll();
+            });
+            var manageApps = Btn("Alle Apps →", () => ShowPage("apps"));
+
+            var appChips = new WrapPanel { Margin = new Thickness(0, 6, 0, 10) };
+            if (s.DesktopApps.Count == 0)
+            {
+                appChips.Children.Add(new TextBlock
+                {
+                    Text = "Noch keine Desktop-Apps angelegt. Klicke auf „App hier hinzufügen …“ oder importiere sie im Tab „Desktop-Apps“.",
+                    FontSize = 12.5, Foreground = Subtle, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 2, 2, 4)
+                });
+            }
+            else
+            {
+                foreach (var app in s.DesktopApps.ToList())
+                {
+                    var aMon = MonitorHelper.ResolveMonitor(app.MonitorId);
+                    bool onThisMon = MonitorHelper.SameMonitor(app.MonitorId, selectedMon.DeviceName);
+                    string chipText = onThisMon ? $"✓ {app.Name}" : $"{app.Name} (B{aMon.Index})";
+                    var chip = Btn(chipText, () =>
+                    {
+                        if (!onThisMon)
+                        {
+                            app.MonitorId = selectedMon.DeviceName;
+                            var wc = s.Widget("icon:" + app.Id);
+                            wc.MonitorId = selectedMon.DeviceName;
+                            wc.X = wc.Y = null;
+                            ApplyAll();
+                        }
+                        else if (monitors.Length > 1)
+                        {
+                            var other = monitors.FirstOrDefault(m => !MonitorHelper.SameMonitor(m.DeviceName, selectedMon.DeviceName)
+                                                                     && s.Monitor(m.DeviceName, m.IsPrimary).AllowsDesktopApps);
+                            if (other != null)
+                            {
+                                app.MonitorId = other.DeviceName;
+                                var wc = s.Widget("icon:" + app.Id);
+                                wc.MonitorId = other.DeviceName;
+                                wc.X = wc.Y = null;
+                                ApplyAll();
+                            }
+                        }
+                    }, accent: onThisMon);
+                    chip.Padding = new Thickness(12, 6, 12, 6);
+                    chip.Margin = new Thickness(0, 3, 6, 3);
+                    chip.ToolTip = onThisMon
+                        ? $"Liegt auf {selectedMon.ShortName} · Klicken zum Wechseln auf einen anderen aktiven Monitor"
+                        : $"Aktuell auf {aMon.ShortName} · Klicken zum Verschieben auf {selectedMon.ShortName}";
+                    appChips.Children.Add(chip);
+                }
+            }
+
+            p.Children.Add(Card(
+                Row($"Desktop-Apps auf {selectedMon.ShortName}",
+                    "Klicke eine App an, um sie diesem Bildschirm zuzuweisen, oder füge eine neue App direkt hier hinzu.",
+                    Buttons(addAppOnMon, moveAllApps, manageApps), ""),
+                appChips));
+        }
+
+        // ---- 3. Hintergrund-Steuerung für den gewählten Bildschirm ----
+        if (prof.IsOff)
+        {
+            p.Children.Add(Card(Row("Bildschirm ist ausgeschaltet",
+                $"FancyEngine verwaltet {selectedMon.ShortName} aktuell nicht. Wähle oben „Nur Hintergrund“ für ein reines animiertes Wallpaper oder „Vollständig“ für Wallpaper + Widgets & Apps.",
+                Btn("Nur Hintergrund aktivieren", () =>
+                {
+                    prof.Mode = "wallpaper";
+                    prof.ShowWidgets = false;
+                    prof.ShowDesktopApps = false;
+                    if (isPrimary) s.WallpaperEnabled = true;
+                    prof.WallpaperSource = "custom";
+                    ApplyAll();
+                }, accent: true), "\uE7F4")));
+            return p;
+        }
+
+        if (!isPrimary && layoutMode == "clone")
+        {
+            var prim = MonitorHelper.PrimaryMonitor();
+            p.Children.Add(Card(Row("Klon-Modus aktiv",
+                $"{selectedMon.ShortName} übernimmt automatisch den Hintergrund von {prim.ShortName}. Schalte oben auf „Pro Bildschirm“, um hier ein eigenes Wallpaper zu wählen.",
+                Btn($"Zu {prim.ShortName}", () => { _selectedMonitorId = prim.DeviceName; RefreshPage("wallpaper"); }, accent: true), "\uE7F8")));
+            return p;
+        }
+
+        if (!isPrimary && layoutMode == "per-monitor" && string.Equals(prof.WallpaperSource, "clone", StringComparison.OrdinalIgnoreCase))
+        {
+            p.Children.Add(Card(Row("Klont Hauptmonitor",
+                $"{selectedMon.ShortName} zeigt aktuell dasselbe Wallpaper wie Bildschirm 1.",
+                Btn("Eigenen Hintergrund wählen", () =>
+                {
+                    prof.WallpaperSource = "custom";
+                    ApplyAll();
+                }, accent: true), "")));
+            return p;
+        }
+
+        if (!isPrimary && layoutMode == "per-monitor" && string.Equals(prof.WallpaperSource, "none", StringComparison.OrdinalIgnoreCase))
+        {
+            p.Children.Add(Card(Row("Windows-Standard auf diesem Bildschirm",
+                $"Auf {selectedMon.ShortName} ist kein Custom-Hintergrund aktiv.",
+                Btn("Eigenen Hintergrund aktivieren", () =>
+                {
+                    prof.WallpaperSource = "custom";
+                    ApplyAll();
+                }, accent: true), "")));
+            return p;
+        }
+
+        if (layoutMode == "span" && monitors.Length > 1)
+        {
+            p.Children.Add(Card(Row("Span-Modus aktiv",
+                $"Der gewählte Hintergrund erstreckt sich nahtlos über alle {monitors.Length} Bildschirme.",
+                null, "\uE7F8")));
+        }
+
+        string? curSelectedFile = editPrimaryWallpaper ? s.WallpaperFile : prof.WallpaperFile;
+        bool curRandomEnabled = editPrimaryWallpaper ? s.WallpaperRandomEnabled : prof.WallpaperRandomEnabled;
+        string? curRandomFolder = editPrimaryWallpaper ? s.WallpaperRandomFolder : prof.WallpaperRandomFolder;
+        int curRandomMins = editPrimaryWallpaper ? s.WallpaperRandomIntervalMinutes : prof.WallpaperRandomIntervalMinutes;
+        string? curActiveFile = WallpaperEngine.GetActiveFile(selectedMon.DeviceName);
+        string curActiveSource = WallpaperEngine.GetActiveSourceLabel(selectedMon.DeviceName);
 
         // ---- YouTube-Link direkt als Hintergrund (sauberes, vollbreites Layout) ----
         var ytUrl = new TextBox { Text = _ytLastUrl, VerticalAlignment = VerticalAlignment.Center };
@@ -1298,9 +2546,21 @@ public partial class SettingsWindow : Window
                 ytBarFill.Width = Math.Clamp(u.Percent / 100.0, 0, 1) * maxW;
             });
 
-            var res = await YouTubeWallpaper.DownloadAsync(url, s.WallpaperYoutubeQuality, prog, _ytCts.Token);
-            _ytCts?.Dispose();
-            _ytCts = null;
+            (bool Ok, string? FilePath, string Message) res;
+            try
+            {
+                res = await YouTubeWallpaper.DownloadAsync(url, s.WallpaperYoutubeQuality, prog, _ytCts.Token);
+            }
+            catch (Exception ex)
+            {
+                Config.Log(ex);
+                res = (false, null, "Fehler beim Download: " + ex.Message);
+            }
+            finally
+            {
+                _ytCts?.Dispose();
+                _ytCts = null;
+            }
             if (!IsLoaded) return;
             ytGo.IsEnabled = true;
             ytGo.Content = "Als Hintergrund setzen";
@@ -1311,8 +2571,16 @@ public partial class SettingsWindow : Window
                 ytStatus.Foreground = new SolidColorBrush(Color.FromRgb(0x63, 0xE6, 0x8C));
                 ytStatus.Text = "✓ " + res.Message;
                 _ytLastUrl = "";
-                s.WallpaperMuted = false;
-                if (s.WallpaperVolume < 0.1) s.WallpaperVolume = 0.65;
+                if (editPrimaryWallpaper)
+                {
+                    s.WallpaperMuted = false;
+                    if (s.WallpaperVolume < 0.1) s.WallpaperVolume = 0.65;
+                }
+                else
+                {
+                    prof.WallpaperMuted = false;
+                    if ((prof.WallpaperVolume ?? s.WallpaperVolume) < 0.1) prof.WallpaperVolume = 0.65;
+                }
                 Use(res.FilePath);
             }
             else
@@ -1389,17 +2657,25 @@ public partial class SettingsWindow : Window
             }
             if (!raw.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !raw.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
                 raw = "https://" + raw;
-            if (!Uri.TryCreate(raw, UriKind.Absolute, out _))
+            if (!Uri.TryCreate(raw, UriKind.Absolute, out var webUri) || string.IsNullOrWhiteSpace(webUri.Host))
             {
                 webWallMsg.Text = "Ungültige URL.";
                 webWallMsg.Visibility = Visibility.Visible;
                 return;
             }
-            var manifest = SceneWallpaper.CreateWebUrlEntry(raw);
+            var manifest = SceneWallpaper.CreateWebUrlEntry(webUri.ToString());
             webWallUrl.Text = "";
             webWallMsg.Visibility = Visibility.Collapsed;
-            s.WallpaperMuted = false;
-            if (s.WallpaperVolume < 0.1) s.WallpaperVolume = 0.65;
+            if (editPrimaryWallpaper)
+            {
+                s.WallpaperMuted = false;
+                if (s.WallpaperVolume < 0.1) s.WallpaperVolume = 0.65;
+            }
+            else
+            {
+                prof.WallpaperMuted = false;
+                if ((prof.WallpaperVolume ?? s.WallpaperVolume) < 0.1) prof.WallpaperVolume = 0.65;
+            }
             Use(manifest);
         }
 
@@ -1487,7 +2763,7 @@ public partial class SettingsWindow : Window
             if (!IsLoaded) return;
             if (last != null)
             {
-                if (s.WallpaperRandomEnabled)
+                if (curRandomEnabled)
                 {
                     WallpaperEngine.Apply();
                     RefreshPage("wallpaper");
@@ -1508,23 +2784,31 @@ public partial class SettingsWindow : Window
         });
 
         // ---- Aktiver Status ----
-        var activeDesc = WallpaperEngine.ActiveFile != null
-            ? $"Gerade aktiv ({WallpaperEngine.ActiveSourceLabel}): {WallpaperEngine.GetDisplayName(WallpaperEngine.ActiveFile)}"
-            : "Klicke auf ein Video, Bild, Web- oder Szenen-Wallpaper, um es zu verwenden. Rechtsklick = entfernen.";
+        var activeDesc = curActiveFile != null
+            ? $"Aktiv auf {selectedMon.ShortName} ({curActiveSource}): {WallpaperEngine.GetDisplayName(curActiveFile)} · Rechtsklick auf Kachel = log.txt speichern oder entfernen."
+            : $"Klicke auf ein Video, Bild, Web- oder Szenen-Wallpaper für {selectedMon.ShortName}. Rechtsklick = log.txt speichern oder entfernen.";
+
+        var exportActiveLog = Btn("Log (log.txt)", () =>
+        {
+            if (curActiveFile != null)
+                ExportWallpaperParityLog(curActiveFile);
+        });
+        exportActiveLog.IsEnabled = curActiveFile != null;
+        exportActiveLog.ToolTip = "Speichert das genaue 1:1 Wallpaper-Engine-Diagnose-Log (log.txt) für das aktive Wallpaper.";
 
         // ---- Galerie ----
         var gallery = new WrapPanel { Margin = new Thickness(0, 6, 0, 10) };
-        gallery.Children.Add(MediaTile(null, "Windows-Standard", !s.WallpaperRandomEnabled && s.WallpaperFile == null, Use, allowDelete: false));
+        gallery.Children.Add(MediaTile(null, "Windows-Standard", !curRandomEnabled && curSelectedFile == null, Use, allowDelete: false));
         foreach (var f in WallpaperEngine.Library())
         {
-            bool sel = !s.WallpaperRandomEnabled && string.Equals(f, s.WallpaperFile, StringComparison.OrdinalIgnoreCase);
+            bool sel = !curRandomEnabled && string.Equals(f, curSelectedFile, StringComparison.OrdinalIgnoreCase);
             gallery.Children.Add(MediaTile(f, WallpaperEngine.GetDisplayName(f), sel, Use, allowDelete: true));
         }
 
-        p.Children.Add(Card(Row("Deine Hintergründe", activeDesc, Buttons(restoreExamples, folder, add), ""), gallery));
+        p.Children.Add(Card(Row($"Hintergründe für {selectedMon.ShortName}", activeDesc, Buttons(exportActiveLog, restoreExamples, folder, add), ""), gallery));
 
         // ---- Live Wallpaper-Engine-Eigenschaften (Slider, Farben, Optionen, Toggles) ----
-        var propsCard = BuildWallpaperPropertiesCard(WallpaperEngine.ActiveFile);
+        var propsCard = BuildWallpaperPropertiesCard(curActiveFile);
         if (propsCard != null)
         {
             p.Children.Add(Section("Wallpaper-Eigenschaften (Live)"));
@@ -1532,30 +2816,32 @@ public partial class SettingsWindow : Window
         }
 
         // ---- Zufälliger Hintergrund ----
-        p.Children.Add(Section("Zufälliger Hintergrund"));
-        var pool = WallpaperEngine.RandomPool();
-        bool customFolder = !string.IsNullOrWhiteSpace(s.WallpaperRandomFolder);
+        p.Children.Add(Section($"Zufälliger Hintergrund ({selectedMon.ShortName})"));
+        var pool = WallpaperEngine.RandomPool(curRandomFolder);
+        bool customFolder = !string.IsNullOrWhiteSpace(curRandomFolder);
         string folderDesc = customFolder
-            ? $"{s.WallpaperRandomFolder} ({pool.Length} Dateien)"
+            ? $"{curRandomFolder} ({pool.Length} Dateien)"
             : $"FancyEngine-Bibliothek ({pool.Length} Dateien)";
 
         var pickFolder = Btn("Ordner wählen …", () =>
         {
-            var initDir = WallpaperEngine.RandomFolderPath();
+            var initDir = WallpaperEngine.RandomFolderPath(curRandomFolder);
             var d = new OpenFolderDialog
             {
                 Title = "Ordner für zufällige Hintergründe wählen",
                 InitialDirectory = System.IO.Directory.Exists(initDir) ? initDir : Environment.GetFolderPath(Environment.SpecialFolder.MyPictures)
             };
             if (d.ShowDialog(this) != true) return;
-            s.WallpaperRandomFolder = d.FolderName;
+            if (editPrimaryWallpaper) s.WallpaperRandomFolder = d.FolderName;
+            else prof.WallpaperRandomFolder = d.FolderName;
             SaveNow();
             WallpaperEngine.Apply();
             RefreshPage("wallpaper");
         });
         var resetFolder = Btn("Bibliothek", () =>
         {
-            s.WallpaperRandomFolder = null;
+            if (editPrimaryWallpaper) s.WallpaperRandomFolder = null;
+            else prof.WallpaperRandomFolder = null;
             SaveNow();
             WallpaperEngine.Apply();
             RefreshPage("wallpaper");
@@ -1564,183 +2850,390 @@ public partial class SettingsWindow : Window
 
         var nextRandom = Btn("Jetzt wechseln", () =>
         {
-            if (!s.WallpaperRandomEnabled)
+            if (!curRandomEnabled)
             {
-                s.WallpaperRandomEnabled = true;
+                if (editPrimaryWallpaper)
+                {
+                    s.WallpaperRandomEnabled = true;
+                    s.WallpaperEnabled = true;
+                }
+                else
+                {
+                    prof.WallpaperRandomEnabled = true;
+                    if (prof.IsOff) prof.Mode = "wallpaper";
+                    prof.WallpaperSource = "custom";
+                }
                 SaveNow();
             }
-            WallpaperEngine.NextRandom();
+            WallpaperEngine.NextRandom(editPrimaryWallpaper ? null : selectedMon.DeviceName);
             RefreshPage("wallpaper");
         }, accent: true);
         nextRandom.IsEnabled = pool.Length > 0;
 
         p.Children.Add(Card(
-            Row("Zufälliges Hintergrundbild", "Wählt automatisch ein zufälliges Bild oder Video aus dem Ordner",
-                Toggle(s.WallpaperRandomEnabled, v => { s.WallpaperRandomEnabled = v; SaveNow(); WallpaperEngine.Apply(); RefreshPage("wallpaper"); }), ""),
+            Row("Zufälliges Hintergrundbild", $"Wählt automatisch ein zufälliges Bild oder Video für {selectedMon.ShortName}",
+                Toggle(curRandomEnabled, v =>
+                {
+                    if (editPrimaryWallpaper)
+                    {
+                        s.WallpaperRandomEnabled = v;
+                        if (v) s.WallpaperEnabled = true;
+                    }
+                    else
+                    {
+                        prof.WallpaperRandomEnabled = v;
+                        if (v)
+                        {
+                            if (prof.IsOff) prof.Mode = "wallpaper";
+                            prof.WallpaperSource = "custom";
+                        }
+                    }
+                    SaveNow();
+                    WallpaperEngine.Apply();
+                    RefreshPage("wallpaper");
+                }), ""),
             Row("Ordner", folderDesc, Buttons(pickFolder, resetFolder, nextRandom), ""),
             Row("Automatisch wechseln", "Wie oft automatisch ein neues zufälliges Bild gewählt wird",
                 Segmented(
                     [("0", "Beim Start"), ("15", "15 min"), ("30", "30 min"), ("60", "1 Std."), ("180", "3 Std."), ("1440", "Täglich")],
-                    s.WallpaperRandomIntervalMinutes.ToString(),
-                    v => { if (int.TryParse(v, out int m)) s.WallpaperRandomIntervalMinutes = m; },
+                    curRandomMins.ToString(),
+                    v =>
+                    {
+                        if (int.TryParse(v, out int m))
+                        {
+                            if (editPrimaryWallpaper) s.WallpaperRandomIntervalMinutes = m;
+                            else prof.WallpaperRandomIntervalMinutes = m;
+                        }
+                    },
                     "wallpaper"), "")));
 
-        // ---- Zeitplan ----
-        p.Children.Add(Section("Zeitplan"));
-        var schedRows = new List<UIElement>
+        // ---- Zeitplan (gilt für Hauptmonitor / Span / Klon) ----
+        if (editPrimaryWallpaper)
         {
-            Row("Zeitplan aktivieren", "Zeigt in festgelegten Zeiträumen ein bestimmtes Hintergrundbild oder Video (z. B. 01.12. – 03.12.). Hat Vorrang vor Zufall und Standard.",
-                Toggle(s.WallpaperScheduleEnabled, v => { s.WallpaperScheduleEnabled = v; SaveNow(); WallpaperEngine.Apply(); RefreshPage("wallpaper"); }), "")
-        };
-
-        if (s.WallpaperSchedules.Count == 0)
-        {
-            schedRows.Add(Row("Noch keine Zeiträume", "Füge unten einen Zeitraum hinzu – z. B. vom 01.12. bis 03.12. ein Winter-Wallpaper.", null));
-        }
-        else
-        {
-            foreach (var entry in s.WallpaperSchedules.ToList())
+            p.Children.Add(Section("Zeitplan"));
+            var schedRows = new List<UIElement>
             {
-                bool activeNow = s.WallpaperScheduleEnabled && entry.Matches(DateTime.Today) && WallpaperEngine.EntryExists(entry.File);
-                var prevPath = WallpaperEngine.GetPreviewPath(entry.File);
-                var thumb = !string.IsNullOrEmpty(prevPath) && System.IO.File.Exists(prevPath) ? IconLoader.Thumbnail(prevPath, 128) : null;
-                var preview = new Border
-                {
-                    Width = 56, Height = 36, CornerRadius = new CornerRadius(6), Margin = new Thickness(0, 0, 12, 0),
-                    Background = thumb != null
-                        ? new ImageBrush(thumb) { Stretch = Stretch.UniformToFill }
-                        : new SolidColorBrush(Color.FromArgb(0x18, 255, 255, 255))
-                };
-
-                var titleLine = new StackPanel { Orientation = Orientation.Horizontal };
-                string label = string.IsNullOrWhiteSpace(entry.Name)
-                    ? WallpaperEngine.GetDisplayName(entry.File)
-                    : entry.Name;
-                titleLine.Children.Add(new TextBlock { Text = label, FontSize = 14, Foreground = Brushes.White, FontWeight = FontWeights.Medium, VerticalAlignment = VerticalAlignment.Center });
-                if (activeNow)
-                {
-                    titleLine.Children.Add(new Border
-                    {
-                        CornerRadius = new CornerRadius(6), Padding = new Thickness(7, 2, 7, 2), Margin = new Thickness(8, 0, 0, 0),
-                        Background = new SolidColorBrush(Color.FromArgb(0x38, 0x30, 0xD1, 0x58)),
-                        Child = new TextBlock { Text = "AKTIV", FontSize = 10, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(Color.FromRgb(0x63, 0xE6, 0x8C)) }
-                    });
-                }
-
-                var sub = new TextBlock
-                {
-                    Text = $"{entry.DateRangeLabel()}  ·  {System.IO.Path.GetFileName(entry.File)}",
-                    FontSize = 12, Foreground = Subtle, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 2, 0, 0)
-                };
-
-                var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { titleLine, sub } };
-                var toggle = Toggle(entry.Enabled, v => { entry.Enabled = v; SaveNow(); WallpaperEngine.Apply(); RefreshPage("wallpaper"); });
-                var del = IconBtn("", "Zeitraum entfernen", () =>
-                {
-                    s.WallpaperSchedules.Remove(entry);
-                    SaveNow();
-                    WallpaperEngine.Apply();
-                    RefreshPage("wallpaper");
-                });
-                del.Margin = new Thickness(10, 0, 0, 0);
-
-                var rowGrid = new Grid { Margin = new Thickness(0, 8, 0, 8) };
-                rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                rowGrid.ColumnDefinitions.Add(new ColumnDefinition());
-                rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                rowGrid.Children.Add(preview);
-                Grid.SetColumn(info, 1);
-                rowGrid.Children.Add(info);
-                var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0), Children = { toggle, del } };
-                Grid.SetColumn(right, 2);
-                rowGrid.Children.Add(right);
-                schedRows.Add(rowGrid);
-            }
-        }
-        p.Children.Add(Card(schedRows.ToArray()));
-
-        // ---- Neuen Zeitraum hinzufügen ----
-        var startBox = new TextBox { Text = "01.12.", Width = 105, ToolTip = "z. B. 01.12. oder 01.12.2026" };
-        var endBox = new TextBox { Text = "03.12.", Width = 105, ToolTip = "z. B. 03.12. oder 03.12.2026" };
-        var nameBox = new TextBox { Width = 180, ToolTip = "Optionaler Name, z. B. Weihnachten" };
-        var yearlyBox = new CheckBox { IsChecked = true, Content = "Jedes Jahr wiederholen", Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center };
-        var chosenFileLabel = new TextBlock
-        {
-            Text = string.IsNullOrWhiteSpace(_newScheduleFile) ? "Noch kein Bild/Video gewählt" : System.IO.Path.GetFileName(_newScheduleFile),
-            Foreground = Subtle, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0)
-        };
-        var schedMsg = new TextBlock { FontSize = 12, Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x6B)), Margin = new Thickness(0, 4, 0, 0) };
-
-        var pickSchedFile = Btn("Bild / Video wählen …", () =>
-        {
-            var d = new OpenFileDialog
-            {
-                Filter = "Videos & Bilder|*.mp4;*.m4v;*.wmv;*.mov;*.avi;*.mkv;*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.jfif|Alle Dateien|*.*"
+                Row("Zeitplan aktivieren", "Zeigt in festgelegten Zeiträumen ein bestimmtes Hintergrundbild oder Video (z. B. 01.12. – 03.12.). Hat Vorrang vor Zufall und Standard.",
+                    Toggle(s.WallpaperScheduleEnabled, v => { s.WallpaperScheduleEnabled = v; if (v) s.WallpaperEnabled = true; SaveNow(); WallpaperEngine.Apply(); RefreshPage("wallpaper"); }), "")
             };
-            if (d.ShowDialog(this) != true) return;
-            try { _newScheduleFile = WallpaperEngine.Import(d.FileName); }
-            catch { _newScheduleFile = d.FileName; }
-            chosenFileLabel.Text = System.IO.Path.GetFileName(_newScheduleFile);
-            schedMsg.Text = "";
-        });
 
-        var addSched = Btn("Hinzufügen", () =>
-        {
-            if (!TryParseScheduleDate(startBox.Text, out var startDate))
+            s.WallpaperSchedules ??= new List<WallpaperScheduleEntry>();
+            if (s.WallpaperSchedules.Count == 0)
             {
-                schedMsg.Text = "Bitte gültiges Startdatum eingeben (z. B. 01.12. oder 01.12.2026).";
-                return;
+                schedRows.Add(Row("Noch keine Zeiträume", "Füge unten einen Zeitraum hinzu – z. B. vom 01.12. bis 03.12. ein Winter-Wallpaper.", null));
             }
-            if (!TryParseScheduleDate(endBox.Text, out var endDate))
+            else
             {
-                schedMsg.Text = "Bitte gültiges Enddatum eingeben (z. B. 03.12. oder 03.12.2026).";
-                return;
+                foreach (var entry in s.WallpaperSchedules.ToList())
+                {
+                    bool activeNow = s.WallpaperEnabled && s.WallpaperScheduleEnabled && entry.Matches(DateTime.Today) && WallpaperEngine.EntryExists(entry.File);
+                    var prevPath = string.IsNullOrWhiteSpace(entry.File) ? null : WallpaperEngine.GetPreviewPath(entry.File);
+                    var thumb = !string.IsNullOrEmpty(prevPath) && System.IO.File.Exists(prevPath) ? IconLoader.Thumbnail(prevPath, 128) : null;
+                    var preview = new Border
+                    {
+                        Width = 56, Height = 36, CornerRadius = new CornerRadius(6), Margin = new Thickness(0, 0, 12, 0),
+                        Background = thumb != null
+                            ? new ImageBrush(thumb) { Stretch = Stretch.UniformToFill }
+                            : new SolidColorBrush(Color.FromArgb(0x18, 255, 255, 255))
+                    };
+
+                    var titleLine = new StackPanel { Orientation = Orientation.Horizontal };
+                    string label = string.IsNullOrWhiteSpace(entry.Name)
+                        ? (string.IsNullOrWhiteSpace(entry.File) ? "Unbenannter Zeitraum" : WallpaperEngine.GetDisplayName(entry.File))
+                        : entry.Name.Trim();
+                    titleLine.Children.Add(new TextBlock { Text = label, FontSize = 14, Foreground = Brushes.White, FontWeight = FontWeights.Medium, VerticalAlignment = VerticalAlignment.Center });
+                    if (activeNow)
+                    {
+                        titleLine.Children.Add(new Border
+                        {
+                            CornerRadius = new CornerRadius(6), Padding = new Thickness(7, 2, 7, 2), Margin = new Thickness(8, 0, 0, 0),
+                            Background = new SolidColorBrush(Color.FromArgb(0x38, 0x30, 0xD1, 0x58)),
+                            Child = new TextBlock { Text = "AKTIV", FontSize = 10, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(Color.FromRgb(0x63, 0xE6, 0x8C)) }
+                        });
+                    }
+
+                    string fileLabel = string.IsNullOrWhiteSpace(entry.File) ? "Keine Datei" : System.IO.Path.GetFileName(entry.File);
+                    var sub = new TextBlock
+                    {
+                        Text = $"{entry.DateRangeLabel()}  ·  {fileLabel}",
+                        FontSize = 12, Foreground = Subtle, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 2, 0, 0)
+                    };
+
+                    var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { titleLine, sub } };
+                    var toggle = Toggle(entry.Enabled, v => { entry.Enabled = v; SaveNow(); WallpaperEngine.Apply(); RefreshPage("wallpaper"); });
+                    var del = IconBtn("", "Zeitraum entfernen", () =>
+                    {
+                        s.WallpaperSchedules.Remove(entry);
+                        SaveNow();
+                        WallpaperEngine.Apply();
+                        RefreshPage("wallpaper");
+                    });
+                    del.Margin = new Thickness(10, 0, 0, 0);
+
+                    var rowGrid = new Grid { Margin = new Thickness(0, 8, 0, 8) };
+                    rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    rowGrid.ColumnDefinitions.Add(new ColumnDefinition());
+                    rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    rowGrid.Children.Add(preview);
+                    Grid.SetColumn(info, 1);
+                    rowGrid.Children.Add(info);
+                    var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0), Children = { toggle, del } };
+                    Grid.SetColumn(right, 2);
+                    rowGrid.Children.Add(right);
+                    schedRows.Add(rowGrid);
+                }
             }
-            if (string.IsNullOrWhiteSpace(_newScheduleFile) || !System.IO.File.Exists(_newScheduleFile))
+            p.Children.Add(Card(schedRows.ToArray()));
+
+            // ---- Neuen Zeitraum hinzufügen ----
+            var startBox = new TextBox { Text = "01.12.", Width = 105, ToolTip = "z. B. 01.12. oder 01.12.2026" };
+            var endBox = new TextBox { Text = "03.12.", Width = 105, ToolTip = "z. B. 03.12. oder 03.12.2026" };
+            var nameBox = new TextBox { Width = 180, ToolTip = "Optionaler Name, z. B. Weihnachten" };
+            var yearlyBox = new CheckBox { IsChecked = true, Content = "Jedes Jahr wiederholen", Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center };
+            var chosenFileLabel = new TextBlock
             {
-                schedMsg.Text = "Bitte zuerst ein Bild oder Video für diesen Zeitraum wählen.";
-                return;
-            }
-            s.WallpaperSchedules.Add(new WallpaperScheduleEntry
+                Text = string.IsNullOrWhiteSpace(_newScheduleFile) ? "Noch kein Bild/Video gewählt" : System.IO.Path.GetFileName(_newScheduleFile),
+                Foreground = Subtle, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0)
+            };
+            var schedMsg = new TextBlock { FontSize = 12, Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x6B)), Margin = new Thickness(0, 4, 0, 0) };
+
+            var pickSchedFile = Btn("Bild / Video wählen …", () =>
             {
-                Name = nameBox.Text.Trim(),
-                StartDate = startDate,
-                EndDate = endDate,
-                RepeatYearly = yearlyBox.IsChecked == true,
-                File = _newScheduleFile,
-                Enabled = true
+                var d = new OpenFileDialog
+                {
+                    Filter = "Videos & Bilder|*.mp4;*.m4v;*.wmv;*.mov;*.avi;*.mkv;*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.jfif|Alle Dateien|*.*"
+                };
+                if (d.ShowDialog(this) != true) return;
+                try { _newScheduleFile = WallpaperEngine.Import(d.FileName); }
+                catch { _newScheduleFile = d.FileName; }
+                chosenFileLabel.Text = System.IO.Path.GetFileName(_newScheduleFile);
+                schedMsg.Text = "";
             });
-            s.WallpaperScheduleEnabled = true;
-            _newScheduleFile = null;
-            SaveNow();
-            WallpaperEngine.Apply();
-            RefreshPage("wallpaper");
-        }, accent: true);
 
-        var dateInputs = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        dateInputs.Children.Add(new TextBlock { Text = "Von", Foreground = Subtle, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
-        dateInputs.Children.Add(startBox);
-        dateInputs.Children.Add(new TextBlock { Text = "Bis", Foreground = Subtle, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14, 0, 8, 0) });
-        dateInputs.Children.Add(endBox);
+            var addSched = Btn("Hinzufügen", () =>
+            {
+                if (!TryParseScheduleDate(startBox.Text, out var startDate))
+                {
+                    schedMsg.Text = "Bitte gültiges Startdatum eingeben (z. B. 01.12. oder 01.12.2026).";
+                    return;
+                }
+                if (!TryParseScheduleDate(endBox.Text, out var endDate))
+                {
+                    schedMsg.Text = "Bitte gültiges Enddatum eingeben (z. B. 03.12. oder 03.12.2026).";
+                    return;
+                }
+                if (string.IsNullOrWhiteSpace(_newScheduleFile) || !System.IO.File.Exists(_newScheduleFile))
+                {
+                    schedMsg.Text = "Bitte zuerst ein Bild oder Video für diesen Zeitraum wählen.";
+                    return;
+                }
+                bool repeatYearly = yearlyBox.IsChecked == true;
+                if (!repeatYearly && endDate < startDate)
+                    (startDate, endDate) = (endDate, startDate);
 
-        p.Children.Add(Card(
-            Row("Neuen Zeitraum anlegen", "Datumsformat: TT.MM. (z. B. 01.12.) oder TT.MM.JJJJ", dateInputs, ""),
-            Row("Bezeichnung (optional)", "z. B. Winter, Geburtstag, Weihnachten", Buttons(nameBox, yearlyBox)),
-            Row("Bild oder Video", null, Buttons(chosenFileLabel, pickSchedFile, addSched), content: schedMsg)));
+                s.WallpaperSchedules ??= new List<WallpaperScheduleEntry>();
+                s.WallpaperSchedules.Add(new WallpaperScheduleEntry
+                {
+                    Name = (nameBox.Text ?? "").Trim(),
+                    StartDate = startDate,
+                    EndDate = endDate,
+                    RepeatYearly = repeatYearly,
+                    File = _newScheduleFile,
+                    Enabled = true
+                });
+                s.WallpaperScheduleEnabled = true;
+                s.WallpaperEnabled = true;
+                _newScheduleFile = null;
+                SaveNow();
+                WallpaperEngine.Apply();
+                RefreshPage("wallpaper");
+            }, accent: true);
+
+            var dateInputs = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            dateInputs.Children.Add(new TextBlock { Text = "Von", Foreground = Subtle, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
+            dateInputs.Children.Add(startBox);
+            dateInputs.Children.Add(new TextBlock { Text = "Bis", Foreground = Subtle, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14, 0, 8, 0) });
+            dateInputs.Children.Add(endBox);
+
+            p.Children.Add(Card(
+                Row("Neuen Zeitraum anlegen", "Datumsformat: TT.MM. (z. B. 01.12.) oder TT.MM.JJJJ", dateInputs, ""),
+                Row("Bezeichnung (optional)", "z. B. Winter, Geburtstag, Weihnachten", Buttons(nameBox, yearlyBox)),
+                Row("Bild oder Video", null, Buttons(chosenFileLabel, pickSchedFile, addSched), content: schedMsg)));
+        }
 
         // ---- Wiedergabe ----
-        p.Children.Add(Section("Video-Wiedergabe & Ton"));
+        bool curMuted = editPrimaryWallpaper ? s.WallpaperMuted : (prof.WallpaperMuted ?? true);
+        double curVol = editPrimaryWallpaper ? s.WallpaperVolume : (prof.WallpaperVolume ?? s.WallpaperVolume);
+
+        p.Children.Add(Section($"Video-Wiedergabe & Ton ({selectedMon.ShortName})"));
         p.Children.Add(Card(
-            Row("Ton aus", "Videos, Web- & Szenen-Hintergründe laufen komplett stumm",
-                Toggle(s.WallpaperMuted, v => { s.WallpaperMuted = v; WallpaperEngine.UpdateAudio(); }), ""),
-            Row("Video-Lautstärke", "Lautstärke für Videos & YouTube-Hintergründe mit Sound",
-                SliderBox(0, 1, s.WallpaperVolume, v => $"{v * 100:0} %", v => { s.WallpaperVolume = v; WallpaperEngine.UpdateAudio(); }), ""),
+            Row("Ton aus", $"Videos, Web- & Szenen-Hintergründe auf {selectedMon.ShortName} komplett stumm schalten",
+                Toggle(curMuted, v =>
+                {
+                    if (editPrimaryWallpaper) s.WallpaperMuted = v;
+                    else prof.WallpaperMuted = v;
+                    WallpaperEngine.UpdateAudio();
+                }), ""),
+            Row("Video-Lautstärke", $"Lautstärke für Videos & YouTube-Hintergründe auf {selectedMon.ShortName}",
+                SliderBox(0, 1, curVol, v => $"{v * 100:0} %", v =>
+                {
+                    if (editPrimaryWallpaper) s.WallpaperVolume = v;
+                    else prof.WallpaperVolume = v;
+                    WallpaperEngine.UpdateAudio();
+                }), ""),
             Row("Automatisch stumm bei Musik / Spielen",
                 "Schaltet den Video-Ton automatisch aus, sobald Spotify, ein Spiel oder Browser Ton abspielt – und danach wieder an",
                 Toggle(s.WallpaperAutoMuteOnAudio, v => { s.WallpaperAutoMuteOnAudio = v; WallpaperEngine.UpdateAudio(); }), "\uE8D6"),
-            Row("Pausieren, wenn verdeckt", "Spart Leistung: Video stoppt, sobald ein maximiertes Fenster oder Spiel den Desktop verdeckt",
+            Row("Pausieren, wenn verdeckt", "Spart Leistung: Hintergrund pausiert pro Bildschirm, sobald dort ein maximiertes Fenster oder Spiel liegt",
                 Toggle(s.WallpaperPauseWhenCovered, v => s.WallpaperPauseWhenCovered = v), "")));
         return p;
+    }
+
+    /// <summary>Visuelle, interaktive Multi-Monitor-Karte im echten Bildschirm-Layout (klickbar zum Auswählen).</summary>
+    FrameworkElement BuildMonitorLayoutStage(MonitorInfo[] monitors, MonitorInfo selectedMon)
+    {
+        var s = Config.Current;
+        const double stageW = 660;
+        const double stageH = 152;
+        const double pad = 14;
+
+        int minX = monitors.Min(m => m.Bounds.Left);
+        int minY = monitors.Min(m => m.Bounds.Top);
+        int maxX = monitors.Max(m => m.Bounds.Right);
+        int maxY = monitors.Max(m => m.Bounds.Bottom);
+        double totalW = Math.Max(1, maxX - minX);
+        double totalH = Math.Max(1, maxY - minY);
+
+        double scale = Math.Min((stageW - pad * 2) / totalW, (stageH - pad * 2) / totalH);
+        double drawW = totalW * scale;
+        double drawH = totalH * scale;
+        double offsetX = (stageW - drawW) / 2.0;
+        double offsetY = (stageH - drawH) / 2.0;
+
+        var canvas = new Canvas { Width = stageW, Height = stageH };
+
+        foreach (var mon in monitors)
+        {
+            bool isSel = string.Equals(mon.DeviceName, selectedMon.DeviceName, StringComparison.OrdinalIgnoreCase);
+            var mp = s.Monitor(mon.DeviceName, mon.IsPrimary);
+
+            double x = offsetX + (mon.Bounds.Left - minX) * scale;
+            double y = offsetY + (mon.Bounds.Top - minY) * scale;
+            double w = Math.Max(68, mon.Bounds.Width * scale - 6);
+            double h = Math.Max(54, mon.Bounds.Height * scale - 6);
+
+            // Vorschau-Thumbnail des aktiven Wallpapers auf diesem Monitor
+            Brush tileBg = new SolidColorBrush(Color.FromArgb(0xCC, 0x16, 0x18, 0x22));
+            var activePath = WallpaperEngine.GetActiveFile(mon.DeviceName)
+                             ?? (mon.IsPrimary ? s.WallpaperFile : mp.WallpaperFile);
+            if (!mp.IsOff && !string.IsNullOrWhiteSpace(activePath))
+            {
+                var prev = WallpaperEngine.GetPreviewPath(activePath);
+                if (!string.IsNullOrEmpty(prev) && System.IO.File.Exists(prev))
+                {
+                    var bmp = IconLoader.Thumbnail(prev, 240);
+                    if (bmp != null)
+                        tileBg = new ImageBrush(bmp) { Stretch = Stretch.UniformToFill, Opacity = 0.42 };
+                }
+            }
+
+            string modeLabel = mp.Mode.ToLowerInvariant() switch
+            {
+                "off" => "Aus",
+                "wallpaper" => "Nur Hintergrund",
+                _ => (mp.AllowsWidgets && mp.AllowsDesktopApps ? "Voll"
+                     : mp.AllowsWidgets ? "BG + Widgets"
+                     : mp.AllowsDesktopApps ? "BG + Apps" : "Nur Hintergrund")
+            };
+            Color pillBg = mp.IsOff
+                ? Color.FromArgb(0x55, 0x7A, 0x7E, 0x8E)
+                : (mp.IsFull ? Color.FromArgb(0x55, 0x30, 0xD1, 0x58) : Color.FromArgb(0x55, 0x38, 0xC6, 0xF4));
+            Color pillFg = mp.IsOff
+                ? Color.FromRgb(0xC8, 0xCC, 0xD8)
+                : (mp.IsFull ? Color.FromRgb(0x7C, 0xF2, 0x9B) : Color.FromRgb(0x88, 0xE2, 0xFF));
+
+            var modeBadge = new Border
+            {
+                CornerRadius = new CornerRadius(5),
+                Padding = new Thickness(6, 1.5, 6, 1.5),
+                Margin = new Thickness(0, 4, 0, 0),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Background = new SolidColorBrush(pillBg),
+                Child = new TextBlock { Text = modeLabel, FontSize = 10, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(pillFg) }
+            };
+
+            var info = new StackPanel
+            {
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Children =
+                {
+                    new TextBlock
+                    {
+                        Text = mon.IsPrimary ? $"{mon.Index} · Haupt" : mon.Index.ToString(),
+                        FontSize = 16, FontWeight = FontWeights.Bold, Foreground = Brushes.White,
+                        HorizontalAlignment = HorizontalAlignment.Center
+                    },
+                    new TextBlock
+                    {
+                        Text = mon.ResolutionLabel,
+                        FontSize = 10.5, Foreground = new SolidColorBrush(Color.FromRgb(0xD4, 0xD8, 0xE6)),
+                        HorizontalAlignment = HorizontalAlignment.Center
+                    },
+                    modeBadge
+                }
+            };
+
+            var contentGrid = new Grid
+            {
+                Background = new SolidColorBrush(Color.FromArgb(0x88, 0x0E, 0x10, 0x18)),
+                Children = { info }
+            };
+
+            var card = new Border
+            {
+                Width = w,
+                Height = h,
+                CornerRadius = new CornerRadius(10),
+                Background = tileBg,
+                BorderThickness = new Thickness(isSel ? 2.2 : 1),
+                ClipToBounds = true,
+                Cursor = Cursors.Hand,
+                ToolTip = $"{mon.ShortName} ({mon.ResolutionLabel}) · Modus: {modeLabel} · Klicken zum Konfigurieren",
+                Child = contentGrid
+            };
+            if (isSel)
+                card.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
+            else
+                card.BorderBrush = new SolidColorBrush(Color.FromArgb(0x3A, 255, 255, 255));
+
+            var capturedDevice = mon.DeviceName;
+            card.MouseLeftButtonUp += (_, _) =>
+            {
+                _selectedMonitorId = capturedDevice;
+                RefreshPage("wallpaper");
+            };
+
+            Canvas.SetLeft(card, x + 3);
+            Canvas.SetTop(card, y + 3);
+            canvas.Children.Add(card);
+        }
+
+        return new Border
+        {
+            CornerRadius = new CornerRadius(12),
+            Background = new SolidColorBrush(Color.FromArgb(0x55, 0x0A, 0x0B, 0x12)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x1E, 255, 255, 255)),
+            BorderThickness = new Thickness(1),
+            Margin = new Thickness(0, 6, 0, 10),
+            Padding = new Thickness(6),
+            Child = new Viewbox
+            {
+                Stretch = Stretch.Uniform,
+                StretchDirection = StretchDirection.DownOnly,
+                Child = canvas
+            }
+        };
     }
 
     // =====================================================================
@@ -1944,6 +3437,7 @@ public partial class SettingsWindow : Window
 
     string? _weCustomFolder;
     WallpaperEngineScanResult? _weScan;
+    bool _weScanning;
     System.Threading.CancellationTokenSource? _weCts;
     bool _weSkipExisting = true;
     readonly bool _weIncludeScenePreviews = true;
@@ -1954,11 +3448,32 @@ public partial class SettingsWindow : Window
     string _weSearchQuery = "";
     bool _weShowAllTiles;
 
+    async void TriggerWeScanAsync()
+    {
+        if (_weScanning) return;
+        _weScanning = true;
+        try
+        {
+            var res = await System.Threading.Tasks.Task.Run(() => WallpaperEngineImporter.Scan(_weCustomFolder));
+            _weScan = res;
+        }
+        catch (Exception ex)
+        {
+            Config.Log(ex);
+        }
+        finally
+        {
+            _weScanning = false;
+            if (IsLoaded && _page == "weimport") RefreshPage("weimport");
+        }
+    }
+
     FrameworkElement WallpaperEngineImportPage()
     {
         var p = Page("Wallpaper Engine", "Universeller 1-Klick-Konverter: überträgt & konvertiert ALLE deine Wallpaper-Engine-Projekte (Videos, WebM, MKV/MOV/AVI, GIFs, Bilder, Web, Szenen .pkg/entpackt, Presets & Apps) direkt lauffähig nach FancyEngine.");
-        _weScan ??= WallpaperEngineImporter.Scan(_weCustomFolder);
-        var scan = _weScan;
+        if (_weScan == null)
+            TriggerWeScanAsync();
+        var scan = _weScan ?? new WallpaperEngineScanResult();
 
         var weStatus = new TextBlock
         {
@@ -2084,10 +3599,14 @@ public partial class SettingsWindow : Window
                 _weCts = null;
                 if (IsLoaded)
                 {
-                    _weScan = WallpaperEngineImporter.Scan(_weCustomFolder);
-                    RefreshPage("weimport");
-                    if (finalResult != null)
-                        ShowWeSyncResult(finalResult, nothingFound);
+                    try { _weScan = await System.Threading.Tasks.Task.Run(() => WallpaperEngineImporter.Scan(_weCustomFolder)); }
+                    catch (Exception ex) { Config.Log(ex); }
+                    if (IsLoaded)
+                    {
+                        RefreshPage("weimport");
+                        if (finalResult != null)
+                            ShowWeSyncResult(finalResult, nothingFound);
+                    }
                 }
             }
         }
@@ -2104,7 +3623,7 @@ public partial class SettingsWindow : Window
         var rescanBtn = Btn("Neu suchen", () =>
         {
             _weLastSummary = null;
-            _weScan = WallpaperEngineImporter.Scan(_weCustomFolder);
+            _weScan = null;
             RefreshPage("weimport");
         });
 
@@ -2122,7 +3641,7 @@ public partial class SettingsWindow : Window
             if (d.ShowDialog(this) != true) return;
             _weCustomFolder = d.FolderName;
             _weLastSummary = null;
-            _weScan = WallpaperEngineImporter.Scan(_weCustomFolder);
+            _weScan = null;
             RefreshPage("weimport");
         });
 
@@ -2130,7 +3649,11 @@ public partial class SettingsWindow : Window
 
         // ---- Status-Text ----
         string detectSummary;
-        if (scan.Items.Count > 0)
+        if (_weScanning && _weScan == null)
+        {
+            detectSummary = "Durchsuche Steam-Bibliotheken & Wallpaper Engine …";
+        }
+        else if (scan.Items.Count > 0)
         {
             var stats = new List<string>();
             if (scan.VideoCount > 0) stats.Add($"{scan.VideoCount} Videos/GIF");
@@ -2260,10 +3783,14 @@ public partial class SettingsWindow : Window
                 _weCts = null;
                 if (IsLoaded)
                 {
-                    _weScan = WallpaperEngineImporter.Scan(_weCustomFolder);
-                    RefreshPage("weimport");
-                    if (finalResult != null)
-                        ShowWeSyncResult(finalResult, nothingFound: finalResult.ImportedCount == 0 && finalResult.SkippedExistingCount == 0);
+                    try { _weScan = await System.Threading.Tasks.Task.Run(() => WallpaperEngineImporter.Scan(_weCustomFolder)); }
+                    catch (Exception ex) { Config.Log(ex); }
+                    if (IsLoaded)
+                    {
+                        RefreshPage("weimport");
+                        if (finalResult != null)
+                            ShowWeSyncResult(finalResult, nothingFound: finalResult.ImportedCount == 0 && finalResult.SkippedExistingCount == 0);
+                    }
                 }
             }
         }, accent: true);
@@ -2340,6 +3867,7 @@ public partial class SettingsWindow : Window
                     {
                         Config.Current.WallpaperFile = item.ExistingTargetPath;
                         Config.Current.WallpaperRandomEnabled = false;
+                        Config.Current.WallpaperEnabled = true;
                         SaveNow();
                         WallpaperEngine.Apply();
                         _weLastSummary = $"Aktiviert: {item.Title}";
@@ -2708,6 +4236,1032 @@ public partial class SettingsWindow : Window
         return p;
     }
 
+    // =====================================================================
+    //  Tastatur-RGB (FUN68 ISO HE Nativ + Per-Key + Live Gaming + OpenRGB)
+    // =====================================================================
+    FrameworkElement KeyboardRgbPage()
+    {
+        var p = Page("Tastatur-RGB", "Komplett individuelle RGB-Steuerung für das MonsGeek FUN68 ISO HE Magnetic Keyboard (direkt nativ) sowie hunderte weitere Tastaturen – inkl. Per-Key-Editor, Hardware-Effekten und Live-Gaming-Mode.");
+        var s = Config.Current;
+
+        // ---- Live-Vorschauleiste ----
+        var initCols = KeyboardRgbEngine.LivePreviewColors;
+        var stop0 = new GradientStop(initCols.Length > 0 ? initCols[0] : Color.FromRgb(0xBF, 0x5A, 0xF2), 0);
+        var stop1 = new GradientStop(initCols.Length > 1 ? initCols[1] : Color.FromRgb(0x7C, 0x5C, 0xFF), 0.5);
+        var stop2 = new GradientStop(initCols.Length > 2 ? initCols[2] : Color.FromRgb(0x38, 0xC6, 0xF4), 1);
+        var liveBar = new Border
+        {
+            Height = 14, CornerRadius = new CornerRadius(7), Margin = new Thickness(0, 10, 0, 2),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x38, 255, 255, 255)), BorderThickness = new Thickness(1),
+            Background = new LinearGradientBrush(new GradientStopCollection { stop0, stop1, stop2 }, new Point(0, 0), new Point(1, 0))
+        };
+
+        var primaryStatus = new TextBlock { FontSize = 12.5, Foreground = Subtle, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) };
+        var perKeyStatusText = new TextBlock { FontSize = 11.5, Foreground = new SolidColorBrush(Color.FromRgb(0x8E, 0xF0, 0xAA)), Margin = new Thickness(0, 4, 0, 0), Visibility = Visibility.Collapsed };
+        var gamingBadge = new Border
+        {
+            CornerRadius = new CornerRadius(7), Padding = new Thickness(9, 3, 9, 3), Margin = new Thickness(0, 6, 0, 0),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Background = new SolidColorBrush(Color.FromArgb(0x38, 0x30, 0xD1, 0x58)),
+            Visibility = Visibility.Collapsed,
+            Child = new TextBlock { FontSize = 11, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(Color.FromRgb(0x63, 0xE6, 0x8C)) }
+        };
+
+        // ---- Liste aller erkannten Tastaturen mit Unterstützungs-Status ----
+        var detectedListPanel = new StackPanel { Margin = new Thickness(0, 8, 0, 2) };
+
+        void RebuildDetectedList()
+        {
+            detectedListPanel.Children.Clear();
+            var list = KeyboardRgbEngine.DetectedKeyboards;
+            if (list.Count == 0)
+            {
+                detectedListPanel.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(9), Padding = new Thickness(11, 8, 11, 8),
+                    Background = new SolidColorBrush(Color.FromArgb(0x1E, 0xFF, 0xB8, 0x4D)),
+                    BorderBrush = new SolidColorBrush(Color.FromArgb(0x55, 0xFF, 0xB8, 0x4D)),
+                    BorderThickness = new Thickness(1),
+                    Child = new TextBlock
+                    {
+                        Text = "⚠ Keine Tastatur über USB/Bluetooth erkannt. Schließe deine Tastatur an und klicke auf „Neu suchen“.",
+                        FontSize = 12, Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0xD4, 0x8A)), TextWrapping = TextWrapping.Wrap
+                    }
+                });
+                return;
+            }
+
+            foreach (var kb in list)
+            {
+                var (badgeText, badgeBg, badgeFg, borderCol) = kb.Status switch
+                {
+                    KeyboardSupportStatus.SupportedNative => (
+                        "✓ UNTERSTÜTZT (NATIV)",
+                        Color.FromArgb(0x38, 0x30, 0xD1, 0x58),
+                        Color.FromRgb(0x8E, 0xF7, 0xAD),
+                        Color.FromArgb(0x55, 0x30, 0xD1, 0x58)),
+                    KeyboardSupportStatus.SupportedViaResourcesReady => (
+                        "✓ UNTERSTÜTZT (OPENRGB)",
+                        Color.FromArgb(0x38, 0x38, 0xC6, 0xF4),
+                        Color.FromRgb(0x9E, 0xEA, 0xFF),
+                        Color.FromArgb(0x55, 0x38, 0xC6, 0xF4)),
+                    KeyboardSupportStatus.NeedsResourcesDownload => (
+                        "⬇ UNTERSTÜTZT · RESSOURCEN NÖTIG",
+                        Color.FromArgb(0x38, 0xFF, 0xB0, 0x20),
+                        Color.FromRgb(0xFF, 0xDB, 0x8A),
+                        Color.FromArgb(0x66, 0xFF, 0xB0, 0x20)),
+                    _ => (
+                        "✕ NICHT UNTERSTÜTZT",
+                        Color.FromArgb(0x38, 0xFF, 0x45, 0x3A),
+                        Color.FromRgb(0xFF, 0xA4, 0xA0),
+                        Color.FromArgb(0x55, 0xFF, 0x45, 0x3A)),
+                };
+
+                var badge = new Border
+                {
+                    CornerRadius = new CornerRadius(6), Padding = new Thickness(8, 3, 8, 3),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Background = new SolidColorBrush(badgeBg),
+                    Child = new TextBlock { Text = badgeText, FontSize = 10, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(badgeFg) }
+                };
+                DockPanel.SetDock(badge, Dock.Right);
+
+                string idMeta = kb.VendorId > 0 ? $" · VID 0x{kb.VendorId:X4} · PID 0x{kb.ProductId:X4}" : "";
+                var info = new StackPanel
+                {
+                    Margin = new Thickness(0, 0, 10, 0),
+                    Children =
+                    {
+                        new TextBlock { Text = $"{kb.ProductName} ({kb.ConnectionType}{idMeta})", FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap },
+                        new TextBlock { Text = kb.StatusNote, FontSize = 11.5, Foreground = Subtle, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) }
+                    }
+                };
+
+                var rowDock = new DockPanel { LastChildFill = true };
+                rowDock.Children.Add(badge);
+                rowDock.Children.Add(info);
+
+                detectedListPanel.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(10), Padding = new Thickness(12, 8, 12, 8), Margin = new Thickness(0, 0, 0, 6),
+                    Background = new SolidColorBrush(Color.FromArgb(0x16, 255, 255, 255)),
+                    BorderBrush = new SolidColorBrush(borderCol), BorderThickness = new Thickness(1),
+                    Child = rowDock
+                });
+            }
+        }
+
+        void SyncKbUi()
+        {
+            var cols = KeyboardRgbEngine.LivePreviewColors;
+            if (s.KeyboardRgbEnabled && s.KeyboardRgbMode != "off" && cols.Length >= 3)
+            {
+                stop0.Color = cols[0];
+                stop1.Color = cols[1];
+                stop2.Color = cols[2];
+                liveBar.Opacity = 1;
+            }
+            else
+            {
+                stop0.Color = stop1.Color = stop2.Color = Color.FromRgb(0x22, 0x22, 0x2C);
+                liveBar.Opacity = 0.55;
+            }
+
+            if (KeyboardRgbEngine.ActiveControllerReady)
+            {
+                primaryStatus.Text = $"✓ Aktiv verbunden ({KeyboardRgbEngine.ActiveBackendLabel}): {KeyboardRgbEngine.PrimaryDeviceLabel}";
+                primaryStatus.Foreground = new SolidColorBrush(Color.FromRgb(0x8E, 0xF0, 0xAA));
+            }
+            else if (KeyboardRgbEngine.NeedsResourcesToControl)
+            {
+                primaryStatus.Text = $"⬇ {KeyboardRgbEngine.PrimaryDeviceLabel} – lade zuerst das Ressourcenpaket unten herunter.";
+                primaryStatus.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0xD4, 0x8A));
+            }
+            else
+            {
+                primaryStatus.Text = $"⚠ {KeyboardRgbEngine.PrimaryDeviceLabel}";
+                primaryStatus.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0xB8, 0x4D));
+            }
+
+            if (!string.IsNullOrWhiteSpace(KeyboardRgbEngine.LastStatusMessage))
+            {
+                perKeyStatusText.Text = KeyboardRgbEngine.LastStatusMessage;
+                perKeyStatusText.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                perKeyStatusText.Visibility = Visibility.Collapsed;
+            }
+
+            if (s.KeyboardRgbEnabled && KeyboardRgbEngine.GamingActiveNow)
+            {
+                gamingBadge.Visibility = Visibility.Visible;
+                ((TextBlock)gamingBadge.Child).Text = string.IsNullOrWhiteSpace(KeyboardRgbEngine.ActiveGameProcess)
+                    ? "● LIVE GAMING MODE AKTIV · Echtzeit-Spielfarben"
+                    : $"● LIVE GAMING MODE AKTIV · {KeyboardRgbEngine.ActiveGameProcess}";
+            }
+            else gamingBadge.Visibility = Visibility.Collapsed;
+
+            RebuildDetectedList();
+        }
+
+        SyncKbUi();
+        KeyboardRgbEngine.StateChanged += SyncKbUi;
+        p.Unloaded += (_, _) => KeyboardRgbEngine.StateChanged -= SyncKbUi;
+
+        var statusStack = new StackPanel { Children = { primaryStatus, gamingBadge, perKeyStatusText, detectedListPanel, liveBar } };
+        var masterToggle = Toggle(s.KeyboardRgbEnabled, v =>
+        {
+            s.KeyboardRgbEnabled = v;
+            if (v && s.KeyboardRgbMode == "off") s.KeyboardRgbMode = "gaming";
+            KeyboardRgbEngine.Apply();
+            RefreshPage("keyboard");
+        });
+        Button? reprobeBtn = null;
+        reprobeBtn = Btn("Neu suchen", async () =>
+        {
+            if (reprobeBtn != null) { reprobeBtn.IsEnabled = false; reprobeBtn.Content = "Suche …"; }
+            try
+            {
+                await System.Threading.Tasks.Task.Run(() => KeyboardRgbEngine.Reprobe(tryStartOpenRgb: true));
+            }
+            catch (Exception ex)
+            {
+                Config.Log(ex);
+            }
+            if (!IsLoaded) return;
+            if (reprobeBtn != null) { reprobeBtn.IsEnabled = true; reprobeBtn.Content = "Neu suchen"; }
+            RefreshPage("keyboard");
+        });
+
+        p.Children.Add(Card(
+            Row("Tastatur-Beleuchtung über FancyEngine steuern",
+                "Erkennt deine Tastaturen automatisch und zeigt dir direkt an, welche unterstützt werden (FUN68 ISO HE, MonsGeek/Akko nativ + 500+ weitere Marken)",
+                Buttons(reprobeBtn, masterToggle), "\uE765", statusStack)));
+
+        // ---- Extra-Ressourcen Download-Bereich (OpenRGB Engine + Erweiterte Geräte-DB) ----
+        bool resReady = KeyboardResourceManager.AllResourcesInstalled;
+        bool openRgbReady = KeyboardResourceManager.IsOpenRgbInstalled;
+        bool needsResGate = KeyboardRgbEngine.NeedsResourcesToControl;
+
+        p.Children.Add(Section(needsResGate ? "Zusatz-Ressourcen erforderlich" : "Tastatur-Ressourcen & Erweiterte Geräte-Unterstützung"));
+
+        var dlProgressText = new TextBlock
+        {
+            FontSize = 12,
+            Foreground = resReady ? new SolidColorBrush(Color.FromRgb(0x8E, 0xF0, 0xAA)) : Subtle,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 6, 0, 0),
+            Text = resReady
+                ? "✓ Alle Tastatur-Ressourcen installiert (OpenRGB Engine + 1.100+ MonsGeek/Akko-Modelle)."
+                : (KeyboardRgbEngine.ActiveIsNativeMonsGeek
+                    ? "✓ Dein MonsGeek FUN68 ISO HE läuft bereits komplett nativ ohne Download! Optional kannst du das Zusatzpaket für 500+ weitere Tastatur-Marken & erweiterte Modell-Datenbanken herunterladen."
+                    : (needsResGate
+                        ? "Deine Tastatur wird unterstützt, benötigt aber zuerst das OpenRGB Tastatur-Ressourcenpaket (~20 MB). Klicke auf „Ressourcen herunterladen“, um alles automatisch einzurichten."
+                        : "Lade die OpenRGB Tastatur-Engine (~20 MB) + erweiterte Modell-Datenbank herunter, um 500+ Tastaturen (Razer, Logitech, Corsair, SteelSeries, Wooting, Keychron, ASUS ROG, HyperX, Ducky, Glorious, MSI …) zu unterstützen."))
+        };
+
+        var dlBarFill = new Border { Height = 7, CornerRadius = new CornerRadius(3.5), HorizontalAlignment = HorizontalAlignment.Left, Width = 0, Background = (Brush)Application.Current.Resources["AccentBarBrush"] };
+        var dlBarTrack = new Grid
+        {
+            Height = 7, Margin = new Thickness(0, 8, 0, 2), Visibility = Visibility.Collapsed,
+            Children = { new Border { Height = 7, CornerRadius = new CornerRadius(3.5), Background = new SolidColorBrush(Color.FromArgb(0x28, 255, 255, 255)) }, dlBarFill }
+        };
+
+        Button? dlBtn = null;
+        Button? dlCancelBtn = null;
+
+        async void StartResourceDownload()
+        {
+            if (KeyboardResourceManager.IsDownloading) return;
+            try { _kbResCts?.Cancel(); } catch { }
+            _kbResCts?.Dispose();
+            _kbResCts = new System.Threading.CancellationTokenSource();
+            var ct = _kbResCts.Token;
+
+            if (dlBtn != null) { dlBtn.IsEnabled = false; dlBtn.Content = "Wird geladen …"; }
+            if (dlCancelBtn != null) dlCancelBtn.Visibility = Visibility.Visible;
+            dlBarTrack.Visibility = Visibility.Visible;
+            dlBarFill.Width = 18;
+
+            bool ok = false;
+            string msg = "";
+            try
+            {
+                (ok, msg) = await KeyboardResourceManager.DownloadAllResourcesAsync((frac, status) =>
+                {
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        if (!IsLoaded) return;
+                        dlProgressText.Text = status;
+                        dlProgressText.Foreground = new SolidColorBrush(Color.FromRgb(0xA8, 0xEA, 0xFF));
+                        double maxW = dlBarTrack.ActualWidth > 40 ? dlBarTrack.ActualWidth : 440;
+                        dlBarFill.Width = Math.Max(8, maxW * Math.Clamp(frac, 0, 1));
+                    });
+                }, ct);
+            }
+            catch (OperationCanceledException)
+            {
+                ok = false;
+                msg = "Download abgebrochen.";
+            }
+            catch (Exception ex)
+            {
+                Config.Log(ex);
+                ok = false;
+                msg = "Fehler beim Download: " + ex.Message;
+            }
+            finally
+            {
+                _kbResCts?.Dispose();
+                _kbResCts = null;
+            }
+
+            if (!IsLoaded) return;
+            if (dlCancelBtn != null) dlCancelBtn.Visibility = Visibility.Collapsed;
+            if (dlBtn != null)
+            {
+                dlBtn.IsEnabled = true;
+                dlBtn.Content = KeyboardResourceManager.AllResourcesInstalled ? "Ressourcen erneut prüfen" : "Ressourcen herunterladen";
+            }
+            dlProgressText.Text = msg;
+            dlProgressText.Foreground = ok
+                ? new SolidColorBrush(Color.FromRgb(0x8E, 0xF0, 0xAA))
+                : new SolidColorBrush(Color.FromRgb(0xFF, 0x8A, 0x80));
+            if (ok) RefreshPage("keyboard");
+        }
+
+        dlBtn = Btn(resReady ? "Ressourcen aktualisieren" : "Ressourcen herunterladen", StartResourceDownload, accent: !resReady);
+        dlCancelBtn = Btn("Abbrechen", () => { try { _kbResCts?.Cancel(); } catch { } });
+        dlCancelBtn.Visibility = Visibility.Collapsed;
+
+        var resContent = new StackPanel { Children = { dlProgressText, dlBarTrack } };
+        var resRows = new List<UIElement>
+        {
+            Row(openRgbReady ? "Tastatur-Zusatzpaket installiert" : "Tastatur-Zusatzpaket herunterladen (OpenRGB + Modell-DB)",
+                "Speichert alles lokal in %APPDATA%\\FancyEngine\\KeyboardResources – keine separate Installation nötig",
+                Buttons(dlCancelBtn, dlBtn), "\uE896", resContent)
+        };
+        if (openRgbReady)
+        {
+            resRows.Add(Row("OpenRGB-Engine automatisch starten",
+                "Startet die heruntergeladene OpenRGB-Engine unsichtbar im Hintergrund, sobald Tastatur-RGB aktiv ist",
+                Toggle(s.KeyboardRgbOpenRgbAutoStart, v => { s.KeyboardRgbOpenRgbAutoStart = v; if (v) KeyboardRgbEngine.Reprobe(true); }), "\uE7E8"));
+        }
+        p.Children.Add(Card(resRows.ToArray()));
+
+        // Wenn die erkannte Tastatur zwingend Ressourcen benötigt und noch nicht geladen hat, Hinweis zeigen
+        if (needsResGate)
+        {
+            p.Children.Add(new Border
+            {
+                CornerRadius = new CornerRadius(12), Padding = new Thickness(14, 11, 14, 11), Margin = new Thickness(0, 6, 0, 10),
+                Background = new SolidColorBrush(Color.FromArgb(0x28, 0xFF, 0xB0, 0x20)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, 0xFF, 0xB0, 0x20)), BorderThickness = new Thickness(1),
+                Child = new TextBlock
+                {
+                    Text = "ℹ Klicke oben auf „Ressourcen herunterladen“, um deine erkannte Tastatur direkt aus FancyEngine anzusteuern. Du kannst deine Farben und den Per-Key-Editor aber schon jetzt vorbereiten.",
+                    FontSize = 12, Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0xDB, 0x8A)), TextWrapping = TextWrapping.Wrap
+                }
+            });
+        }
+
+        // ---- Modus-Auswahl ----
+        p.Children.Add(Section("Tastatur-Beleuchtungsmodus"));
+        var modeWrap = new WrapPanel { Margin = new Thickness(0, 8, 0, 10) };
+        (string Key, string Glyph, string Title, string Sub)[] kbModes =
+        [
+            ("perkey",    "\uE765", "Individuell",   "Jede Taste einzeln"),
+            ("gaming",    "\uE7FC", "Gaming Mode",   "Live Spiel-Farben"),
+            ("static",    "\uE790", "Statisch",      "Eine feste Farbe"),
+            ("gradient",  "\uE2B1", "Verlauf",       "Weiche Farbverläufe"),
+            ("hw_effect", "\uE734", "Effekte (HW)",  "20 FUN68-Effekte"),
+            ("breathing", "\uE754", "Atmen",         "Sanftes Pulsieren"),
+            ("rainbow",   "\uE706", "Regenbogen",    "Volles Spektrum"),
+            ("audio",     "\uE8D6", "Audio-Reaktiv", "Reagiert auf Sound"),
+            ("accent",    "\uE771", "Akzent-Sync",   "Wie FancyEngine"),
+            ("sync_pc",   "\uE7F4", "PC-RGB Sync",   "Wie PC-Gehäuse"),
+            ("off",       "\uE7E8", "Aus",           "Tastatur-LEDs aus"),
+        ];
+
+        foreach (var (mKey, mGlyph, mTitle, mSub) in kbModes)
+        {
+            bool sel = string.Equals(s.KeyboardRgbMode, mKey, StringComparison.OrdinalIgnoreCase);
+            var tile = new Border
+            {
+                Width = 132, Padding = new Thickness(11, 9, 11, 9), Margin = new Thickness(0, 0, 9, 9),
+                CornerRadius = new CornerRadius(12), Cursor = Cursors.Hand,
+                Background = sel
+                    ? (Brush)Application.Current.Resources["AccentSoftBrush"]
+                    : new SolidColorBrush(Color.FromArgb(0x14, 255, 255, 255)),
+                BorderThickness = new Thickness(sel ? 1.5 : 1),
+                BorderBrush = sel
+                    ? (Brush)Application.Current.Resources["AccentBrush"]
+                    : new SolidColorBrush(Color.FromArgb(0x20, 255, 255, 255)),
+                Child = new StackPanel
+                {
+                    Children =
+                    {
+                        new TextBlock { Text = mGlyph, FontFamily = (FontFamily)FindResource("IconFont"), FontSize = 17, Foreground = Brushes.White },
+                        new TextBlock { Text = mTitle, FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, Margin = new Thickness(0, 5, 0, 1) },
+                        new TextBlock { Text = mSub, FontSize = 10.5, Foreground = Subtle }
+                    }
+                }
+            };
+            tile.MouseLeftButtonUp += (_, _) =>
+            {
+                s.KeyboardRgbEnabled = true;
+                s.KeyboardRgbMode = mKey;
+                Changed();
+                KeyboardRgbEngine.Apply();
+                RefreshPage("keyboard");
+            };
+            modeWrap.Children.Add(tile);
+        }
+        p.Children.Add(Card(modeWrap));
+
+        // ---- INTERAKTIVER PER-KEY-EDITOR (FUN68 ISO HE / UK / ANSI) ----
+        if (string.Equals(s.KeyboardRgbMode, "perkey", StringComparison.OrdinalIgnoreCase))
+        {
+            p.Children.Add(Section("Individueller Tasten-Editor (FUN68 ISO HE · 69 Tasten)"));
+            p.Children.Add(BuildPerKeyEditorCard(s));
+        }
+
+        // ---- ONBOARD HARDWARE-EFFEKTE (MonsGeek / FUN68) ----
+        if (string.Equals(s.KeyboardRgbMode, "hw_effect", StringComparison.OrdinalIgnoreCase))
+        {
+            p.Children.Add(Section("Hardware-Effekte (direkt auf der Tastatur)"));
+            var fxWrap = new WrapPanel { Margin = new Thickness(0, 8, 0, 6) };
+            foreach (var (fxId, fxName, fxDesc) in KeyboardRgbEngine.HardwareEffects)
+            {
+                bool sel = s.KeyboardRgbHwEffect == fxId;
+                var fxCard = new Border
+                {
+                    Width = 158, Padding = new Thickness(10, 8, 10, 8), Margin = new Thickness(0, 0, 8, 8),
+                    CornerRadius = new CornerRadius(10), Cursor = Cursors.Hand,
+                    Background = sel ? (Brush)Application.Current.Resources["AccentSoftBrush"] : new SolidColorBrush(Color.FromArgb(0x12, 255, 255, 255)),
+                    BorderThickness = new Thickness(sel ? 1.5 : 1),
+                    BorderBrush = sel ? (Brush)Application.Current.Resources["AccentBrush"] : new SolidColorBrush(Color.FromArgb(0x1E, 255, 255, 255)),
+                    Child = new StackPanel
+                    {
+                        Children =
+                        {
+                            new TextBlock { Text = fxName, FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White },
+                            new TextBlock { Text = fxDesc, FontSize = 10.5, Foreground = Subtle, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 2, 0, 0) }
+                        }
+                    }
+                };
+                fxCard.MouseLeftButtonUp += (_, _) =>
+                {
+                    s.KeyboardRgbEnabled = true;
+                    s.KeyboardRgbHwEffect = fxId;
+                    Changed();
+                    KeyboardRgbEngine.Apply();
+                    RefreshPage("keyboard");
+                };
+                fxWrap.Children.Add(fxCard);
+            }
+            p.Children.Add(Card(
+                fxWrap,
+                Row("Regenbogen-Farbzyklus (Dazzle)", "An = buntes Spektrum · Aus = nutzt deine eigene Hauptfarbe unten",
+                    Toggle(s.KeyboardRgbHwDazzle, v => { s.KeyboardRgbHwDazzle = v; KeyboardRgbEngine.Apply(); RefreshPage("keyboard"); }), "\uE790")));
+        }
+
+        // ---- Verlauf-Vorlagen (für Verlauf & Audio-Reaktiv) ----
+        if (s.KeyboardRgbMode is "gradient" or "audio")
+        {
+            p.Children.Add(Section("Verlauf-Vorlagen"));
+            var gradWrap = new WrapPanel { Margin = new Thickness(0, 8, 0, 10) };
+            foreach (var (gKey, gName, gStops) in RgbEngine.GradientPresets)
+            {
+                bool sel = string.Equals(s.KeyboardRgbGradientPreset, gKey, StringComparison.OrdinalIgnoreCase);
+                Brush swatchBrush;
+                if (gStops.Length >= 2)
+                {
+                    var lg = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 0) };
+                    for (int i = 0; i < gStops.Length; i++)
+                        lg.GradientStops.Add(new GradientStop(gStops[i], (double)i / (gStops.Length - 1)));
+                    swatchBrush = Theme.Frozen(lg);
+                }
+                else
+                {
+                    Theme.TryParse(s.KeyboardRgbColor1, out var c1);
+                    Theme.TryParse(s.KeyboardRgbColor2, out var c2);
+                    swatchBrush = Theme.Frozen(new LinearGradientBrush(c1, c2, new Point(0, 0), new Point(1, 0)));
+                }
+
+                var gCard = new Border
+                {
+                    Width = 158, Padding = new Thickness(10, 9, 10, 9), Margin = new Thickness(0, 0, 10, 10),
+                    CornerRadius = new CornerRadius(11), Cursor = Cursors.Hand,
+                    Background = sel ? new SolidColorBrush(Color.FromArgb(0x28, 255, 255, 255)) : new SolidColorBrush(Color.FromArgb(0x12, 255, 255, 255)),
+                    BorderThickness = new Thickness(sel ? 1.5 : 1),
+                    BorderBrush = sel ? (Brush)Application.Current.Resources["AccentBrush"] : new SolidColorBrush(Color.FromArgb(0x1E, 255, 255, 255)),
+                    Child = new StackPanel
+                    {
+                        Children =
+                        {
+                            new Border { Height = 10, CornerRadius = new CornerRadius(5), Background = swatchBrush, Margin = new Thickness(0, 0, 0, 7) },
+                            new TextBlock { Text = gName, FontSize = 12.5, FontWeight = FontWeights.Medium, Foreground = Brushes.White }
+                        }
+                    }
+                };
+                gCard.MouseLeftButtonUp += (_, _) =>
+                {
+                    s.KeyboardRgbEnabled = true;
+                    s.KeyboardRgbGradientPreset = gKey;
+                    Changed();
+                    KeyboardRgbEngine.Apply();
+                    RefreshPage("keyboard");
+                };
+                gradWrap.Children.Add(gCard);
+            }
+            p.Children.Add(Card(gradWrap));
+        }
+
+        // ---- Farbauswahl ----
+        bool showColor1 = s.KeyboardRgbMode is "static" or "breathing"
+                          || (s.KeyboardRgbMode is "gradient" or "audio" && s.KeyboardRgbGradientPreset == "custom")
+                          || (s.KeyboardRgbMode == "hw_effect" && !s.KeyboardRgbHwDazzle);
+        bool showColor2 = s.KeyboardRgbMode == "breathing"
+                          || (s.KeyboardRgbMode is "gradient" or "audio" && s.KeyboardRgbGradientPreset == "custom");
+        if (showColor1)
+        {
+            p.Children.Add(Section("Farben"));
+            var colorRows = new List<UIElement>
+            {
+                Row(showColor2 ? "Farbe 1" : "Hauptfarbe", "Schnellfarbe wählen oder beliebigen Hex-Code eingeben",
+                    RgbColorPicker(s.KeyboardRgbColor1, hex => { s.KeyboardRgbColor1 = hex; s.KeyboardRgbEnabled = true; Changed(); KeyboardRgbEngine.Apply(); RefreshPage("keyboard"); }))
+            };
+            if (showColor2)
+            {
+                colorRows.Add(Row("Farbe 2", "Zweite Farbe für Verlauf / Atem-Wechsel",
+                    RgbColorPicker(s.KeyboardRgbColor2, hex => { s.KeyboardRgbColor2 = hex; s.KeyboardRgbEnabled = true; Changed(); KeyboardRgbEngine.Apply(); RefreshPage("keyboard"); })));
+            }
+            p.Children.Add(Card(colorRows.ToArray()));
+        }
+
+        // ---- Helligkeit & Tempo ----
+        p.Children.Add(Section("Helligkeit & Geschwindigkeit"));
+        p.Children.Add(Card(
+            Row("Helligkeit", "Gesamthelligkeit der Tastatur-LEDs",
+                SliderBox(0.05, 1.0, s.KeyboardRgbBrightness, v => $"{v * 100:0} %", v => { s.KeyboardRgbBrightness = v; KeyboardRgbEngine.Apply(); }), "\uE706"),
+            Row("Effekt-Geschwindigkeit", "Wie schnell Effekte, Verläufe und Atmen laufen",
+                SliderBox(0.2, 3.0, s.KeyboardRgbSpeed, v => $"{v:0.0}×", v => { s.KeyboardRgbSpeed = v; KeyboardRgbEngine.Apply(); }), "\uEC4A")));
+
+        // ---- Live Gaming Mode ----
+        p.Children.Add(Section("Live-Gaming-Mode (Passend zum Spiel in Echtzeit)"));
+        p.Children.Add(Card(
+            Row("Automatisch beim Zocken aktivieren",
+                "Erkennt Vollbild-Spiele automatisch und passt deine Tastatur live im RAM (ohne Flash-Verschleiß) an die Spiel-Farben an",
+                Toggle(s.KeyboardRgbGamingAutoSwitch, v => { s.KeyboardRgbGamingAutoSwitch = v; KeyboardRgbEngine.Apply(); }), "\uE7FC"),
+            Row("Farb-Intensität (Sättigung)", "Verstärkt Explosionen, Fähigkeiten, Neon und Himmelsfarben auf den Tasten",
+                SliderBox(0.8, 2.2, s.KeyboardRgbGamingSaturation, v => $"{v:0.0}×", v => { s.KeyboardRgbGamingSaturation = v; KeyboardRgbEngine.Apply(); }), "\uE790"),
+            Row("Übergangs-Weichheit", "Niedrig = blitzschnelle Reaktion · Hoch = besonders sanfte Farbübergänge",
+                SliderBox(0.1, 0.8, s.KeyboardRgbGamingSmoothness, v => $"{v * 100:0} %", v => { s.KeyboardRgbGamingSmoothness = v; KeyboardRgbEngine.Apply(); }), "\uE945")));
+
+        return p;
+    }
+
+    // =====================================================================
+    //  Custom Task-Manager (minimalistisches Homescreen-Design, Opt-in)
+    // =====================================================================
+    FrameworkElement TaskManagerPage()
+    {
+        var p = Page("Task-Manager", "Minimalistischer Task-Manager im cleanen FancyEngine-Homescreen-Design – gleicher Aufbau & alle Funktionen (Prozesse, Leistung, App-Verlauf, Autostart, Benutzer, Details, Dienste).");
+        var s = Config.Current;
+        bool ifeoActive = TaskManagerSystemHook.IsSystemReplaced();
+
+        var openBtn = Btn("Task-Manager jetzt öffnen", () => App.Current.OpenTaskManager(force: true), accent: true);
+        var origBtn = Btn("Windows-Original", () => TaskManagerSystemHook.LaunchOriginalWindowsTaskManager(this));
+
+        p.Children.Add(Card(
+            Row("Custom Task-Manager aktivieren",
+                "Standardmäßig aus – nach dem Einschalten übernimmt FancyEngine den Tastenkürzel Strg+Shift+Esc und erscheint als aktives Modul in der OS-Zentrale",
+                Toggle(s.TaskManagerEnabled, v => { s.TaskManagerEnabled = v; RefreshPage("taskmgr"); }), "\uE9D9"),
+            Row("Direkt starten",
+                "Öffnet das FancyEngine Task-Manager-Fenster sofort oder startet als Fallback den originalen Windows Task-Manager",
+                Buttons(origBtn, openBtn), "\uE768")));
+
+        p.Children.Add(Section("Integration & Verhalten"));
+        p.Children.Add(Card(
+            Row("Strg + Shift + Esc abfangen",
+                "Öffnet beim Drücken von Strg+Shift+Esc direkt das minimalistische FancyEngine-Design (ohne Adminrechte)",
+                Toggle(s.TaskManagerInterceptShortcut, v => s.TaskManagerInterceptShortcut = v), "\uE765"),
+            Row("Windows Task-Manager systemweit ersetzen (optional)",
+                ifeoActive
+                    ? "✓ Aktiv (IFEO): Auch Taskleiste-Rechtsklick & Strg+Alt+Entf → Task-Manager öffnen das FancyEngine-Design"
+                    : "Nutzt den offiziellen Windows-IFEO-Schlüssel (wie Process Explorer, verändert keine Systemdateien, 1-Klick rückgängig)",
+                Btn(ifeoActive ? "System-Ersatz aufheben" : "Systemweit ersetzen (Admin)", () =>
+                {
+                    bool target = !TaskManagerSystemHook.IsSystemReplaced();
+                    if (TaskManagerSystemHook.SetSystemReplaced(target))
+                    {
+                        if (target) s.TaskManagerEnabled = true;
+                        Changed();
+                        RefreshPage("taskmgr");
+                    }
+                }, accent: !ifeoActive), "\uE7EF"),
+            Row("Immer im Vordergrund",
+                "Hält das Task-Manager-Fenster über anderen Programmen",
+                Toggle(s.TaskManagerAlwaysOnTop, v => s.TaskManagerAlwaysOnTop = v), "\uE718"),
+            Row("Aktualisierungsgeschwindigkeit",
+                "Wie oft CPU, RAM, Datenträger, Netzwerk und Prozessliste aktualisiert werden",
+                Segmented(
+                    [("500", "Hoch (0,5 s)"), ("1000", "Normal (1 s)"), ("2000", "Niedrig (2 s)")],
+                    s.TaskManagerUpdateMs.ToString(),
+                    v => { if (int.TryParse(v, out int ms)) s.TaskManagerUpdateMs = ms; },
+                    "taskmgr"), "\uEC4A")));
+
+        return p;
+    }
+
+    /// <summary>Interaktiver visueller 68-Tasten-Per-Key-Editor für das MonsGeek FUN68 ISO HE (mit Drag-Malen &amp; Schnellvorlagen).</summary>
+    // =====================================================================
+    //  KI & MCP-Server (Opt-in · /fancyengine für Claude & Antigravity)
+    // =====================================================================
+    FrameworkElement McpPage()
+    {
+        var p = Page("KI & MCP", "Aktiviere den lokalen FancyEngine MCP-Server, damit Claude Desktop, Claude Code, Antigravity CLI und Antigravity IDE über /fancyengine deinen Desktop sehen, einrichten, Apps verteilen, Popups zeigen und Hardware steuern können.");
+        var s = Config.Current;
+
+        var statusTxt = new TextBlock { FontSize = 12.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) };
+        var easyStatusTxt = new TextBlock { FontSize = 12, Foreground = new SolidColorBrush(Color.FromRgb(0x9E, 0xEA, 0xFF)), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0), Visibility = Visibility.Collapsed };
+        var actionFeedback = new TextBlock { FontSize = 12, Foreground = new SolidColorBrush(Color.FromRgb(0x8E, 0xF0, 0xAA)), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0), Visibility = Visibility.Collapsed };
+        Button? stopAgentBtn = null;
+
+        void SyncMcpStatus()
+        {
+            if (s.McpEnabled && FancyMcpServer.IsRunning)
+            {
+                string last = FancyMcpServer.LastToolCalled != null
+                    ? $" · Letztes Tool: {FancyMcpServer.LastToolCalled} ({FancyMcpServer.TotalRequestsHandled} Anfragen)"
+                    : $" · Bereit für KI-Agenten ({FancyMcpServer.ToolCount} Tools, Vision, Popups, Ressourcen & /fancyengine)";
+                statusTxt.Text = $"✓ MCP-Server aktiv auf {FancyMcpServer.EndpointUrl} (nur lokal 127.0.0.1){last}";
+                statusTxt.Foreground = new SolidColorBrush(Color.FromRgb(0x8E, 0xF0, 0xAA));
+            }
+            else if (s.McpEnabled && !string.IsNullOrWhiteSpace(FancyMcpServer.LastError))
+            {
+                statusTxt.Text = $"⚠ Fehler beim Starten des MCP-Servers: {FancyMcpServer.LastError}";
+                statusTxt.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0x8A, 0x80));
+            }
+            else
+            {
+                statusTxt.Text = "○ MCP-Server ist aus (Opt-in). Schalte ihn oben ein, damit KI-Clients zugreifen dürfen.";
+                statusTxt.Foreground = Subtle;
+            }
+
+            if (!string.IsNullOrWhiteSpace(AiEasySetup.ActiveStatusText))
+            {
+                easyStatusTxt.Text = AiEasySetup.ActiveStatusText;
+                easyStatusTxt.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                easyStatusTxt.Visibility = Visibility.Collapsed;
+            }
+            if (stopAgentBtn != null)
+                stopAgentBtn.Visibility = AiEasySetup.IsAgentRunning ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        stopAgentBtn = Btn("Agent stoppen", () => AiEasySetup.StopRunningAgent());
+        stopAgentBtn.Visibility = AiEasySetup.IsAgentRunning ? Visibility.Visible : Visibility.Collapsed;
+
+        SyncMcpStatus();
+        FancyMcpServer.StateChanged += SyncMcpStatus;
+        AiEasySetup.StateChanged += SyncMcpStatus;
+        p.Unloaded += (_, _) =>
+        {
+            FancyMcpServer.StateChanged -= SyncMcpStatus;
+            AiEasySetup.StateChanged -= SyncMcpStatus;
+        };
+
+        // ---- EASY KI-SETUP (1-Klick Headless-Introducing mit Install/Login/Model-Abruf) ----
+        p.Children.Add(Section("Easy KI-Setup · 1-Klick Headless-Introducing"));
+        var easyWrap = new WrapPanel { Margin = new Thickness(0, 8, 0, 4) };
+        foreach (var spec in AiEasySetup.Clients)
+        {
+            bool installed = AiEasySetup.IsInstalled(spec);
+            var localSpec = spec;
+            var tile = new Border
+            {
+                Width = 212, Padding = new Thickness(12, 10, 12, 10), Margin = new Thickness(0, 0, 10, 10),
+                CornerRadius = new CornerRadius(12), Cursor = Cursors.Hand,
+                Background = installed
+                    ? (Brush)Application.Current.Resources["AccentSoftBrush"]
+                    : new SolidColorBrush(Color.FromArgb(0x14, 255, 255, 255)),
+                BorderThickness = new Thickness(1),
+                BorderBrush = installed
+                    ? (Brush)Application.Current.Resources["AccentBrush"]
+                    : new SolidColorBrush(Color.FromArgb(0x22, 255, 255, 255)),
+                Child = new StackPanel
+                {
+                    Children =
+                    {
+                        new DockPanel
+                        {
+                            Children =
+                            {
+                                new TextBlock { Text = localSpec.ShortTag.ToUpperInvariant(), FontSize = 9.5, FontWeight = FontWeights.Bold, Foreground = Subtle },
+                                new TextBlock
+                                {
+                                    Text = installed ? "✓ BEREIT" : "⬇ INSTALL",
+                                    FontSize = 9.5, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Right,
+                                    Foreground = new SolidColorBrush(installed ? Color.FromRgb(0x8E, 0xF7, 0xAD) : Color.FromRgb(0xFF, 0xDB, 0x8A))
+                                }
+                            }
+                        },
+                        new TextBlock { Text = localSpec.Name, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, Margin = new Thickness(0, 4, 0, 2) },
+                        new TextBlock { Text = installed ? "Klicken → Modelle abrufen & Headless starten" : "Klicken → Installieren, Login & starten", FontSize = 11, Foreground = Subtle, TextWrapping = TextWrapping.Wrap }
+                    }
+                }
+            };
+            tile.MouseLeftButtonUp += async (_, _) =>
+            {
+                if (_easySetupBusy) return;
+                _easySetupBusy = true;
+                try
+                {
+                    await AiEasySetup.RunEasySetupWizardAsync(this, localSpec, () => Dispatcher.BeginInvoke(() => { if (IsLoaded) RefreshPage("mcp"); }));
+                }
+                catch (Exception ex)
+                {
+                    Config.Log(ex);
+                }
+                finally
+                {
+                    _easySetupBusy = false;
+                }
+            };
+            easyWrap.Children.Add(tile);
+        }
+
+        var easyStack = new StackPanel { Children = { easyWrap, easyStatusTxt } };
+        p.Children.Add(Card(
+            Row("KI-Client anklicken → automatisches Setup & Introducing",
+                "Prüft Installation (fragt ggf. nach Install), öffnet bei Bedarf Login im Terminal, trägt MCP & Skill ein, ruft Live-Modelle ab, lässt Modell & Reasoning wählen und startet das interaktive Popup-Introducing im Headless-Mode!",
+                stopAgentBtn, "\uE945", easyStack)));
+
+        // ---- MCP-Server Opt-in Master Switch ----
+        p.Children.Add(Section("MCP-Server (Opt-in)"));
+        var testPopupBtn = Btn("Test-Popup", () => McpPopups.ShowToast("FancyEngine MCP bereit", "Dein KI-Agent kann jetzt Popups, Rückfragen & Desktop-Steuerung nutzen.", "success", 5));
+        var masterToggle = Toggle(s.McpEnabled, v => { s.McpEnabled = v; FancyMcpServer.Apply(); RefreshPage("mcp"); });
+
+        p.Children.Add(Card(
+            Row("MCP-Server aktivieren (lokal 127.0.0.1)",
+                $"Standardmäßig aus – nach dem Einschalten stehen {FancyMcpServer.ToolCount} MCP-Tools, Screenshots, Glas-Popups, Fenster-Verteilung und /fancyengine bereit",
+                Buttons(testPopupBtn, masterToggle), "\uE99A", statusTxt)));
+
+        // ---- 1-Klick-Installation für alle 8 KI-Clients ----
+        p.Children.Add(Section("1-Klick-Einrichtung: /fancyengine & Agent-Skill (8 Clients)"));
+
+        var installAllBtn = Btn("Für alle 8 Clients installieren", () =>
+        {
+            if (!s.McpEnabled) { s.McpEnabled = true; Changed(); FancyMcpServer.Apply(); }
+            var (_, msg) = McpClientInstaller.InstallForAllClients();
+            actionFeedback.Text = msg;
+            actionFeedback.Visibility = Visibility.Visible;
+            RefreshPage("mcp");
+        }, accent: true);
+
+        var clients = McpClientInstaller.InspectAll();
+        var clientCards = new StackPanel { Margin = new Thickness(0, 8, 0, 2) };
+        foreach (var c in clients)
+        {
+            bool ready = c.McpRegistered && c.SkillAndCommandInstalled;
+            var badge = new Border
+            {
+                CornerRadius = new CornerRadius(6), Padding = new Thickness(8, 3, 8, 3), Margin = new Thickness(0, 0, 8, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Background = new SolidColorBrush(ready
+                    ? Color.FromArgb(0x38, 0x30, 0xD1, 0x58)
+                    : (c.ClientDetected ? Color.FromArgb(0x30, 0x38, 0xC6, 0xF4) : Color.FromArgb(0x22, 255, 255, 255))),
+                Child = new TextBlock
+                {
+                    Text = ready ? "✓ EINGERICHTET" : (c.ClientDetected ? "ERKANNT" : "OPTIONAL"),
+                    FontSize = 10, FontWeight = FontWeights.Bold,
+                    Foreground = new SolidColorBrush(ready
+                        ? Color.FromRgb(0x8E, 0xF7, 0xAD)
+                        : (c.ClientDetected ? Color.FromRgb(0x9E, 0xEA, 0xFF) : Color.FromRgb(0xBB, 0xBB, 0xCC)))
+                }
+            };
+
+            string cid = c.Id;
+            var installBtn = Btn(ready ? "Aktualisieren" : "Einrichten", () =>
+            {
+                if (!s.McpEnabled) { s.McpEnabled = true; Changed(); FancyMcpServer.Apply(); }
+                var (_, msg) = McpClientInstaller.InstallForClient(cid);
+                actionFeedback.Text = msg;
+                actionFeedback.Visibility = Visibility.Visible;
+                RefreshPage("mcp");
+            }, accent: !ready && c.ClientDetected);
+            installBtn.Padding = new Thickness(11, 5, 11, 5);
+
+            var rightBtns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            rightBtns.Children.Add(badge);
+            rightBtns.Children.Add(installBtn);
+            if (c.McpRegistered)
+            {
+                var remBtn = Btn("Entfernen", () =>
+                {
+                    McpClientInstaller.UninstallForClient(cid);
+                    RefreshPage("mcp");
+                });
+                remBtn.Padding = new Thickness(10, 5, 10, 5);
+                remBtn.Margin = new Thickness(6, 0, 0, 0);
+                rightBtns.Children.Add(remBtn);
+            }
+            DockPanel.SetDock(rightBtns, Dock.Right);
+
+            var dock = new DockPanel { LastChildFill = true };
+            dock.Children.Add(rightBtns);
+            dock.Children.Add(new StackPanel
+            {
+                Margin = new Thickness(0, 0, 10, 0),
+                Children =
+                {
+                    new TextBlock { Text = $"{c.Name}  ·  {c.CommandNote}", FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White },
+                    new TextBlock { Text = c.Description, FontSize = 11.5, Foreground = Subtle, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) }
+                }
+            });
+
+            clientCards.Children.Add(new Border
+            {
+                CornerRadius = new CornerRadius(10), Padding = new Thickness(12, 9, 12, 9), Margin = new Thickness(0, 0, 0, 6),
+                Background = new SolidColorBrush(Color.FromArgb(0x14, 255, 255, 255)),
+                BorderBrush = new SolidColorBrush(ready ? Color.FromArgb(0x55, 0x30, 0xD1, 0x58) : Color.FromArgb(0x20, 255, 255, 255)),
+                BorderThickness = new Thickness(1),
+                Child = dock
+            });
+        }
+
+        p.Children.Add(Card(
+            Row("Claude, Antigravity, Codex, Gemini CLI, OpenCode & Cursor",
+                "Installiert automatisch die MCP-Konfiguration (ohne andere Server zu überschreiben), den KI-Skill (SKILL.md) und den /fancyengine Befehl",
+                installAllBtn, "\uE896", new StackPanel { Children = { actionFeedback, clientCards } })));
+
+        // ---- Berechtigungen & Sicherheit ----
+        p.Children.Add(Section("Berechtigungen für KI-Agenten"));
+        p.Children.Add(Card(
+            Row("Desktop & Fenster sehen (Screenshots)",
+                "Erlaubt fancyengine_screenshot, damit die KI deinen Desktop, Widgets und Fenster selbst sehen & prüfen kann",
+                Toggle(s.McpAllowScreenshots, v => s.McpAllowScreenshots = v), "\uE722"),
+            Row("Apps starten & Fenster verteilen",
+                "Erlaubt der KI, Apps zu öffnen und offene Fenster sauber im Splitscreen, Grid oder auf mehreren Monitoren zu verteilen",
+                Toggle(s.McpAllowWindowControl, v => s.McpAllowWindowControl = v), "\uE737"),
+            Row("Glas-Popups, Rückfragen & Formulare",
+                "Erlaubt der KI, dezente Status-Popups sowie klickbare Rückfragen & Setup-Formulare direkt auf dem Desktop anzuzeigen",
+                Toggle(s.McpAllowPopups, v => s.McpAllowPopups = v), "\uEA8F"),
+            Row("Hardware, RGB, Audio & Prozesse steuern",
+                "Erlaubt der KI, PC-RGB, FUN68-Tastatur-RGB (Per-Key & Live-Gaming), Lautstärke/Booster und Prozesse/Task-Manager zu steuern",
+                Toggle(s.McpAllowSystemActions, v => s.McpAllowSystemActions = v), "\uE790"),
+            Row("Lokaler MCP-Port (127.0.0.1)",
+                "Standard 47391 – nur lokal auf diesem PC erreichbar",
+                Input(s.McpPort.ToString(), txt => { if (int.TryParse(txt, out int port) && port is >= 1024 and <= 65000) { s.McpPort = port; FancyMcpServer.Apply(); } }, width: 96), "\uE968")));
+
+        return p;
+    }
+
+    Border BuildPerKeyEditorCard(ShellSettings s)
+    {
+        s.KeyboardRgbPerKeyColors ??= new Dictionary<string, string>();
+        var keys = KeyboardRgbEngine.KeysForLayout(s.KeyboardRgbLayout).ToArray();
+        const double unit = 41.0;
+        const double gap = 3.0;
+        var keyBorders = new Dictionary<string, Border>();
+        bool isPainting = false;
+        bool isErasing = false;
+
+        var canvas = new Canvas
+        {
+            Width = 16.0 * unit,
+            Height = 5.0 * unit,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Margin = new Thickness(0, 8, 0, 8)
+        };
+
+        void UpdateKeyVisual(string keyId, Border border)
+        {
+            Color col = Color.FromRgb(0x1C, 0x1E, 0x2A);
+            bool lit = s.KeyboardRgbPerKeyColors.TryGetValue(keyId, out var hex)
+                       && Theme.TryParse(hex, out var parsed)
+                       && (parsed.R > 6 || parsed.G > 6 || parsed.B > 6);
+            if (lit)
+            {
+                Theme.TryParse(s.KeyboardRgbPerKeyColors[keyId], out col);
+                border.Background = new SolidColorBrush(Color.FromArgb(0xCC, col.R, col.G, col.B));
+                border.BorderBrush = new SolidColorBrush(Color.FromRgb(
+                    (byte)Math.Min(255, col.R + 55),
+                    (byte)Math.Min(255, col.G + 55),
+                    (byte)Math.Min(255, col.B + 55)));
+                if (border.Child is TextBlock tb)
+                {
+                    double lum = 0.299 * col.R + 0.587 * col.G + 0.114 * col.B;
+                    tb.Foreground = lum > 165 ? Brushes.Black : Brushes.White;
+                }
+            }
+            else
+            {
+                border.Background = new SolidColorBrush(Color.FromRgb(0x18, 0x1A, 0x24));
+                border.BorderBrush = new SolidColorBrush(Color.FromArgb(0x38, 255, 255, 255));
+                if (border.Child is TextBlock tb) tb.Foreground = new SolidColorBrush(Color.FromArgb(0xAA, 255, 255, 255));
+            }
+        }
+
+        void PaintKey(string keyId, bool erase)
+        {
+            string targetHex = erase ? "#000000" : (Theme.TryParse(s.KeyboardRgbBrushColor, out _) ? s.KeyboardRgbBrushColor : "#00E5FF");
+            s.KeyboardRgbPerKeyColors[keyId] = targetHex;
+            if (keyBorders.TryGetValue(keyId, out var b)) UpdateKeyVisual(keyId, b);
+            Changed();
+        }
+
+        canvas.MouseLeave += (_, _) => { isPainting = false; isErasing = false; };
+        canvas.PreviewMouseUp += (_, _) => { isPainting = false; isErasing = false; };
+
+        foreach (var k in keys)
+        {
+            double x = k.X * unit;
+            double y = k.Row * unit;
+            double w = k.Width * unit - gap;
+            double h = k.Height * unit - gap;
+
+            var lbl = new TextBlock
+            {
+                Text = k.LabelFor(s.KeyboardRgbLayout),
+                FontSize = k.LabelFor(s.KeyboardRgbLayout).Length > 3 ? 9.5 : 11,
+                FontWeight = FontWeights.SemiBold,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false
+            };
+
+            var cap = new Border
+            {
+                Width = Math.Max(22, w),
+                Height = Math.Max(22, h),
+                CornerRadius = new CornerRadius(6),
+                BorderThickness = new Thickness(1.2),
+                Cursor = Cursors.Hand,
+                ToolTip = $"{k.LabelFor(s.KeyboardRgbLayout)} (Links-Klick/Ziehen = Färben · Rechts-Klick = Aus)",
+                Child = lbl
+            };
+
+            UpdateKeyVisual(k.Id, cap);
+            cap.MouseLeftButtonDown += (_, e) => { isPainting = true; isErasing = false; PaintKey(k.Id, false); e.Handled = true; };
+            cap.MouseRightButtonDown += (_, e) => { isPainting = true; isErasing = true; PaintKey(k.Id, true); e.Handled = true; };
+            cap.MouseEnter += (_, _) => { if (isPainting) PaintKey(k.Id, isErasing); };
+
+            Canvas.SetLeft(cap, x);
+            Canvas.SetTop(cap, y);
+            canvas.Children.Add(cap);
+            keyBorders[k.Id] = cap;
+        }
+
+        var boardFrame = new Border
+        {
+            CornerRadius = new CornerRadius(14),
+            Padding = new Thickness(12, 10, 12, 10),
+            Margin = new Thickness(0, 6, 0, 8),
+            Background = new SolidColorBrush(Color.FromArgb(0xB8, 0x0B, 0x0D, 0x14)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x32, 255, 255, 255)),
+            BorderThickness = new Thickness(1),
+            Child = new Viewbox { Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly, Child = canvas }
+        };
+
+        void RefreshAllCaps()
+        {
+            foreach (var (id, b) in keyBorders) UpdateKeyVisual(id, b);
+            Changed();
+        }
+
+        // Schnell-Vorlagen für Per-Key
+        var presetBar = new WrapPanel { Margin = new Thickness(0, 4, 0, 2) };
+        void AddPresetBtn(string text, Action act, bool accent = false)
+        {
+            var b = Btn(text, act, accent: accent);
+            b.Padding = new Thickness(11, 6, 11, 6);
+            b.Margin = new Thickness(0, 0, 6, 6);
+            presetBar.Children.Add(b);
+        }
+
+        AddPresetBtn("Auf Tastatur übertragen", () =>
+        {
+            s.KeyboardRgbEnabled = true;
+            s.KeyboardRgbMode = "perkey";
+            SaveNow();
+            KeyboardRgbEngine.UploadPerKeyNow();
+        }, accent: true);
+
+        AddPresetBtn("Gaming-Zonen", () =>
+        {
+            foreach (var k in keys)
+            {
+                s.KeyboardRgbPerKeyColors[k.Id] = k.Id switch
+                {
+                    "w" or "a" or "s" or "d" => "#00E5FF",
+                    "esc" => "#FF1744",
+                    "up" or "down" or "left" or "right" => "#FF4081",
+                    "1" or "2" or "3" or "4" or "5" or "6" or "7" or "8" or "9" or "0" => "#7C5CFF",
+                    "space" or "lshift_iso" or "lshift_ansi" or "lctrl" or "lalt" or "tab" => "#BF5AF2",
+                    _ => "#1C2455"
+                };
+            }
+            RefreshAllCaps();
+            KeyboardRgbEngine.UploadPerKeyNow();
+        });
+
+        AddPresetBtn("WASD + Pfeile", () =>
+        {
+            foreach (var k in keys)
+            {
+                s.KeyboardRgbPerKeyColors[k.Id] = k.Id is "w" or "a" or "s" or "d" or "up" or "down" or "left" or "right" or "esc"
+                    ? s.KeyboardRgbBrushColor
+                    : "#101222";
+            }
+            RefreshAllCaps();
+            KeyboardRgbEngine.UploadPerKeyNow();
+        });
+
+        AddPresetBtn("Verlauf auf Tasten", () =>
+        {
+            var stops = RgbEngine.GradientPresets.FirstOrDefault(p =>
+                string.Equals(p.Key, s.KeyboardRgbGradientPreset, StringComparison.OrdinalIgnoreCase)).Stops;
+            if (stops == null || stops.Length < 2)
+                stops = [RgbEngine.ParseOrDefault(s.KeyboardRgbColor1, Color.FromRgb(0xBF, 0x5A, 0xF2)), RgbEngine.ParseOrDefault(s.KeyboardRgbColor2, Color.FromRgb(0x38, 0xC6, 0xF4))];
+
+            foreach (var k in keys)
+            {
+                double t = Math.Clamp((k.X + k.Width * 0.5) / 16.0, 0, 0.99);
+                var c = RgbEngine.SampleGradient(stops, t * 0.85);
+                s.KeyboardRgbPerKeyColors[k.Id] = $"#{c.R:X2}{c.G:X2}{c.B:X2}";
+            }
+            RefreshAllCaps();
+            KeyboardRgbEngine.UploadPerKeyNow();
+        });
+
+        AddPresetBtn("Alle mit Pinselfarbe", () =>
+        {
+            string targetHex = Theme.TryParse(s.KeyboardRgbBrushColor, out _) ? s.KeyboardRgbBrushColor : "#00E5FF";
+            foreach (var k in keys) s.KeyboardRgbPerKeyColors[k.Id] = targetHex;
+            RefreshAllCaps();
+        });
+
+        AddPresetBtn("Alle aus", () =>
+        {
+            foreach (var k in keys) s.KeyboardRgbPerKeyColors[k.Id] = "#000000";
+            RefreshAllCaps();
+        });
+
+        return Card(
+            Row("Layout-Ansicht", "Wähle dein physisches Layout (FUN68 ISO DE = QWERTZ mit <>| & großer Enter-Taste)",
+                Segmented([("iso_de", "ISO-DE (FUN68)"), ("iso_uk", "ISO-UK"), ("ansi", "ANSI")], (s.KeyboardRgbLayout ?? "iso_de").ToLowerInvariant(), v => s.KeyboardRgbLayout = v, "keyboard")),
+            Row("Pinselfarbe", "Links-Klick oder Ziehen färbt Tasten · Rechts-Klick schaltet einzelne Tasten aus",
+                RgbColorPicker(s.KeyboardRgbBrushColor, hex => { s.KeyboardRgbBrushColor = hex; Changed(); RefreshPage("keyboard"); })),
+            boardFrame,
+            presetBar);
+    }
+
     FrameworkElement RgbColorPicker(string currentHex, Action<string> onPick)
     {
         string[] palette =
@@ -2746,13 +5300,45 @@ public partial class SettingsWindow : Window
             return true;
 
         var trimmed = v.TrimEnd('.');
-        string[] shortFormats = ["d.M", "dd.MM"];
+        string[] shortFormats = ["d.M", "dd.MM", "MM-dd"];
         if (DateTime.TryParseExact(trimmed, shortFormats, ci, System.Globalization.DateTimeStyles.AllowWhiteSpaces, out var md))
         {
             date = new DateTime(DateTime.Today.Year, md.Month, md.Day);
             return true;
         }
         return false;
+    }
+
+    void ExportWallpaperParityLog(string wallpaperFile)
+    {
+        try
+        {
+            var dlg = new SaveFileDialog
+            {
+                Title = "1:1 Wallpaper-Engine-Diagnose-Log speichern",
+                Filter = "Log-Datei (*.txt)|*.txt|Alle Dateien (*.*)|*.*",
+                FileName = ParityLog.SuggestedFileName(wallpaperFile),
+                DefaultExt = ".txt"
+            };
+            if (dlg.ShowDialog(this) != true) return;
+            var content = ParityLog.ExportLogText(wallpaperFile);
+            File.WriteAllText(dlg.FileName, content, System.Text.Encoding.UTF8);
+            var open = MessageBox.Show(
+                this,
+                $"Diagnose-Log gespeichert:\n{dlg.FileName}\n\nJetzt im Editor öffnen?",
+                "FancyEngine – 1:1 Diagnose-Log",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Information);
+            if (open == MessageBoxResult.Yes)
+            {
+                Process.Start(new ProcessStartInfo(dlg.FileName) { UseShellExecute = true })?.Dispose();
+            }
+        }
+        catch (Exception ex)
+        {
+            Config.Log(ex);
+            MessageBox.Show(this, $"Log konnte nicht gespeichert werden:\n{ex.Message}", "FancyEngine", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
     }
 
     FrameworkElement MediaTile(string? file, string name, bool selected, Action<string?> onSelect, bool allowDelete)
@@ -2779,8 +5365,26 @@ public partial class SettingsWindow : Window
         var badge = kindBadge != null
             ? new Border { CornerRadius = new CornerRadius(4), Padding = new Thickness(6, 2, 6, 2), Margin = new Thickness(6), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Background = new SolidColorBrush(badgeBg), Child = new TextBlock { Text = kindBadge, FontSize = 9.5, FontWeight = FontWeights.Bold, Foreground = Brushes.White } }
             : null;
+        var (errCnt, warnCnt) = file == null ? (0, 0) : ParityLog.GetIssueCounts(file);
         var top = new Grid { Children = { img } };
         if (badge != null) top.Children.Add(badge);
+        if (errCnt > 0 || warnCnt > 0)
+        {
+            var diagBg = errCnt > 0 ? Color.FromArgb(0xDD, 0xD9, 0x38, 0x38) : Color.FromArgb(0xCC, 0xD9, 0x8A, 0x16);
+            var diagTxt = errCnt > 0 ? $"! {errCnt}" : $"⚠ {warnCnt}";
+            var diagBadge = new Border
+            {
+                CornerRadius = new CornerRadius(4),
+                Padding = new Thickness(5, 2, 5, 2),
+                Margin = new Thickness(6),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Top,
+                Background = new SolidColorBrush(diagBg),
+                ToolTip = $"1:1 Abweichungen erkannt: {errCnt} Fehler, {warnCnt} Warnungen (Rechtsklick → log.txt speichern)",
+                Child = new TextBlock { Text = diagTxt, FontSize = 9.5, FontWeight = FontWeights.Bold, Foreground = Brushes.White }
+            };
+            top.Children.Add(diagBadge);
+        }
         var tile = new Border
         {
             Width = 172, Margin = new Thickness(0, 0, 12, 12), Padding = new Thickness(4), CornerRadius = new CornerRadius(11), Cursor = Cursors.Hand,
@@ -2789,42 +5393,94 @@ public partial class SettingsWindow : Window
         };
         if (selected) tile.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
         tile.MouseLeftButtonUp += (_, _) => onSelect(file);
-        if (allowDelete && file != null)
+        if (file != null)
         {
-            var del = new MenuItem { Header = "Aus der Bibliothek entfernen" };
-            del.Click += (_, _) =>
+            var cm = new ContextMenu();
+            var diagSuffix = (errCnt > 0 || warnCnt > 0) ? $" ({errCnt}F/{warnCnt}W)" : "";
+            var exportLog = new MenuItem { Header = $"1:1 Diagnose-Log speichern (log.txt){diagSuffix} …" };
+            exportLog.Click += (_, _) => ExportWallpaperParityLog(file);
+            cm.Items.Add(exportLog);
+
+            if (allowDelete)
             {
-                if (string.Equals(s.WallpaperFile, file, StringComparison.OrdinalIgnoreCase)) { s.WallpaperFile = null; WallpaperEngine.Apply(); }
-                if (string.Equals(s.WallpaperPath, file, StringComparison.OrdinalIgnoreCase)) s.WallpaperPath = null;
-                WallpaperEngine.DeleteFromLibrary(file);
-                SaveNow();
-                RefreshPage(_page);
-            };
-            tile.ContextMenu = new ContextMenu { Items = { del } };
+                cm.Items.Add(new Separator());
+                var del = new MenuItem { Header = "Aus der Bibliothek entfernen" };
+                del.Click += (_, _) =>
+                {
+                    if (string.Equals(s.WallpaperFile, file, StringComparison.OrdinalIgnoreCase)) { s.WallpaperFile = null; WallpaperEngine.Apply(); }
+                    if (string.Equals(s.WallpaperPath, file, StringComparison.OrdinalIgnoreCase)) s.WallpaperPath = null;
+                    WallpaperEngine.DeleteFromLibrary(file);
+                    SaveNow();
+                    RefreshPage(_page);
+                };
+                cm.Items.Add(del);
+            }
+            tile.ContextMenu = cm;
         }
         return tile;
     }
 
     FrameworkElement TaskbarPage()
     {
-        var p = Page("Taskleiste", "Durchsichtige, unscharfe oder Acryl-Taskleiste – je nach Situation anders. Übernommen aus deiner TranslucentTB-Einstellung.");
+        var p = Page("Taskleiste", "Transparente, unscharfe oder Acryl-Taskleiste direkt in FancyEngine eingebaut – ersetzt TranslucentTB ohne Zusatz-App.");
         var s = Config.Current;
 
-        var import = Btn("TranslucentTB-Einstellung laden", () =>
+        var deskAccent = s.TaskbarStates.TryGetValue("desktop", out var da) ? da.Accent : "clear";
+        string quickCurrent = !s.TaskbarEnabled ? "normal" : deskAccent;
+        var quickButtons = new WrapPanel { Margin = new Thickness(0, 6, 0, 4) };
+        void AddQuickTaskbar(string key, string label)
         {
-            var backup = System.IO.Path.Combine(Config.Dir, "Backup", "translucenttb-settings.json");
-            if (System.IO.File.Exists(backup) && TaskbarEngine.ImportTranslucentTB(backup)) { Changed(); RefreshPage("taskbar"); }
-        });
-        import.IsEnabled = System.IO.File.Exists(System.IO.Path.Combine(Config.Dir, "Backup", "translucenttb-settings.json"));
-        p.Children.Add(Card(
+            var b = Btn(label, () =>
+            {
+                TaskbarEngine.ApplyQuickPreset(key);
+                Changed();
+                RefreshPage("taskbar");
+            }, accent: string.Equals(quickCurrent, key, StringComparison.OrdinalIgnoreCase));
+            b.Margin = new Thickness(0, 0, 8, 6);
+            quickButtons.Children.Add(b);
+        }
+        AddQuickTaskbar("clear", "Transparent (Klar)");
+        AddQuickTaskbar("blur", "Unscharf (Blur)");
+        AddQuickTaskbar("acrylic", "Acryl (Glas)");
+        AddQuickTaskbar("normal", "Windows-Normal");
+
+        var topRows = new List<UIElement>
+        {
+            Row("Transparente Taskleiste (1-Klick-Stil)",
+                "Aktiviert sofort eine durchsichtige, unscharfe oder Acryl-Taskleiste auf allen Monitoren (ersetzt TranslucentTB)",
+                null, "", quickButtons),
+            Row("Transparente Taskleiste aktiv", "Ein = FancyEngine steuert die Taskleisten-Transparenz · Aus = normales Windows-Aussehen",
+                Toggle(s.TaskbarEnabled, v => { s.TaskbarEnabled = v; RefreshPage("taskbar"); }), "\uE790"),
             Row("Taskleiste komplett ausblenden",
                 "Blendet die Windows-Taskleiste dauerhaft komplett aus – sie erscheint auch am unteren Rand nicht mehr (beim Beenden oder Deaktivieren sofort wieder da).",
                 Toggle(s.TaskbarCompletelyHidden, v => { s.TaskbarCompletelyHidden = v; RefreshPage("taskbar"); }), "\uE711"),
             Row("Taskleiste auf dem Desktop automatisch ausblenden",
                 "Aus = die Leiste bleibt immer sichtbar · Ein = klappt auf dem leeren Desktop animiert weg und fährt am unteren Rand wieder hoch.",
                 Toggle(s.TaskbarHideOnDesktop, v => s.TaskbarHideOnDesktop = v), "\uE73F"),
-            Row("Taskleiste anpassen", "Aus = normales Windows-Aussehen", Toggle(s.TaskbarEnabled, v => s.TaskbarEnabled = v), ""),
-            Row("Gesicherte Einstellung", "Deine alte TranslucentTB-Konfiguration erneut übernehmen", import, "")));
+        };
+
+        if (TaskbarEngine.IsTranslucentTbRunning())
+        {
+            topRows.Add(Row("TranslucentTB erkannt",
+                "TranslucentTB läuft aktuell noch im Hintergrund und kann sich mit FancyEngine überschneiden. Beende es hier und deinstalliere es bei Bedarf.",
+                Btn("TranslucentTB beenden", () =>
+                {
+                    TaskbarEngine.StopTranslucentTb();
+                    TaskbarEngine.Apply();
+                    RefreshPage("taskbar");
+                }, accent: true), "\uE7BA"));
+        }
+
+        var backupPath = System.IO.Path.Combine(Config.Dir, "Backup", "translucenttb-settings.json");
+        if (System.IO.File.Exists(backupPath))
+        {
+            topRows.Add(Row("Gesicherte TranslucentTB-Einstellung", "Deine alte TranslucentTB-Konfiguration übernehmen",
+                Btn("Einstellung laden", () =>
+                {
+                    if (TaskbarEngine.ImportTranslucentTB(backupPath)) { Changed(); RefreshPage("taskbar"); }
+                }), ""));
+        }
+        p.Children.Add(Card(topRows.ToArray()));
 
         string[] accents = ["normal", "opaque", "clear", "blur", "acrylic"];
         string[] labels = ["Normal", "Deckend", "Klar", "Unscharf", "Acryl"];
@@ -2882,8 +5538,15 @@ public partial class SettingsWindow : Window
         _ = LoadApps();
         async System.Threading.Tasks.Task LoadApps()
         {
-            all = await AppIndex.GetAsync();
-            Filter();
+            try
+            {
+                all = await AppIndex.GetAsync();
+                Filter();
+            }
+            catch (Exception ex)
+            {
+                Config.Log(ex);
+            }
         }
 
         var file = Btn("Programm oder Verknüpfung wählen …", () =>
@@ -2919,7 +5582,7 @@ public partial class SettingsWindow : Window
             var dot = new Grid { Width = 38, Height = 38, Margin = new Thickness(0, 0, 10, 10), Cursor = Cursors.Hand, ToolTip = c };
             dot.Children.Add(new Ellipse { Stroke = selected ? Brushes.White : Brushes.Transparent, StrokeThickness = 2 });
             dot.Children.Add(new Ellipse { Margin = new Thickness(5), Fill = new SolidColorBrush(col) });
-            dot.MouseLeftButtonUp += (_, _) => { hex.Text = c; ShowPage("look"); };
+            dot.MouseLeftButtonUp += (_, _) => { hex.Text = c; RefreshPage("look"); };
             swatches.Children.Add(dot);
         }
         p.Children.Add(Card(
@@ -3049,12 +5712,29 @@ public partial class SettingsWindow : Window
                 SliderBox(0.10, 0.75, s.AppBackdropOpacity, v => $"{v * 100:0} %", v => { s.AppBackdropOpacity = v; ApplyAppBackdrop(); }))));
 
         var barColor = Input(s.TitlebarColor, v => { if (Theme.TryParse(v, out _)) s.TitlebarColor = v.Trim(); }, 140);
+        string[] barSwatches = ["#17171D", "#000000", "#1E1633", "#111C24", "#38C6F4", "#0A84FF", "#7C5CFF", "#BF5AF2", "#FF375F", "#FF7A45", "#30D158"];
+        var barSwatchPanel = new WrapPanel { Margin = new Thickness(0, 4, 0, 10) };
+        foreach (var bc in barSwatches)
+        {
+            Theme.TryParse(bc, out var bcol);
+            bool bsel = string.Equals(bc, s.TitlebarColor, StringComparison.OrdinalIgnoreCase);
+            var dot = new Grid { Width = 34, Height = 34, Margin = new Thickness(0, 0, 8, 8), Cursor = Cursors.Hand, ToolTip = bc };
+            dot.Children.Add(new Ellipse { Stroke = bsel ? Brushes.White : new SolidColorBrush(Color.FromArgb(0x33, 255, 255, 255)), StrokeThickness = bsel ? 2 : 1 });
+            dot.Children.Add(new Ellipse { Margin = new Thickness(4), Fill = new SolidColorBrush(bcol) });
+            var capturedBc = bc;
+            dot.MouseLeftButtonUp += (_, _) => { s.TitlebarColor = capturedBc; Changed(); RefreshPage("look"); };
+            barSwatchPanel.Children.Add(dot);
+        }
         p.Children.Add(Card(
-            Row("Titelleisten einfärben", "Alle Programmfenster bekommen eine dunkle Leiste im FancyEngine-Look statt der Windows-Farbe", Toggle(s.TitlebarEnabled, v => s.TitlebarEnabled = v), ""),
-            Row("Leistenfarbe", null, Segmented(
-                [("#17171D", "Nacht"), ("#000000", "Schwarz"), ("#1A1726", "Violett"), ("#111C24", "Blaugrau")],
-                s.TitlebarColor.ToUpperInvariant(), v => s.TitlebarColor = v, "look")),
-            Row("Eigene Leistenfarbe", "Hex-Wert, z. B. #17171D", barColor),
+            Row("Titelleisten & Tab-Leisten einfärben",
+                "Färbt die obere Leiste aller Programmfenster sowie Browser- und Explorer-Tab-Leisten in deiner Wunschfarbe ein",
+                Toggle(s.TitlebarEnabled, v => s.TitlebarEnabled = v), ""),
+            barSwatchPanel,
+            Row("Eigene Leistenfarbe", "Hex-Wert, z. B. #7C5CFF, #38C6F4 oder #17171D",
+                Buttons(barColor, Btn("Akzentfarbe", () => { s.TitlebarColor = s.Accent; Changed(); RefreshPage("look"); }))),
+            Row("Auch Tab-Leisten färben (Chrome, Edge, Explorer …)",
+                "Übernimmt die Farbe zusätzlich in den Windows-Titelleisten-Akzent, damit Browser- und Explorer-Tabs oben mitgefärbt werden (wird beim Beenden zurückgesetzt)",
+                Toggle(s.TitlebarSyncWindowsAccent, v => s.TitlebarSyncWindowsAccent = v)),
             Row("Akzent-Rand am aktiven Fenster", "Dünner Rand in deiner Akzentfarbe – inaktive Fenster werden gedimmt", Toggle(s.TitlebarAccentBorder, v => s.TitlebarAccentBorder = v))));
 
         // ---- Fenster-Intro-Swipe (Einblend-Animation) ----
@@ -3087,6 +5767,38 @@ public partial class SettingsWindow : Window
             Row("Vorschau", "Testet die aktuellen Swipe-Einstellungen sofort an diesem Fenster",
                 Btn("Jetzt testen", () => { SaveNow(); PlaySlideIn(centerOnWorkArea: false); }, accent: true), "\uE768")));
 
+        // ---- Linux Wobbly / Smooth Jelly Windows (Compiz / KDE Plasma / Hyprland) ----
+        p.Children.Add(Section("Linux Wobbly & Smooth-Fenster (KDE / Compiz / Hyprland)"));
+        p.Children.Add(Card(
+            Row("Linux Wobbly / Smooth-Effekt beim Fenster-Bewegen",
+                "Zieht jedes Windows-Fenster beim Verschieben (Titelleiste oder Alt+Ziehen) GPU-beschleunigt mit weicher Feder-Physik mit – 0 % CPU im Leerlauf",
+                Toggle(s.WobblyWindowsEnabled, v => s.WobblyWindowsEnabled = v), "\uE790"),
+            Row("Bewegungs-Stil",
+                "Wobbly = klassischer KDE/Compiz-Gummi-Effekt · Smooth = sanftes Hyprland-Mitziehen mit Trägheit · Jelly = extra weich",
+                Segmented([("wobbly", "Wobbly (KDE)"), ("smooth", "Smooth (Hyprland)"), ("jelly", "Extra-Weich (Jelly)")],
+                    (s.WobblyStyle ?? "wobbly").ToLowerInvariant(), v => s.WobblyStyle = v, "look"), "\uEC4A"),
+            Row("Effekt-Stärke", "Wie stark Fenster nachfedern und weich mitziehen",
+                SliderBox(0.3, 2.0, s.WobblyStrength <= 0 ? 1.0 : s.WobblyStrength, v => $"{v * 100:0} %", v => s.WobblyStrength = Math.Round(v, 2), snap: 0.1), "\uE945")));
+
+        // ---- Linux-Fensterziehen (Alt+Ziehen wie KDE / GNOME / Hyprland) ----
+        p.Children.Add(Section("Linux-Fensterziehen (KDE / GNOME / Hyprland)"));
+        p.Children.Add(Card(
+            Row("Linux-Fensterziehen aktivieren",
+                "Greife jedes beliebige Fenster an einer beliebigen Stelle (Taste halten + Linksklick ziehen) zum Verschieben – inkl. automatischem Ent-Maximieren",
+                Toggle(s.LinuxDragEnabled, v => s.LinuxDragEnabled = v), "\uE7C2"),
+            Row("Halte-Taste", "Welche Taste du beim Ziehen gedrückt hältst (Alt = klassisch Linux KDE/Xfce · Strg+Alt = gut für Spiele/Blender · Win = GNOME/Hyprland)",
+                Segmented([("alt", "Alt"), ("ctrl-alt", "Strg + Alt"), ("win", "Win (Super)")],
+                    (s.LinuxDragModifier ?? "alt").ToLowerInvariant(), v => s.LinuxDragModifier = v, "look"), "\uE765"),
+            Row("Größe ändern mit Rechtsklick",
+                "Halte-Taste + Rechtsklick irgendwo im Fenster ziehen ändert sofort die Fenstergröße an der nächsten Ecke/Kante",
+                Toggle(s.LinuxDragRightResize, v => s.LinuxDragRightResize = v), "\uE740"),
+            Row("KDE-Transparenz beim Ziehen",
+                "Macht das Fenster beim Verschieben sanft durchsichtig (100 % = aus)",
+                SliderBox(0.55, 1.0, s.LinuxDragOpacity <= 0 ? 0.85 : s.LinuxDragOpacity, v => v >= 0.99 ? "Aus" : $"{v * 100:0} %", v => s.LinuxDragOpacity = Math.Round(v, 2), snap: 0.05), "\uE706"),
+            Row("Vollbild-Spiele schützen",
+                "Ignoriert rahmenlose Vollbild-Spiele und Vollbild-Videos, damit Alt-Kombis im Spiel nicht stören",
+                Toggle(s.LinuxDragIgnoreFullscreen, v => s.LinuxDragIgnoreFullscreen = v), "\uE7FC")));
+
         var fonts = new WrapPanel { Margin = new Thickness(0, 4, 0, 12) };
         var installed = new HashSet<string>(Fonts.SystemFontFamilies.Select(f => f.Source), StringComparer.OrdinalIgnoreCase);
         foreach (var f in FontChoices.Where(installed.Contains))
@@ -3108,13 +5820,239 @@ public partial class SettingsWindow : Window
             };
             if (sel) tile.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
             else tile.BorderBrush = new SolidColorBrush(Color.FromArgb(0x18, 255, 255, 255));
-            tile.MouseLeftButtonUp += (_, _) => { s.Font = f; Changed(); ShowPage("look"); };
+            tile.MouseLeftButtonUp += (_, _) => { s.Font = f; Changed(); RefreshPage("look"); };
             fonts.Children.Add(tile);
         }
         p.Children.Add(Card(Row("Schrift", "Für Uhr, Datum, Kalender und Start-Animation", null, ""), fonts));
 
         p.Children.Add(Card(Row("Name", "Erscheint in der Start-Animation und auf dem Sperrbildschirm",
             Input(s.Title, v => s.Title = v.Trim().Length > 0 ? v.Trim() : "FancyEngine"), "")));
+        return p;
+    }
+
+    FrameworkElement CursorPage()
+    {
+        var p = Page("Mauszeiger",
+            "Systemweiter Custom-Mauszeiger – wähle einen der eingebauten Stile oder lade eigene .cur-, .ani-, .png- oder .ico-Dateien. Beim Deaktivieren oder Beenden stellt FancyEngine den Windows-Standard wieder her.");
+        var s = Config.Current;
+        string style = (s.CustomCursorStyle ?? "neon-arrow").ToLowerInvariant();
+
+        // ---- Live-Vorschau (Dunkel + Hell + optional Hand-Cursor) ----
+        var prevDarkImg = new Image { Width = 44, Height = 44, Stretch = Stretch.Uniform };
+        var prevLightImg = new Image { Width = 44, Height = 44, Stretch = Stretch.Uniform };
+        var prevHandImg = new Image { Width = 44, Height = 44, Stretch = Stretch.Uniform };
+        RenderOptions.SetBitmapScalingMode(prevDarkImg, BitmapScalingMode.HighQuality);
+        RenderOptions.SetBitmapScalingMode(prevLightImg, BitmapScalingMode.HighQuality);
+        RenderOptions.SetBitmapScalingMode(prevHandImg, BitmapScalingMode.HighQuality);
+
+        void UpdatePreview()
+        {
+            int pvSize = Math.Clamp(s.CustomCursorSize, 24, 64);
+            var normalSrc = CursorEngine.RenderPreview(s, hand: false, previewSize: pvSize);
+            prevDarkImg.Source = normalSrc;
+            prevLightImg.Source = normalSrc;
+            prevHandImg.Source = CursorEngine.RenderPreview(s, hand: true, previewSize: pvSize) ?? normalSrc;
+            prevDarkImg.Width = prevDarkImg.Height = pvSize;
+            prevLightImg.Width = prevLightImg.Height = pvSize;
+            prevHandImg.Width = prevHandImg.Height = pvSize;
+        }
+        UpdatePreview();
+
+        Border PreviewBox(string label, Brush bg, Brush fg, Image img)
+        {
+            var g = new Grid();
+            g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            img.HorizontalAlignment = HorizontalAlignment.Center;
+            img.VerticalAlignment = VerticalAlignment.Center;
+            g.Children.Add(img);
+            var lbl = new TextBlock
+            {
+                Text = label, FontSize = 10, Foreground = fg,
+                HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 5)
+            };
+            Grid.SetRow(lbl, 1);
+            g.Children.Add(lbl);
+            return new Border
+            {
+                Width = 108, Height = 88, CornerRadius = new CornerRadius(11), Margin = new Thickness(0, 0, 10, 0),
+                Background = bg, BorderBrush = new SolidColorBrush(Color.FromArgb(0x28, 255, 255, 255)), BorderThickness = new Thickness(1),
+                Child = g
+            };
+        }
+
+        var previewStrip = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Margin = new Thickness(0, 8, 0, 4),
+            Children =
+            {
+                PreviewBox("Dunkel", new SolidColorBrush(Color.FromRgb(0x10, 0x10, 0x18)), Subtle, prevDarkImg),
+                PreviewBox("Hell", new SolidColorBrush(Color.FromRgb(0xEC, 0xEE, 0xF4)), new SolidColorBrush(Color.FromRgb(0x38, 0x3D, 0x4A)), prevLightImg),
+                PreviewBox("Link / Hand", new SolidColorBrush(Color.FromRgb(0x16, 0x14, 0x24)), Subtle, prevHandImg),
+            }
+        };
+
+        p.Children.Add(Card(
+            Row("Custom-Mauszeiger aktivieren",
+                "Ersetzt den Windows-Mauszeiger systemweit (Desktop, Apps & FancyEngine)",
+                Toggle(s.CustomCursorEnabled, v => { s.CustomCursorEnabled = v; RefreshPage("cursor"); }), "\uE962", previewStrip),
+            Row("Auch für Link-/Hand-Cursor verwenden",
+                "Ersetzt zusätzlich den Zeigefinger über Buttons und Links",
+                Toggle(s.CustomCursorApplyToHand, v => { s.CustomCursorApplyToHand = v; UpdatePreview(); })),
+            Row("Auch Text-Cursor (I-Beam) anpassen",
+                "Färbt den Texteingabe-Cursor in deiner Cursor-Farbe ein",
+                Toggle(s.CustomCursorApplyToText, v => s.CustomCursorApplyToText = v))));
+
+        // ---- Stil-Auswahl ----
+        p.Children.Add(Section("Cursor-Stil"));
+        var presetWrap = new WrapPanel { Margin = new Thickness(0, 6, 0, 6) };
+        foreach (var (key, name, desc) in CursorEngine.Presets)
+        {
+            bool sel = string.Equals(style, key, StringComparison.OrdinalIgnoreCase);
+            var previewSnapshot = new ShellSettings
+            {
+                CustomCursorStyle = key,
+                CustomCursorPath = s.CustomCursorPath,
+                CustomCursorHandPath = s.CustomCursorHandPath,
+                CustomCursorColor = s.CustomCursorColor,
+                Accent = s.Accent,
+                CustomCursorSize = 44
+            };
+            var iconSrc = CursorEngine.RenderPreview(previewSnapshot, hand: false, previewSize: 44);
+            FrameworkElement iconVisual = iconSrc != null
+                ? new Image { Source = iconSrc, Width = 36, Height = 36, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
+                : new TextBlock { Text = "\uE8E5", FontFamily = (FontFamily)FindResource("IconFont"), FontSize = 20, Foreground = Subtle, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+
+            var tile = new Border
+            {
+                Width = 196, Margin = new Thickness(0, 0, 10, 10), Padding = new Thickness(12, 10, 12, 10),
+                CornerRadius = new CornerRadius(12), Cursor = Cursors.Hand, BorderThickness = new Thickness(sel ? 2 : 1),
+                Background = new SolidColorBrush(Color.FromArgb(sel ? (byte)0x26 : (byte)0x14, 255, 255, 255)),
+                Child = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Children =
+                    {
+                        new Border
+                        {
+                            Width = 44, Height = 44, CornerRadius = new CornerRadius(10), Margin = new Thickness(0, 0, 10, 0),
+                            Background = new SolidColorBrush(Color.FromRgb(0x10, 0x10, 0x18)),
+                            Child = iconVisual
+                        },
+                        new StackPanel
+                        {
+                            Width = 114, VerticalAlignment = VerticalAlignment.Center,
+                            Children =
+                            {
+                                new TextBlock { Text = name, FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, TextTrimming = TextTrimming.CharacterEllipsis },
+                                new TextBlock { Text = desc, FontSize = 10.5, Foreground = Subtle, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) }
+                            }
+                        }
+                    }
+                }
+            };
+            if (sel) tile.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
+            else tile.BorderBrush = new SolidColorBrush(Color.FromArgb(0x22, 255, 255, 255));
+            string capturedKey = key;
+            tile.MouseLeftButtonUp += (_, _) =>
+            {
+                s.CustomCursorStyle = capturedKey;
+                Changed();
+                RefreshPage("cursor");
+            };
+            presetWrap.Children.Add(tile);
+        }
+        p.Children.Add(Card(presetWrap));
+
+        // ---- Größe, Farbe & Eigene Dateien ----
+        p.Children.Add(Section("Anpassung & Dateien"));
+        var sizeSlider = new Slider { Minimum = 24, Maximum = 96, Value = Math.Clamp(s.CustomCursorSize, 24, 96), Width = 220, TickFrequency = 2, IsSnapToTickEnabled = true };
+        var sizeLbl = new TextBlock { Text = $"{sizeSlider.Value:0} px", Width = 58, TextAlignment = TextAlignment.Right, Foreground = Subtle, FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+        sizeSlider.ValueChanged += (_, e) =>
+        {
+            int val = (int)Math.Round(e.NewValue);
+            sizeLbl.Text = $"{val} px";
+            s.CustomCursorSize = val;
+            UpdatePreview();
+            Changed();
+        };
+        var cfgRows = new List<UIElement>
+        {
+            Row("Cursor-Größe", "Größe in Pixeln (für eingebaute Stile, .cur und Bild-Dateien)",
+                new StackPanel { Orientation = Orientation.Horizontal, Children = { sizeSlider, sizeLbl } }, "\uE740")
+        };
+
+        if (style != "custom")
+        {
+            var colInput = Input(s.CustomCursorColor, v =>
+            {
+                var trimmed = v.Trim();
+                if (trimmed.Length == 0 || Theme.TryParse(trimmed, out _))
+                {
+                    s.CustomCursorColor = trimmed;
+                    UpdatePreview();
+                }
+            }, 130);
+            var colSwatches = new WrapPanel { Margin = new Thickness(0, 4, 0, 6) };
+            var resetAccBtn = Btn("Akzentfarbe", () => { s.CustomCursorColor = ""; Changed(); RefreshPage("cursor"); },
+                accent: string.IsNullOrWhiteSpace(s.CustomCursorColor));
+            resetAccBtn.Padding = new Thickness(10, 4, 10, 4);
+            resetAccBtn.FontSize = 11.5;
+            resetAccBtn.Margin = new Thickness(0, 0, 8, 6);
+            colSwatches.Children.Add(resetAccBtn);
+            foreach (var c in Swatches)
+            {
+                Theme.TryParse(c, out var col);
+                bool cSel = string.Equals(c, s.CustomCursorColor, StringComparison.OrdinalIgnoreCase);
+                var dot = new Grid { Width = 28, Height = 28, Margin = new Thickness(0, 0, 7, 6), Cursor = Cursors.Hand, ToolTip = c };
+                dot.Children.Add(new Ellipse { Stroke = cSel ? Brushes.White : Brushes.Transparent, StrokeThickness = 2 });
+                dot.Children.Add(new Ellipse { Margin = new Thickness(4), Fill = new SolidColorBrush(col) });
+                dot.MouseLeftButtonUp += (_, _) => { s.CustomCursorColor = c; Changed(); RefreshPage("cursor"); };
+                colSwatches.Children.Add(dot);
+            }
+            cfgRows.Add(Row("Cursor-Farbe", "Leer = übernimmt automatisch deine FancyEngine-Akzentfarbe", colInput, "\uE790", colSwatches));
+        }
+        else
+        {
+            const string filter = "Cursor & Bilder|*.cur;*.ani;*.png;*.ico;*.bmp;*.jpg;*.jpeg;*.webp|Alle Dateien|*.*";
+            cfgRows.Add(Row("Standard-Cursor",
+                string.IsNullOrWhiteSpace(s.CustomCursorPath) ? "Noch keine Datei gewählt (Fallback: Neon-Pfeil)" : System.IO.Path.GetFileName(s.CustomCursorPath),
+                Buttons(
+                    Btn("Datei wählen …", () =>
+                    {
+                        var d = new OpenFileDialog { Filter = filter };
+                        if (d.ShowDialog(this) == true) { s.CustomCursorPath = d.FileName; Changed(); RefreshPage("cursor"); }
+                    }, accent: true),
+                    Btn("Entfernen", () => { s.CustomCursorPath = null; Changed(); RefreshPage("cursor"); })), "\uE8E5"));
+            cfgRows.Add(Row("Hand-/Link-Cursor (optional)",
+                string.IsNullOrWhiteSpace(s.CustomCursorHandPath) ? "Nutzt Standard-Cursor-Datei" : System.IO.Path.GetFileName(s.CustomCursorHandPath),
+                Buttons(
+                    Btn("Datei wählen …", () =>
+                    {
+                        var d = new OpenFileDialog { Filter = filter };
+                        if (d.ShowDialog(this) == true) { s.CustomCursorHandPath = d.FileName; Changed(); RefreshPage("cursor"); }
+                    }),
+                    Btn("Zurücksetzen", () => { s.CustomCursorHandPath = null; Changed(); RefreshPage("cursor"); }))));
+            cfgRows.Add(Row("Klickpunkt (Hotspot für Bilder)",
+                "Wo bei .png/.ico-Bildern geklickt wird (.cur/.ani bringen ihren eigenen Klickpunkt mit)",
+                Segmented([("topleft", "Oben links"), ("topcenter", "Oben mittig"), ("center", "Mitte")],
+                    (s.CustomCursorHotspot ?? "topleft").ToLowerInvariant(), v => s.CustomCursorHotspot = v, "cursor")));
+        }
+
+        p.Children.Add(Card(cfgRows.ToArray()));
+
+        p.Children.Add(Section("Wartung"));
+        p.Children.Add(Card(
+            Row("Windows-Standard wiederherstellen", "Schaltet den Custom-Mauszeiger aus und lädt sofort die Windows-Cursor neu",
+                Btn("Standard wiederherstellen", () =>
+                {
+                    s.CustomCursorEnabled = false;
+                    CursorEngine.Restore();
+                    Changed();
+                    RefreshPage("cursor");
+                }), "\uE777")));
+
         return p;
     }
 
@@ -3155,7 +6093,7 @@ public partial class SettingsWindow : Window
         };
         var pinRows = new List<UIElement>
         {
-            Row("PIN", Config.HasPin ? $"Eingerichtet ({s.PinLength} Ziffern)" : "Lege eine PIN fest, damit der Sperrbildschirm aktiv wird.", status, "")
+            Row("PIN", Config.HasPin ? $"Eingerichtet ({s.PinLength} Ziffern)" : "Optional – ohne PIN entsperrst du einfach per Klick oder Taste.", status, "")
         };
         if (Config.HasPin) pinRows.Add(Row("Aktuelle PIN", null, current));
         pinRows.Add(Row(Config.HasPin ? "Neue PIN" : "PIN", "4–12 Ziffern", pin1));
@@ -3189,7 +6127,7 @@ public partial class SettingsWindow : Window
         {
             var d = new OpenFileDialog
             {
-                Filter = "Videos & Bilder|*.mp4;*.m4v;*.wmv;*.mov;*.avi;*.mkv;*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.jfif|Alle Dateien|*.*"
+                Filter = "Videos & Bilder|*.mp4;*.m4v;*.wmv;*.mov;*.avi;*.mkv;*.webm;*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.jfif|Videos|*.mp4;*.m4v;*.wmv;*.mov;*.avi;*.mkv;*.webm|Bilder|*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.jfif|Alle Dateien|*.*"
             };
             if (d.ShowDialog(this) != true) return;
             try { UseLockMedia(WallpaperEngine.Import(d.FileName)); }
@@ -3216,27 +6154,34 @@ public partial class SettingsWindow : Window
         p.Children.Add(Card(
             Row("Hintergrund (Bild oder Video)", lockMediaDesc, Buttons(useDesktopWall, pickLockMedia), ""),
             lockGallery,
-            Row("Echten Windows-Sperrbildschirm (Win+L) setzen",
-                "Übernimmt das Bild direkt für den Windows-Sperrbildschirm. Bei Videos wird automatisch ein Standbild für Windows gesetzt (Windows erlaubt dort keine Live-Videos – im FancyEngine-Sperrbildschirm läuft das Video animiert).",
+            Row("Windows-Sperre (Win+L) durch animiertes Live-Video ersetzen",
+                WinLockPolicy.IsEnabled
+                    ? "✓ Aktiv: Drücken von Win+L startet jetzt direkt den animierten FancyEngine-Video-Sperrbildschirm (beim Beenden wird normales Win+L automatisch wiederhergestellt)."
+                    : "Übernimmt Win+L für FancyEngine, damit auch beim normalen Sperren dein animiertes Video läuft statt dem statischen Windows-Bild (fragt bei Bedarf einmalig nach Admin-Rechten).",
+                Toggle(s.ReplaceWinLock, v =>
+                {
+                    s.ReplaceWinLock = v;
+                    WinLockPolicy.SetEnabled(v, allowElevate: true);
+                    SaveNow();
+                    RefreshPage("lock");
+                }), "\uE72E"),
+            Row("Standbild zusätzlich auf Windows-Sperrbildschirm setzen",
+                "Setzt für den Windows-Anmeldebildschirm (nach Kaltstart) automatisch ein HD-Standbild aus deinem Video.",
                 Toggle(s.SyncWindowsLockScreen, v => { s.SyncWindowsLockScreen = v; SaveNow(); if (v) _ = WindowsLockScreen.ApplyAsync(s.WallpaperPath, force: true); }),
                 "", winLockStatus),
-            Row("Windows-Sperrbildschirm", "Direkt jetzt übernehmen oder in den Windows-Einstellungen prüfen",
-                Buttons(
-                    Btn("Jetzt auf Windows anwenden", () => { SaveNow(); _ = WindowsLockScreen.ApplyAsync(s.WallpaperPath, force: true); }, accent: true),
-                    Btn("Windows-Einstellungen öffnen", () => Launch.Start("ms-settings:lockscreen"))), ""),
             Row("Video-Ton aus", "Animierte Sperrbildschirm-Videos stumm abspielen", Toggle(s.LockVideoMuted, v => s.LockVideoMuted = v), "")));
 
         // ---- Verhalten & Vorschau ----
         p.Children.Add(Section("Verhalten"));
-        var lockNowBtn = Btn("Jetzt sperren", () => { SaveNow(); App.Current.Lock(); });
-        lockNowBtn.IsEnabled = Config.HasPin;
+        var lockNowBtn = Btn("Jetzt sperren (Live-Video)", () => { SaveNow(); App.Current.Lock(); }, accent: true);
         p.Children.Add(Card(
-            Row("Beim Start sperren", null, Toggle(s.LockOnStart, v => s.LockOnStart = v), ""),
+            Row("Beim Start sperren", "Startet beim PC-Start den animierten FancyEngine-Sperrbildschirm (auch ohne PIN)", Toggle(s.LockOnStart, v => s.LockOnStart = v), ""),
             Row("Nach dem Standby sperren", null, Toggle(s.LockOnResume, v => s.LockOnResume = v), ""),
             Row("Automatisch sperren", "Nach Inaktivität – nicht, während ein Spiel oder Video im Vollbild läuft",
                 SliderBox(0, 60, s.AutoLockMinutes, v => v < 1 ? "aus" : $"{v:0} min", v => s.AutoLockMinutes = (int)v, snap: 1), ""),
-            Row("Ausprobieren", "Vorschau funktioniert auch ohne PIN (Klick oder Esc zum Schließen)",
-                Buttons(Btn("Vorschau", () => { SaveNow(); App.Current.PreviewLockScreen(); }, accent: true), lockNowBtn), "")));
+            Row("Animierten Video-Sperrbildschirm testen",
+                "Funktioniert ab sofort auch ohne PIN (Strg+Alt+L oder Startmenü → Sperren). Hinweis: Auf dem nativen Windows-Sperrbildschirm (Win+L) erlaubt Windows technisch nur Standbilder.",
+                Buttons(lockNowBtn, Btn("Vorschau", () => { SaveNow(); App.Current.PreviewLockScreen(); })), "")));
         return p;
     }
 
@@ -3424,7 +6369,7 @@ public partial class SettingsWindow : Window
             Row("Windows-Sound-Verbesserungen", "Optional für noch gleichmäßigere Lautstärke: Gerät → Eigenschaften → Verbesserungen → „Lautstärkeausgleich“.",
                 Btn("Windows-Sound öffnen", () =>
                 {
-                    try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("mmsys.cpl") { UseShellExecute = true }); }
+                    try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("mmsys.cpl") { UseShellExecute = true })?.Dispose(); }
                     catch (Exception ex) { Config.Log(ex); }
                 }), "")));
         return p;
@@ -3443,7 +6388,7 @@ public partial class SettingsWindow : Window
                 Row("Equalizer APO fehlt", "Für echten System-Sound-Boost über 100 % (und unter 100 %) braucht Windows Equalizer APO: installieren, dein Ausgabegerät anhaken, PC neu starten.",
                     Btn("Download-Seite öffnen", () =>
                     {
-                        try { Process.Start(new ProcessStartInfo("https://sourceforge.net/projects/equalizerapo/") { UseShellExecute = true }); }
+                        try { Process.Start(new ProcessStartInfo("https://sourceforge.net/projects/equalizerapo/") { UseShellExecute = true })?.Dispose(); }
                         catch (Exception ex) { Config.Log(ex); }
                     }, accent: true), ""),
                 Row("Schon installiert?", null, Btn("Erneut prüfen", () => RefreshPage("volume")))));
@@ -3628,11 +6573,10 @@ public partial class SettingsWindow : Window
                 Toggle(s.NotificationsEnabled, v => { s.NotificationsEnabled = v; }), "", status),
             Row("Test-Benachrichtigung", "Zeigt sofort ein Beispiel-Banner", Btn("Anzeigen", NotificationCenter.ShowTest, accent: true), "")));
 
-        p.Children.Add(Section("Windows-Banner ersetzen"));
+        p.Children.Add(Section("Windows-Benachrichtigungen"));
         p.Children.Add(Card(
-            Row("Windows-Banner ausschalten",
-                "Damit nichts doppelt erscheint: In den Windows-Einstellungen bei den Apps „Banner anzeigen“ ausschalten (Mitteilungszentrale bleibt an). " +
-                "FancyEngine liest die Mitteilungen trotzdem und zeigt sie im eigenen Look.",
+            Row("Windows-Banner automatisch aus",
+                "Solange „Eigene Benachrichtigungen“ aktiv ist, schaltet FancyEngine die Windows-Banner automatisch aus (Mitteilungszentrale bleibt aktiv) und stellt sie beim Ausschalten oder Beenden wieder her.",
                 Btn("Windows-Einstellungen öffnen", () => Launch.Start("ms-settings:notifications")), ""),
             Row("Zugriff auf Mitteilungen", "Falls der Status „Kein Zugriff“ zeigt: hier FancyEngine bzw. Desktop-Apps erlauben",
                 Btn("Datenschutz öffnen", () => Launch.Start("ms-settings:privacy-notifications")), "")));
@@ -3871,13 +6815,13 @@ public partial class SettingsWindow : Window
     /// <summary>Knopfleiste zur Auswahl genau einer Möglichkeit.</summary>
     FrameworkElement Segmented((string Key, string Label)[] options, string current, Action<string> set, string page)
     {
-        var sp = new StackPanel { Orientation = Orientation.Horizontal };
+        var sp = new WrapPanel { MaxWidth = 440 };
         for (int i = 0; i < options.Length; i++)
         {
             var (key, label) = options[i];
             var b = Btn(label, () => { set(key); Changed(); RefreshPage(page); }, accent: key == current);
             b.Padding = new Thickness(14, 6, 14, 6);
-            b.Margin = new Thickness(i == 0 ? 0 : 4, 0, 0, 0);
+            b.Margin = new Thickness(0, 2, 4, 2);
             sp.Children.Add(b);
         }
         return sp;
@@ -3894,7 +6838,15 @@ public partial class SettingsWindow : Window
             if (string.IsNullOrWhiteSpace(box.Text)) return;
             go!.IsEnabled = false;
             go.Content = "Suche …";
-            var r = await WeatherWidget.Geocode(box.Text);
+            (string Name, double Lat, double Lon)? r = null;
+            try
+            {
+                r = await WeatherWidget.Geocode(box.Text);
+            }
+            catch (Exception ex)
+            {
+                Config.Log(ex);
+            }
             if (!IsLoaded) return;
             go.IsEnabled = true;
             go.Content = "Suchen";

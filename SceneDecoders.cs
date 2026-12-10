@@ -57,15 +57,16 @@ public static partial class SceneWallpaper
         return (byte)Math.Clamp(Math.Round(f * 255f), 0, 255);
     }
 
-    static byte[] DecodeR16F(byte[] src, int w, int h)
+    static byte[] DecodeR16F(byte[] src, int w, int h, Rg88Mode mode = Rg88Mode.Sprite)
     {
         var rgba = new byte[w * h * 4];
         int pxCount = Math.Min(w * h, src.Length / 2);
+        byte fixedAlpha = mode == Rg88Mode.Sprite ? (byte)0 : (byte)255;
         for (int i = 0; i < pxCount; i++)
         {
             byte v = ToneMapHalf((float)BitConverter.ToHalf(src, i * 2));
             int d = i * 4;
-            rgba[d] = v; rgba[d + 1] = v; rgba[d + 2] = v; rgba[d + 3] = 255;
+            rgba[d] = v; rgba[d + 1] = v; rgba[d + 2] = v; rgba[d + 3] = mode == Rg88Mode.Sprite ? v : fixedAlpha;
         }
         return rgba;
     }
@@ -134,7 +135,7 @@ public static partial class SceneWallpaper
         for (int i = 0; i < 16; i++) out16[i] = a[(int)((bits >> (3 * i)) & 7)];
     }
 
-    static byte[] DecodeBc4(byte[] src, int w, int h)
+    static byte[] DecodeBc4(byte[] src, int w, int h, Rg88Mode mode = Rg88Mode.Sprite)
     {
         var rgba = new byte[w * h * 4];
         int bxCount = (w + 3) / 4, byCount = (h + 3) / 4;
@@ -153,7 +154,7 @@ public static partial class SceneWallpaper
                 if (x >= w || y >= h) continue;
                 byte v = blk[py * 4 + px];
                 int d = (y * w + x) * 4;
-                rgba[d] = v; rgba[d + 1] = v; rgba[d + 2] = v; rgba[d + 3] = 255;
+                rgba[d] = v; rgba[d + 1] = v; rgba[d + 2] = v; rgba[d + 3] = mode == Rg88Mode.Sprite ? v : (byte)255;
             }
         }
         return rgba;

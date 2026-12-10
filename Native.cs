@@ -11,7 +11,7 @@ internal static class Native
     // ---------- Fenster ----------
     public static readonly IntPtr HWND_TOPMOST = new(-1);
     public static readonly IntPtr HWND_BOTTOM = new(1);
-    public const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOZORDER = 0x4, SWP_NOACTIVATE = 0x10, SWP_NOOWNERZORDER = 0x200, SWP_NOSENDCHANGING = 0x0400, SWP_ASYNCWINDOWPOS = 0x4000;
+    public const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOZORDER = 0x4, SWP_NOACTIVATE = 0x10, SWP_FRAMECHANGED = 0x0020, SWP_NOOWNERZORDER = 0x200, SWP_NOSENDCHANGING = 0x0400, SWP_ASYNCWINDOWPOS = 0x4000;
     public const int GWL_EXSTYLE = -20, GWL_STYLE = -16;
     public const int WS_EX_TOOLWINDOW = 0x80, WS_EX_NOACTIVATE = 0x08000000, WS_EX_LAYERED = 0x80000, WS_EX_TRANSPARENT = 0x20, WS_EX_TOPMOST = 0x08, WS_EX_APPWINDOW = 0x00040000;
     public const int WS_CHILD = 0x40000000, WS_POPUP = unchecked((int)0x80000000);
@@ -56,7 +56,9 @@ internal static class Native
     public static System.Drawing.Rectangle PrimaryWorkingArea() =>
         System.Windows.Forms.Screen.PrimaryScreen?.WorkingArea ?? new System.Drawing.Rectangle(0, 0, 1920, 1040);
 
-    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int index, IntPtr value);
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] static extern IntPtr SetWindowLongPtr64(IntPtr hWnd, int index, IntPtr value);
+    static IntPtr SetWindowLongPtr(IntPtr hWnd, int index, IntPtr value) =>
+        IntPtr.Size == 8 ? SetWindowLongPtr64(hWnd, index, value) : new IntPtr(SetWindowLong(hWnd, index, value.ToInt32()));
 
     /// <summary>
     /// Löst das unsichtbare WPF-Besitzerfenster (ShowInTaskbar=False). Ein besessenes Fenster klebt immer
@@ -316,9 +318,9 @@ internal static class Native
     public struct WinCompAttrData { public int Attribute; public IntPtr Data; public int SizeOfData; }
     [DllImport("user32.dll")] public static extern int SetWindowCompositionAttribute(IntPtr hWnd, ref WinCompAttrData data);
 
-    public static void SetAccent(IntPtr hwnd, int state, uint abgr)
+    public static void SetAccent(IntPtr hwnd, int state, uint abgr, int flags = 2)
     {
-        var policy = new AccentPolicy { AccentState = state, AccentFlags = 2, GradientColor = abgr };
+        var policy = new AccentPolicy { AccentState = state, AccentFlags = flags, GradientColor = abgr };
         int size = Marshal.SizeOf<AccentPolicy>();
         IntPtr p = Marshal.AllocHGlobal(size);
         try
@@ -329,6 +331,9 @@ internal static class Native
         }
         finally { Marshal.FreeHGlobal(p); }
     }
+
+    public static void SetDwmAttributeInt(IntPtr hwnd, int attr, int value) =>
+        DwmSetWindowAttribute(hwnd, attr, ref value, sizeof(int));
 
     // ---------- Sonstiges ----------
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -393,8 +398,11 @@ internal static class Native
     public static double SinceBoot() => Environment.TickCount64 / 1000.0;
 
     /// <summary>Millisekunden seit dem Start des Programms (für Messwerte mit FANCYENGINE_TRACE=1).</summary>
-    public static double SinceStart() =>
-        (DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime).TotalMilliseconds;
+    public static double SinceStart()
+    {
+        using var proc = System.Diagnostics.Process.GetCurrentProcess();
+        return (DateTime.Now - proc.StartTime).TotalMilliseconds;
+    }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     struct PROCESSENTRY32W
@@ -458,4 +466,75 @@ internal static class Native
         Array.Copy(extraRoots, 0, roots, 1, extraRoots.Length);
         return GetProcessTreePids(roots);
     }
+
+    // ---------- Custom Mauszeiger ----------
+    public const uint SPI_SETCURSORS = 0x0057;
+    public const uint SPIF_SENDCHANGE = 0x0002;
+    public const uint IMAGE_CURSOR = 2;
+    public const uint LR_LOADFROMFILE = 0x0010;
+    public const uint OCR_NORMAL = 32512;
+    public const uint OCR_IBEAM = 32513;
+    public const uint OCR_HAND = 32649;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct ICONINFO
+    {
+        public bool fIcon;
+        public int xHotspot;
+        public int yHotspot;
+        public IntPtr hbmMask;
+        public IntPtr hbmColor;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct BITMAPINFOHEADER
+    {
+        public uint biSize;
+        public int biWidth;
+        public int biHeight;
+        public ushort biPlanes;
+        public ushort biBitCount;
+        public uint biCompression;
+        public uint biSizeImage;
+        public int biXPelsPerMeter;
+        public int biYPelsPerMeter;
+        public uint biClrUsed;
+        public uint biClrImportant;
+    }
+
+    [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW", SetLastError = true)]
+    public static extern bool SystemParametersInfoRaw(uint action, uint param, IntPtr pv, uint winIni);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern IntPtr LoadCursorFromFile(string lpFileName);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern IntPtr LoadImage(IntPtr hInst, string lpszName, uint uType, int cxDesired, int cyDesired, uint fuLoad);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool SetSystemCursor(IntPtr hcur, uint id);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern IntPtr CopyIcon(IntPtr hIcon);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool DestroyCursor(IntPtr hCursor);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern IntPtr CreateIconIndirect(ref ICONINFO piconinfo);
+
+    [DllImport("gdi32.dll", SetLastError = true)]
+    public static extern IntPtr CreateDIBSection(IntPtr hdc, ref BITMAPINFOHEADER pbmi, uint usage, out IntPtr ppvBits, IntPtr hSection, uint offset);
+
+    [DllImport("gdi32.dll", SetLastError = true)]
+    public static extern IntPtr CreateBitmap(int nWidth, int nHeight, uint nPlanes, uint nBitCount, IntPtr lpBits);
+
+    [DllImport("gdi32.dll", SetLastError = true)]
+    public static extern bool DeleteObject(IntPtr hObject);
+
+    public static readonly IntPtr HWND_BROADCAST = new(0xffff);
+    public const uint WM_SETTINGCHANGE = 0x001A;
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern bool SendNotifyMessage(IntPtr hWnd, uint Msg, UIntPtr wParam, string? lParam);
 }

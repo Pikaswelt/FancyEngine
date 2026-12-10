@@ -229,14 +229,15 @@ public sealed class VisualizerWidget : WidgetWindow
         base.ApplyConfig();
     }
 
-    // Spart Strom: keine Audio-Aufnahme und kein Watch-Timer, solange ein Fenster den Desktop verdeckt
-    void OnCovered(bool covered)
+    // Spart Strom: keine Audio-Aufnahme und kein Watch-Timer, solange ein Fenster den eigenen Monitor verdeckt
+    void OnCovered(bool _)
     {
+        bool covered = DesktopLayer.IsMonitorCovered(TargetMonitorId);
         if (covered) { _watch.Stop(); AudioMonitor.Instance.Stop(); SetRendering(false); }
         else { AudioMonitor.Instance.Start(); _watch.Start(); UpdateRendering(); }
     }
 
-    void UpdateRendering() => SetRendering((!DesktopLayer.Covered || Preview.Active) &&
+    void UpdateRendering() => SetRendering((!DesktopLayer.IsMonitorCovered(TargetMonitorId) || Preview.Active) &&
         (Config.Current.VisualizerIdleMotion || AudioMonitor.Instance.IsActive || !_wave.Settled));
 
     void SetRendering(bool on)
@@ -527,6 +528,7 @@ public sealed class AudioMonitor : IMMNotificationClient
     readonly float[] _ringL = new float[4096];
     readonly float[] _ringR = new float[4096];
     readonly object _lock = new();
+    readonly object _ctrlLock = new();
     int _pos;
     long _lastLoud;
     WasapiLoopbackCapture? _cap;
@@ -538,45 +540,69 @@ public sealed class AudioMonitor : IMMNotificationClient
 
     public void Start()
     {
-        _wanted = true;
-        if (_cap != null) return;
-        try
+        lock (_ctrlLock)
         {
-            if (_enum == null)
+            if (App.Exiting) return;
+            _wanted = true;
+            if (_cap != null) return;
+            try
             {
-                _enum = new MMDeviceEnumerator();
-                _enum.RegisterEndpointNotificationCallback(this);
+                if (_enum == null)
+                {
+                    _enum = new MMDeviceEnumerator();
+                    _enum.RegisterEndpointNotificationCallback(this);
+                }
+                var cap = new WasapiLoopbackCapture();
+                cap.DataAvailable += OnData;
+                cap.RecordingStopped += OnStopped;
+                cap.StartRecording();
+                _cap = cap;
             }
-            var cap = new WasapiLoopbackCapture();
-            cap.DataAvailable += OnData;
-            cap.RecordingStopped += OnStopped;
-            cap.StartRecording();
-            _cap = cap;
+            catch (Exception ex) { Config.Log(ex); }
         }
-        catch (Exception ex) { Config.Log(ex); }
     }
 
     public void Stop()
     {
-        _wanted = false;
-        var c = _cap;
-        _cap = null;
-        if (c == null) return;
-        c.DataAvailable -= OnData;
-        c.RecordingStopped -= OnStopped;
-        try { c.StopRecording(); c.Dispose(); } catch { }
+        WasapiLoopbackCapture? c;
+        MMDeviceEnumerator? en = null;
+        lock (_ctrlLock)
+        {
+            _wanted = false;
+            c = _cap;
+            _cap = null;
+            if (App.Exiting && _enum != null)
+            {
+                en = _enum;
+                _enum = null;
+            }
+        }
+        if (c != null)
+        {
+            c.DataAvailable -= OnData;
+            c.RecordingStopped -= OnStopped;
+            try { c.StopRecording(); c.Dispose(); } catch { }
+        }
+        if (en != null)
+        {
+            try { en.UnregisterEndpointNotificationCallback(this); } catch { }
+            try { en.Dispose(); } catch { }
+        }
     }
 
     void Restart()
     {
-        bool want = _wanted;
-        Stop();
-        if (want) Start();
+        lock (_ctrlLock)
+        {
+            if (!_wanted || App.Exiting) return;
+            Stop();
+            Start();
+        }
     }
 
     void OnStopped(object? sender, StoppedEventArgs e)
     {
-        if (e.Exception == null) return;
+        if (e.Exception == null || App.Exiting) return;
         // z. B. Kopfhörer abgezogen -> kurz warten und neu verbinden
         Application.Current?.Dispatcher.BeginInvoke(async () =>
         {
@@ -587,9 +613,9 @@ public sealed class AudioMonitor : IMMNotificationClient
 
     void OnData(object? sender, WaveInEventArgs e)
     {
-        var cap = (WasapiLoopbackCapture)sender!;
+        if (sender is not WasapiLoopbackCapture cap) return;
         var wf = cap.WaveFormat;
-        if (wf.Encoding != WaveFormatEncoding.IeeeFloat && wf.BitsPerSample != 32) return;
+        if (wf.Encoding != WaveFormatEncoding.IeeeFloat || wf.BitsPerSample != 32) return;
         var f = MemoryMarshal.Cast<byte, float>(e.Buffer.AsSpan(0, e.BytesRecorded));
         int ch = Math.Max(1, wf.Channels);
         SampleRate = wf.SampleRate;
@@ -643,7 +669,7 @@ public sealed class AudioMonitor : IMMNotificationClient
     // Standard-Ausgabegerät gewechselt -> neu verbinden
     public void OnDefaultDeviceChanged(DataFlow flow, Role role, string defaultDeviceId)
     {
-        if (flow == DataFlow.Render && role == Role.Multimedia)
+        if (flow == DataFlow.Render && role == Role.Multimedia && !App.Exiting)
             Application.Current?.Dispatcher.BeginInvoke(Restart);
     }
     public void OnDeviceStateChanged(string deviceId, DeviceState newState) { }
@@ -754,6 +780,7 @@ public sealed class DesktopAppWidget : WidgetWindow
     readonly Border _box = new()
     {
         CornerRadius = new CornerRadius(14),
+        Margin = new Thickness(6),
         Padding = new Thickness(7, 7, 7, 6),
         Background = Brushes.Transparent,
         BorderBrush = Brushes.Transparent,
@@ -783,17 +810,31 @@ public sealed class DesktopAppWidget : WidgetWindow
             _box.BorderBrush = Brushes.Transparent;
             AnimateScale(1.0);
         };
-        _box.MouseLeftButtonUp += (_, _) => { if (!App.Current.EditMode) Launch.Start(_app.Path); };
+        _box.MouseLeftButtonUp += (_, _) =>
+        {
+            if (!App.Current.EditMode && !WasDragged) Launch.Start(_app.Path);
+        };
 
         var remove = new MenuItem { Header = "Vom Desktop entfernen" };
         remove.Click += (_, _) => App.Current.RemoveDesktopApp(_app);
         var arrange = new MenuItem { Header = "Widgets anordnen" };
         arrange.Click += (_, _) => App.Current.SetEditMode(true);
+        var gridReset = new MenuItem { Header = "Alle Apps sauber im Raster anordnen" };
+        gridReset.Click += (_, _) => App.Current.ResetDesktopAppPositions();
         var edit = new MenuItem { Header = "Desktop-Apps bearbeiten …" };
         edit.Click += (_, _) => App.Current.OpenSettings(page: "apps");
-        _box.ContextMenu = new ContextMenu { Items = { remove, arrange, edit } };
+        _box.ContextMenu = new ContextMenu { Items = { remove, arrange, gridReset, edit } };
         SetBody(_box);
     }
+
+    protected override bool AllowDirectDrag => true;
+    protected override string? TargetMonitorId => _app.MonitorId;
+    protected override void OnMonitorAssigned(string deviceName)
+    {
+        _app.MonitorId = deviceName;
+        Cfg.MonitorId = deviceName;
+    }
+    protected override bool CanPlaceOnMonitor(MonitorProfile profile) => profile.AllowsDesktopApps;
 
     void AnimateScale(double to)
     {
@@ -806,12 +847,14 @@ public sealed class DesktopAppWidget : WidgetWindow
     public override void ApplyConfig()
     {
         double size = Math.Clamp(Config.Current.DesktopIconSize, 24, 128);
+        var (cellW, _) = DesktopGridMetrics();
+        _box.Width = Math.Max(84, cellW - 14);
         var item = new DockItem { Name = _app.Name, Path = _app.Path };
         var label = new TextBlock
         {
             Text = _app.Name, Foreground = Brushes.White, FontSize = 11.5, FontWeight = FontWeights.Medium, FontFamily = Txt.Font,
             TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis,
-            MaxHeight = 32, Width = Math.Max(74, size + 28), Margin = new Thickness(0, 6, 0, 0),
+            MaxHeight = 32, Width = Math.Max(70, _box.Width - 16), Margin = new Thickness(0, 6, 0, 0),
             Effect = LabelShadow
         };
         var icon = DockWidget.DockIcon(item, size, withShadow: true);
@@ -821,13 +864,99 @@ public sealed class DesktopAppWidget : WidgetWindow
         base.ApplyConfig();
     }
 
+    internal static (double CellW, double CellH) DesktopGridMetrics()
+    {
+        double iconSize = Math.Clamp(Config.Current.DesktopIconSize, 24, 128);
+        double cellW = Math.Max(100, iconSize + 52);
+        double cellH = Math.Max(112, iconSize + 66);
+        return (cellW, cellH);
+    }
+
     protected override Point DefaultPosition(Rect wa, Size s)
     {
-        // Wie die normalen Desktopsymbole: Spalten von oben links
-        int index = Math.Max(0, Config.Current.DesktopApps.IndexOf(_app));
-        double cellH = Math.Max(s.Height + 8, 96), cellW = Math.Max(s.Width + 8, 92);
-        int perCol = Math.Max(1, (int)((wa.Height - 120) / cellH));
-        return new Point(wa.Left + 14 + index / perCol * cellW, wa.Top + 44 + index % perCol * cellH);
+        // Einheitliches, überlappungsfreies Desktop-Raster pro Monitor (Spalten von oben links)
+        var sameMonApps = Config.Current.DesktopApps
+            .Where(a => MonitorHelper.SameMonitor(a.MonitorId, _app.MonitorId))
+            .ToList();
+        int index = sameMonApps.FindIndex(a => string.Equals(a.Id, _app.Id, StringComparison.OrdinalIgnoreCase));
+        if (index < 0) index = 0;
+        var (cellW, cellH) = DesktopGridMetrics();
+        double startX = wa.Left + 18;
+        double startY = wa.Top + 56;
+        int perCol = Math.Max(1, (int)Math.Floor((wa.Height - 130) / cellH));
+        int col = index / perCol;
+        int row = index % perCol;
+        return new Point(startX + col * cellW, startY + row * cellH);
+    }
+
+    protected override Point SnapDroppedPosition(Point pos)
+    {
+        // Mit gedrückter Alt-Taste komplett frei platzierbar; sonst sauberes Einrasten im Desktop-Raster ohne Überlappung
+        if ((System.Windows.Input.Keyboard.Modifiers & System.Windows.Input.ModifierKeys.Alt) != 0)
+            return pos;
+
+        double cx = pos.X + (ActualWidth > 10 ? ActualWidth / 2 : 50);
+        double cy = pos.Y + (ActualHeight > 10 ? ActualHeight / 2 : 55);
+        var targetMon = MonitorHelper.GetMonitorAtDipPoint(cx, cy);
+        var wa = targetMon.WorkAreaDip;
+        var (cellW, cellH) = DesktopGridMetrics();
+        double startX = wa.Left + 18;
+        double startY = wa.Top + 56;
+        int maxCols = Math.Max(1, (int)Math.Floor((wa.Width - 36) / cellW));
+        int maxRows = Math.Max(1, (int)Math.Floor((wa.Height - 120) / cellH));
+
+        int col = Math.Clamp((int)Math.Round((pos.X - startX) / cellW), 0, maxCols - 1);
+        int row = Math.Clamp((int)Math.Round((pos.Y - startY) / cellH), 0, maxRows - 1);
+
+        var monApps = Config.Current.DesktopApps
+            .Where(a => MonitorHelper.SameMonitor(a.MonitorId, targetMon.DeviceName))
+            .ToList();
+
+        bool IsOccupied(int c, int r)
+        {
+            double tx = startX + c * cellW;
+            double ty = startY + r * cellH;
+            foreach (var other in monApps)
+            {
+                if (string.Equals(other.Id, _app.Id, StringComparison.OrdinalIgnoreCase)) continue;
+                var oc = Config.Current.Widget("icon:" + other.Id);
+                double ox, oy;
+                if (oc.X is double ux && oc.Y is double uy)
+                {
+                    ox = ux; oy = uy;
+                }
+                else
+                {
+                    int oi = monApps.IndexOf(other);
+                    int perCol = Math.Max(1, (int)Math.Floor((wa.Height - 130) / cellH));
+                    ox = startX + (oi / perCol) * cellW;
+                    oy = startY + (oi % perCol) * cellH;
+                }
+                if (Math.Abs(ox - tx) < cellW * 0.55 && Math.Abs(oy - ty) < cellH * 0.55)
+                    return true;
+            }
+            return false;
+        }
+
+        if (!IsOccupied(col, row))
+            return new Point(startX + col * cellW, startY + row * cellH);
+
+        // Nächsten freien Rasterplatz in der Nähe suchen (damit niemals zwei Apps übereinander landen)
+        for (int radius = 1; radius <= Math.Max(maxCols, maxRows); radius++)
+        {
+            for (int dc = -radius; dc <= radius; dc++)
+            {
+                for (int dr = -radius; dr <= radius; dr++)
+                {
+                    if (Math.Abs(dc) != radius && Math.Abs(dr) != radius) continue;
+                    int nc = col + dc, nr = row + dr;
+                    if (nc < 0 || nc >= maxCols || nr < 0 || nr >= maxRows) continue;
+                    if (!IsOccupied(nc, nr))
+                        return new Point(startX + nc * cellW, startY + nr * cellH);
+                }
+            }
+        }
+        return new Point(startX + col * cellW, startY + row * cellH);
     }
 }
 

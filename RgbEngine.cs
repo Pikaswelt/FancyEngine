@@ -78,9 +78,11 @@ public static class RgbEngine
 
     public static void Reprobe()
     {
+        if (App.Exiting) return;
         RefreshMsiConflict();
         lock (SyncLock)
         {
+            if (App.Exiting) return;
             _hid?.Dispose();
             _hid = null;
             ProbeHardwareLocked();
@@ -251,6 +253,11 @@ public static class RgbEngine
         var smoothG = new double[6];
         var smoothB = new double[6];
         bool smoothInit = false;
+        var rawZones = new Color[4];
+        var zoneColors = new Color[6];
+        var previewA = new Color[3];
+        var previewB = new Color[3];
+        bool usePreviewA = true;
 
         while (_running)
         {
@@ -264,12 +271,14 @@ public static class RgbEngine
                     NotifyUi();
                 }
                 _wake.WaitOne(400);
+                if (!_running) break;
                 lastTime = sw.Elapsed.TotalSeconds;
                 continue;
             }
 
             lock (SyncLock)
             {
+                if (!_running) break;
                 if (_hid == null || !_hid.IsOpen) ProbeHardwareLocked();
             }
 
@@ -309,7 +318,7 @@ public static class RgbEngine
             double bright = Math.Clamp(s.RgbBrightness, 0.05, 1.0);
             double speed = Math.Clamp(s.RgbSpeed, 0.2, 3.0);
             int zoneCount = Math.Max(1, ActiveZoneCount == 0 ? 6 : ActiveZoneCount);
-            var zoneColors = new Color[zoneCount];
+            if (zoneColors.Length != zoneCount) zoneColors = new Color[zoneCount];
             bool turnOff = mode == "off" && !autoGaming;
             bool animated = false;
 
@@ -320,12 +329,12 @@ public static class RgbEngine
             else if (isGaming)
             {
                 animated = true;
-                var raw = sampler.SampleZones(Math.Clamp(s.RgbGamingSaturation, 0.8, 2.2));
+                sampler.SampleZonesInto(Math.Clamp(s.RgbGamingSaturation, 0.8, 2.2), rawZones);
                 // Easing: je kleiner Smoothness-Wert, desto weicher; Config 0.1..0.85 -> alpha
                 double alpha = Math.Clamp(1.0 - s.RgbGamingSmoothness, 0.12, 0.85);
                 for (int i = 0; i < zoneCount; i++)
                 {
-                    var target = raw[i % raw.Length];
+                    var target = rawZones[i % rawZones.Length];
                     int si = i % 6;
                     if (!smoothInit)
                     {
@@ -392,17 +401,27 @@ public static class RgbEngine
                 }
             }
 
-            // Vorschaufarben für das Einstellungsfenster aktualisieren
-            LivePreviewColors = zoneCount >= 3
-                ? [zoneColors[0], zoneColors[Math.Min(1, zoneCount - 1)], zoneColors[Math.Min(2, zoneCount - 1)]]
-                : [zoneColors[0], zoneColors[0], zoneColors[0]];
+            // Vorschaufarben für das Einstellungsfenster aktualisieren (Double-Buffer ohne Heap-Allokation)
+            var pv = usePreviewA ? previewA : previewB;
+            usePreviewA = !usePreviewA;
+            if (zoneCount >= 3)
+            {
+                pv[0] = zoneColors[0];
+                pv[1] = zoneColors[1];
+                pv[2] = zoneColors[2];
+            }
+            else
+            {
+                pv[0] = pv[1] = pv[2] = zoneColors[0];
+            }
+            LivePreviewColors = pv;
 
             if (_dirty || animated)
             {
                 _dirty = false;
                 lock (SyncLock)
                 {
-                    if (_hid is { IsOpen: true })
+                    if (_running && _hid is { IsOpen: true })
                     {
                         if (!_hid.SendColors(zoneColors, turnOff))
                         {
@@ -425,6 +444,7 @@ public static class RgbEngine
                 _wake.WaitOne(isGaming ? 50 : 40); // ~20-25 FPS flüssig, minimalste CPU-Last
             else
                 _wake.WaitOne(350);
+            if (!_running) break;
         }
     }
 
@@ -440,7 +460,7 @@ public static class RgbEngine
         return [c1, c2];
     }
 
-    static Color SampleGradient(Color[] stops, double t)
+    internal static Color SampleGradient(Color[] stops, double t)
     {
         if (stops.Length == 0) return Colors.White;
         if (stops.Length == 1) return stops[0];
@@ -457,18 +477,18 @@ public static class RgbEngine
             (byte)Math.Round(stops[i0].B + (stops[i1].B - stops[i0].B) * f));
     }
 
-    static Color ParseOrDefault(string? hex, Color fallback) =>
+    internal static Color ParseOrDefault(string? hex, Color fallback) =>
         !string.IsNullOrWhiteSpace(hex) && Theme.TryParse(hex, out var c) ? c : fallback;
 
-    static Color ScaleColor(Color c, double k) => ScaleColor(c.R, c.G, c.B, k);
+    internal static Color ScaleColor(Color c, double k) => ScaleColor(c.R, c.G, c.B, k);
 
-    static Color ScaleColor(byte r, byte g, byte b, double k) =>
+    internal static Color ScaleColor(byte r, byte g, byte b, double k) =>
         Color.FromRgb(
             (byte)Math.Clamp(Math.Round(r * k), 0, 255),
             (byte)Math.Clamp(Math.Round(g * k), 0, 255),
             (byte)Math.Clamp(Math.Round(b * k), 0, 255));
 
-    static Color HsvToColor(double h, double s, double v)
+    internal static Color HsvToColor(double h, double s, double v)
     {
         double hh = (h % 1.0) * 6.0;
         int sector = (int)Math.Floor(hh);
@@ -489,7 +509,7 @@ public static class RgbEngine
     }
 
     /// <summary>Erkennt, ob gerade ein Vollbild-Spiel im Vordergrund läuft (liefert Prozessname oder null).</summary>
-    static string? DetectFullscreenGame()
+    internal static string? DetectFullscreenGame()
     {
         try
         {
@@ -565,14 +585,15 @@ internal sealed class MsiHid761 : IDisposable
         try
         {
             var ifData = new SP_DEVICE_INTERFACE_DATA { cbSize = (uint)Marshal.SizeOf<SP_DEVICE_INTERFACE_DATA>() };
+            uint minReq = (uint)(IntPtr.Size == 8 ? 8 : 6);
             for (uint i = 0; SetupDiEnumDeviceInterfaces(info, IntPtr.Zero, ref guid, i, ref ifData); i++)
             {
                 SetupDiGetDeviceInterfaceDetail(info, ref ifData, IntPtr.Zero, 0, out uint req, IntPtr.Zero);
-                if (req == 0) continue;
+                if (req < minReq || req > 65536) continue;
                 IntPtr mem = Marshal.AllocHGlobal((int)req);
                 try
                 {
-                    Marshal.WriteInt32(mem, IntPtr.Size == 8 ? 8 : 6);
+                    Marshal.WriteInt32(mem, (int)minReq);
                     if (!SetupDiGetDeviceInterfaceDetail(info, ref ifData, mem, req, out _, IntPtr.Zero)) continue;
                     string? path = Marshal.PtrToStringAuto(IntPtr.Add(mem, 4));
                     if (string.IsNullOrEmpty(path) || !path.Contains("vid_0db0", StringComparison.OrdinalIgnoreCase)) continue;
@@ -580,28 +601,39 @@ internal sealed class MsiHid761 : IDisposable
                     IntPtr h = CreateFile(path, 0xC0000000u /* RW */, 3u /* SHARE_RW */, IntPtr.Zero, 3u /* OPEN_EXISTING */, 0u, IntPtr.Zero);
                     if (h == IntPtr.Zero || h == new IntPtr(-1)) continue;
 
-                    var attr = new HIDD_ATTRIBUTES { Size = (uint)Marshal.SizeOf<HIDD_ATTRIBUTES>() };
-                    if (!HidD_GetAttributes(h, ref attr) || attr.VendorID != MsiVid) { CloseHandle(h); continue; }
+                    bool transferred = false;
+                    try
+                    {
+                        var attr = new HIDD_ATTRIBUTES { Size = (uint)Marshal.SizeOf<HIDD_ATTRIBUTES>() };
+                        if (!HidD_GetAttributes(h, ref attr) || attr.VendorID != MsiVid) continue;
 
-                    if (!HidD_GetPreparsedData(h, out var ppd)) { CloseHandle(h); continue; }
-                    HidP_GetCaps(ppd, out var caps);
-                    HidD_FreePreparsedData(ppd);
+                        if (!HidD_GetPreparsedData(h, out var ppd)) continue;
+                        int capStatus = HidP_GetCaps(ppd, out var caps);
+                        HidD_FreePreparsedData(ppd);
+                        if (capStatus != 0x00110000 /* HIDP_STATUS_SUCCESS */) continue;
 
-                    if (caps.FeatureReportByteLength != ReportLen) { CloseHandle(h); continue; }
+                        if (caps.FeatureReportByteLength != ReportLen) continue;
 
-                    var prodSb = new StringBuilder(128);
-                    string prod = HidD_GetProductString(h, prodSb, 256) && prodSb.Length > 0 ? prodSb.ToString().Trim() : "MSI Mystic Light";
+                        var prodSb = new StringBuilder(128);
+                        string prod = HidD_GetProductString(h, prodSb, 256) && prodSb.Length > 0 ? prodSb.ToString().Trim() : "MSI Mystic Light";
 
-                    var init = new byte[ReportLen];
-                    init[0] = 0x50;
-                    bool got = HidD_GetFeature(h, init, init.Length);
+                        var init = new byte[ReportLen];
+                        init[0] = 0x50;
+                        bool got = HidD_GetFeature(h, init, init.Length);
 
-                    // Hardware-GlobalSwitch sicher einschalten (MSI 800er-Serie Report 0x01, Cmd 0xBB, Byte 6: 0=An, 1=Aus)
-                    if (caps.OutputReportByteLength == 64)
-                        EnsureGlobalSwitchOn(h);
+                        // Hardware-GlobalSwitch sicher einschalten (MSI 800er-Serie Report 0x01, Cmd 0xBB, Byte 6: 0=An, 1=Aus)
+                        if (caps.OutputReportByteLength == 64)
+                            EnsureGlobalSwitchOn(h);
 
-                    var zones = DiscoverZones(init, got);
-                    return new MsiHid761(h, attr.VendorID, attr.ProductID, prod, init, zones);
+                        var zones = DiscoverZones(init, got);
+                        var dev = new MsiHid761(h, attr.VendorID, attr.ProductID, prod, init, zones);
+                        transferred = true;
+                        return dev;
+                    }
+                    finally
+                    {
+                        if (!transferred) CloseHandle(h);
+                    }
                 }
                 finally { Marshal.FreeHGlobal(mem); }
             }
@@ -757,50 +789,122 @@ internal sealed class ScreenColorSampler : IDisposable
     {
         if (_ready) return;
         var screenDc = GetDC(IntPtr.Zero);
-        _memDc = CreateCompatibleDC(screenDc);
-        var bmi = new BITMAPINFO
+        if (screenDc == IntPtr.Zero) return;
+        try
         {
-            biSize = 40,
-            biWidth = W,
-            biHeight = -H, // top-down
-            biPlanes = 1,
-            biBitCount = 32,
-            biCompression = 0 // BI_RGB
-        };
-        _bmp = CreateDIBSection(_memDc, ref bmi, 0, out _bits, IntPtr.Zero, 0);
-        _oldBmp = SelectObject(_memDc, _bmp);
-        SetStretchBltMode(_memDc, 3 /* COLORONCOLOR */);
-        ReleaseDC(IntPtr.Zero, screenDc);
-        _ready = _bmp != IntPtr.Zero && _bits != IntPtr.Zero;
+            _memDc = CreateCompatibleDC(screenDc);
+            if (_memDc == IntPtr.Zero) return;
+            var bmi = new BITMAPINFO
+            {
+                biSize = 40,
+                biWidth = W,
+                biHeight = -H, // top-down
+                biPlanes = 1,
+                biBitCount = 32,
+                biCompression = 0 // BI_RGB
+            };
+            _bmp = CreateDIBSection(_memDc, ref bmi, 0, out _bits, IntPtr.Zero, 0);
+            if (_bmp == IntPtr.Zero || _bits == IntPtr.Zero)
+            {
+                Dispose();
+                return;
+            }
+            _oldBmp = SelectObject(_memDc, _bmp);
+            SetStretchBltMode(_memDc, 3 /* COLORONCOLOR */);
+            _ready = true;
+        }
+        finally
+        {
+            ReleaseDC(IntPtr.Zero, screenDc);
+        }
+    }
+
+    bool CaptureFrame()
+    {
+        EnsureReady();
+        if (!_ready) return false;
+
+        var scr = WF.Screen.PrimaryScreen?.Bounds ?? new System.Drawing.Rectangle(0, 0, 1920, 1080);
+        if (scr.Width <= 0 || scr.Height <= 0) return false;
+        var screenDc = GetDC(IntPtr.Zero);
+        if (screenDc == IntPtr.Zero) return false;
+        try
+        {
+            StretchBlt(_memDc, 0, 0, W, H, screenDc, scr.Left, scr.Top, scr.Width, scr.Height, 0x00CC0020 /* SRCCOPY */);
+        }
+        finally { ReleaseDC(IntPtr.Zero, screenDc); }
+
+        Marshal.Copy(_bits, _buf, 0, _buf.Length);
+        return true;
     }
 
     public Color[] SampleZones(double saturationBoost)
     {
+        var zones = new Color[4];
+        SampleZonesInto(saturationBoost, zones);
+        return zones;
+    }
+
+    public void SampleZonesInto(double saturationBoost, Color[] dst4)
+    {
         try
         {
-            EnsureReady();
-            if (!_ready) return [Colors.MediumPurple, Colors.DeepSkyBlue, Colors.MediumPurple, Colors.DeepSkyBlue];
-
-            var scr = WF.Screen.PrimaryScreen!.Bounds;
-            var screenDc = GetDC(IntPtr.Zero);
-            try
+            if (!CaptureFrame())
             {
-                StretchBlt(_memDc, 0, 0, W, H, screenDc, scr.Left, scr.Top, scr.Width, scr.Height, 0x00CC0020 /* SRCCOPY */);
+                dst4[0] = Colors.MediumPurple; dst4[1] = Colors.DeepSkyBlue;
+                dst4[2] = Colors.MediumPurple; dst4[3] = Colors.DeepSkyBlue;
+                return;
             }
-            finally { ReleaseDC(IntPtr.Zero, screenDc); }
-
-            Marshal.Copy(_bits, _buf, 0, _buf.Length);
 
             // 4 Regionen (Links, Oben, Rechts, Unten) + lebendige Sättigungs-Gewichtung
-            var left = ExtractRegion(0, 0, W / 2, H, saturationBoost);
-            var top = ExtractRegion(W / 4, 0, W * 3 / 4, H / 2, saturationBoost);
-            var right = ExtractRegion(W / 2, 0, W, H, saturationBoost);
-            var bottom = ExtractRegion(W / 4, H / 2, W * 3 / 4, H, saturationBoost);
-            return [left, top, right, bottom];
+            dst4[0] = ExtractRegion(0, 0, W / 2, H, saturationBoost);
+            dst4[1] = ExtractRegion(W / 4, 0, W * 3 / 4, H / 2, saturationBoost);
+            dst4[2] = ExtractRegion(W / 2, 0, W, H, saturationBoost);
+            dst4[3] = ExtractRegion(W / 4, H / 2, W * 3 / 4, H, saturationBoost);
         }
         catch
         {
-            return [Colors.MediumPurple, Colors.DeepSkyBlue, Colors.MediumPurple, Colors.DeepSkyBlue];
+            dst4[0] = Colors.MediumPurple; dst4[1] = Colors.DeepSkyBlue;
+            dst4[2] = Colors.MediumPurple; dst4[3] = Colors.DeepSkyBlue;
+        }
+    }
+
+    /// <summary>Liefert ein 2D-Farbraster (cols × rows) sowie die lebendigste Gesamtfarbe für Tastatur-Live-Gaming.</summary>
+    public (Color Dominant, Color[] Grid) SampleKeyboardFrame(int cols, int rows, double saturationBoost)
+    {
+        var grid = new Color[Math.Max(1, cols * rows)];
+        var dominant = SampleKeyboardFrameInto(cols, rows, saturationBoost, grid);
+        return (dominant, grid);
+    }
+
+    public Color SampleKeyboardFrameInto(int cols, int rows, double saturationBoost, Color[] grid)
+    {
+        try
+        {
+            if (!CaptureFrame())
+            {
+                Array.Fill(grid, Colors.MediumPurple);
+                return Colors.MediumPurple;
+            }
+
+            var dominant = ExtractRegion(0, 0, W, H, saturationBoost);
+            for (int r = 0; r < rows; r++)
+            {
+                int y0 = r * H / rows;
+                int y1 = Math.Max(y0 + 1, (r + 1) * H / rows);
+                for (int c = 0; c < cols; c++)
+                {
+                    int x0 = c * W / cols;
+                    int x1 = Math.Max(x0 + 1, (c + 1) * W / cols);
+                    grid[r * cols + c] = ExtractRegion(x0, y0, x1, y1, saturationBoost);
+                }
+            }
+            return dominant;
+        }
+        catch
+        {
+            Array.Fill(grid, Colors.MediumPurple);
+            return Colors.MediumPurple;
         }
     }
 

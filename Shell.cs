@@ -82,10 +82,17 @@ public static class Launch
                 return;
 
             Native.AllowSetForegroundWindow(Native.ASFW_ANY);
-            var psi = t.StartsWith("shell:", StringComparison.OrdinalIgnoreCase)
-                ? new ProcessStartInfo("explorer.exe", $"\"{t}\"") { UseShellExecute = true }
-                : new ProcessStartInfo(t) { UseShellExecute = true, Arguments = args ?? "" };
-            Process.Start(psi)?.Dispose();
+            if (t.StartsWith("shell:", StringComparison.OrdinalIgnoreCase))
+            {
+                var psi = new ProcessStartInfo("explorer.exe") { UseShellExecute = false };
+                psi.ArgumentList.Add(t);
+                Process.Start(psi)?.Dispose();
+            }
+            else
+            {
+                var psi = new ProcessStartInfo(t) { UseShellExecute = true, Arguments = args ?? "" };
+                Process.Start(psi)?.Dispose();
+            }
         }
         catch (Exception ex)
         {
@@ -386,7 +393,7 @@ public static class IconLoader
                         try
                         {
                             var bytes = await FaviconHttp.GetByteArrayAsync(favUrl);
-                            if (bytes.Length >= 64) { data = bytes; break; }
+                            if (bytes.Length >= 64 && bytes.Length <= 2 * 1024 * 1024) { data = bytes; break; }
                         }
                         catch { }
                     }
@@ -446,18 +453,22 @@ public static class IconLoader
             return null;
 
         IntPtr hbmp = IntPtr.Zero;
+        IShellItemImageFactory? factory = null;
         try
         {
             var iid = typeof(IShellItemImageFactory).GUID;
-            SHCreateItemFromParsingName(path, IntPtr.Zero, ref iid, out var factory);
+            SHCreateItemFromParsingName(path, IntPtr.Zero, ref iid, out factory);
             int hr = factory.GetImage(new SIZE { cx = size, cy = size }, flags, out hbmp);
             if (hr != 0 && (flags & SIIGBF_BIGGERSIZEOK) != 0)
                 hr = factory.GetImage(new SIZE { cx = size, cy = size }, flags & ~SIIGBF_BIGGERSIZEOK, out hbmp);
-            Marshal.ReleaseComObject(factory);
             return hr == 0 && hbmp != IntPtr.Zero ? FromHBitmap(hbmp, isIcon: (flags & SIIGBF_ICONONLY) != 0) : null;
         }
         catch { return null; }
-        finally { if (hbmp != IntPtr.Zero) DeleteObject(hbmp); }
+        finally
+        {
+            if (factory != null) try { Marshal.ReleaseComObject(factory); } catch { }
+            if (hbmp != IntPtr.Zero) DeleteObject(hbmp);
+        }
     }
 
     static BitmapSource? FromHBitmap(IntPtr hbmp, bool isIcon)
@@ -522,10 +533,12 @@ public static class IconLoader
             }
         }
 
-        // Bei Icons mit übermäßigen transparenten Rändern (z. B. alte 48px-Icons im 256px-Feld) zentriert zuschneiden
+        // Mini-Icons in 256px-Windows-Jumbo-Rahmen (dünner Außenrand + kleines 32/48px-Icon in der Mitte)
+        // sowie Icons mit übermäßigen transparenten Rändern oder Randkontakt (oben abgeschnitten) sauber freistellen
         if (isIcon && w >= 64 && h >= 64)
         {
             int minX = w, minY = h, maxX = -1, maxY = -1;
+            int nonZero = 0;
             for (int y = 0; y < h; y++)
             {
                 int row = y * w * 4;
@@ -533,6 +546,7 @@ public static class IconLoader
                 {
                     if (px[row + x * 4 + 3] > 6)
                     {
+                        nonZero++;
                         if (x < minX) minX = x;
                         if (x > maxX) maxX = x;
                         if (y < minY) minY = y;
@@ -544,30 +558,72 @@ public static class IconLoader
             {
                 int cw = maxX - minX + 1, ch = maxY - minY + 1;
                 int contentMax = Math.Max(cw, ch);
-                // Nur zuschneiden, wenn das Icon weniger als 78 % der Fläche nutzt (z. B. zentriertes Klein-Icon)
+                double fill = (double)nonZero / (w * h);
+
+                // 1) Direkt zu kleines Icon ohne Außenrahmen -> zentriert zuschneiden
                 if (contentMax >= 16 && contentMax < w * 0.78)
+                    return CropIconCentered(px, w, minX, minY, cw, ch);
+
+                // 2) Windows-Jumbo-Rahmen erkennen: dünner Rand bei 0..ring, dann komplett transparenter Graben,
+                //    darin ein kleines 32/48px-"Mini-Baby-Icon" in der Mitte -> nur das echte Icon ausschneiden!
+                int ring = Math.Max(8, w / 16);
+                int inMinX = w, inMinY = h, inMaxX = -1, inMaxY = -1;
+                int innerNonZero = 0;
+                for (int y = ring; y < h - ring; y++)
                 {
-                    int pad = Math.Max(2, (int)(contentMax * 0.06));
-                    int side = Math.Min(Math.Max(w, h), contentMax + pad * 2);
-                    var cropped = new byte[side * side * 4];
-                    int dstX0 = (side - cw) / 2;
-                    int dstY0 = (side - ch) / 2;
-                    for (int y = 0; y < ch; y++)
+                    int row = y * w * 4;
+                    for (int x = ring; x < w - ring; x++)
                     {
-                        int srcOff = ((minY + y) * w + minX) * 4;
-                        int dstOff = ((dstY0 + y) * side + dstX0) * 4;
-                        Buffer.BlockCopy(px, srcOff, cropped, dstOff, cw * 4);
+                        if (px[row + x * 4 + 3] > 6)
+                        {
+                            innerNonZero++;
+                            if (x < inMinX) inMinX = x;
+                            if (x > inMaxX) inMaxX = x;
+                            if (y < inMinY) inMinY = y;
+                            if (y > inMaxY) inMaxY = y;
+                        }
                     }
-                    var trimmed = BitmapSource.Create(side, side, 96, 96, PixelFormats.Pbgra32, null, cropped, side * 4);
-                    trimmed.Freeze();
-                    return trimmed;
                 }
+                if (inMaxX >= inMinX && inMaxY >= inMinY)
+                {
+                    int iw = inMaxX - inMinX + 1, ih = inMaxY - inMinY + 1;
+                    int inMax = Math.Max(iw, ih);
+                    bool hasMoat = inMinX >= ring + 6 && inMinY >= ring + 6 &&
+                                   inMaxX <= w - 1 - ring - 6 && inMaxY <= h - 1 - ring - 6;
+                    double outerRatio = (double)(nonZero - innerNonZero) / (w * h);
+                    if (hasMoat && inMax >= 16 && inMax < w * 0.72 && outerRatio < 0.18)
+                        return CropIconCentered(px, w, inMinX, inMinY, iw, ih);
+                }
+
+                // 3) Icons, die direkt an y=0 / Rand stoßen (keine vollflächigen Kacheln), minimal einrücken -> nie oben abgeschnitten
+                bool touchesEdge = minY <= 1 || minX <= 1 || maxY >= h - 2 || maxX >= w - 2;
+                if (touchesEdge && fill < 0.92)
+                    return CropIconCentered(px, w, minX, minY, cw, ch, padRatio: 0.045);
             }
         }
 
         var src = BitmapSource.Create(w, h, 96, 96, PixelFormats.Pbgra32, null, px, w * 4);
         src.Freeze();
         return src;
+    }
+
+    static BitmapSource CropIconCentered(byte[] px, int srcW, int minX, int minY, int cw, int ch, double padRatio = 0.08)
+    {
+        int contentMax = Math.Max(cw, ch);
+        int pad = Math.Max(3, (int)Math.Ceiling(contentMax * padRatio));
+        int side = contentMax + pad * 2;
+        var cropped = new byte[side * side * 4];
+        int dstX0 = (side - cw) / 2;
+        int dstY0 = (side - ch) / 2;
+        for (int y = 0; y < ch; y++)
+        {
+            int srcOff = ((minY + y) * srcW + minX) * 4;
+            int dstOff = ((dstY0 + y) * side + dstX0) * 4;
+            Buffer.BlockCopy(px, srcOff, cropped, dstOff, cw * 4);
+        }
+        var trimmed = BitmapSource.Create(side, side, 96, 96, PixelFormats.Pbgra32, null, cropped, side * 4);
+        trimmed.Freeze();
+        return trimmed;
     }
 
     const int SIIGBF_BIGGERSIZEOK = 0x1;
@@ -643,25 +699,50 @@ public static class AppIndex
     static List<AppEntry> Scan()
     {
         var list = new List<AppEntry>();
+        object? shellObj = null, folderObj = null, itemsObj = null;
         try
         {
-            dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application")!)!;
-            dynamic folder = shell.NameSpace("shell:::{4234d49b-0245-4df3-b780-3893943456e1}"); // AppsFolder
-            dynamic items = folder.Items();
-            int n = items.Count;
-            for (int i = 0; i < n; i++)
+            shellObj = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application")!)!;
+            dynamic shell = shellObj;
+            folderObj = shell.NameSpace("shell:::{4234d49b-0245-4df3-b780-3893943456e1}"); // AppsFolder
+            if (folderObj != null)
             {
-                dynamic it = items.Item(i);
-                string name = it.Name, path = it.Path;
-                if (string.IsNullOrWhiteSpace(name) || path.StartsWith("http", StringComparison.OrdinalIgnoreCase)) continue;
-                list.Add(new AppEntry(name, @"shell:AppsFolder\" + path));
+                dynamic folder = folderObj;
+                itemsObj = folder.Items();
+                if (itemsObj != null)
+                {
+                    dynamic items = itemsObj;
+                    int n = items.Count;
+                    for (int i = 0; i < n; i++)
+                    {
+                        object? itObj = null;
+                        try
+                        {
+                            itObj = items.Item(i);
+                            if (itObj == null) continue;
+                            dynamic it = itObj;
+                            string name = it.Name, path = it.Path;
+                            if (string.IsNullOrWhiteSpace(name) || path.StartsWith("http", StringComparison.OrdinalIgnoreCase)) continue;
+                            list.Add(new AppEntry(name, @"shell:AppsFolder\" + path));
+                        }
+                        finally
+                        {
+                            if (itObj != null) try { Marshal.FinalReleaseComObject(itObj); } catch { }
+                        }
+                    }
+                }
             }
-            Marshal.FinalReleaseComObject(shell);
         }
         catch (Exception ex)
         {
             Config.Log(ex);
             list = ScanStartMenu();
+        }
+        finally
+        {
+            if (itemsObj != null) try { Marshal.FinalReleaseComObject(itemsObj); } catch { }
+            if (folderObj != null) try { Marshal.FinalReleaseComObject(folderObj); } catch { }
+            if (shellObj != null) try { Marshal.FinalReleaseComObject(shellObj); } catch { }
         }
 
         return list
@@ -896,5 +977,102 @@ public static class WindowsLockScreen
         enc.Frames.Add(BitmapFrame.Create(src));
         using (var fs = File.Create(targetPath)) enc.Save(fs);
         return targetPath;
+    }
+}
+
+/// <summary>
+/// Steuert HKCU\...\Policies\System\DisableLockWorkstation, damit Win+L direkt von FancyEngine abgefangen wird
+/// und den animierten 60-FPS-Video-Sperrbildschirm öffnet statt dem statischen Windows-Bildschirm.
+/// Beim Deaktivieren oder Beenden von FancyEngine wird der Schlüssel automatisch sauber entfernt.
+/// </summary>
+public static class WinLockPolicy
+{
+    const string SubKey = @"Software\Microsoft\Windows\CurrentVersion\Policies\System";
+    const string ValueName = "DisableLockWorkstation";
+
+    public static bool IsEnabled
+    {
+        get
+        {
+            try
+            {
+                using var k = Registry.CurrentUser.OpenSubKey(SubKey, false);
+                return k?.GetValue(ValueName) is int v && v == 1;
+            }
+            catch { return false; }
+        }
+    }
+
+    public static bool SetEnabled(bool enable, bool allowElevate = false)
+    {
+        try
+        {
+            if (enable)
+            {
+                using var k = Registry.CurrentUser.CreateSubKey(SubKey, writable: true);
+                k?.SetValue(ValueName, 1, RegistryValueKind.DWord);
+                return IsEnabled;
+            }
+            else
+            {
+                using var k = Registry.CurrentUser.OpenSubKey(SubKey, writable: true);
+                k?.DeleteValue(ValueName, throwOnMissingValue: false);
+                return !IsEnabled;
+            }
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            if (!allowElevate) return false;
+            return RunElevatedReg(enable);
+        }
+        catch (Exception ex)
+        {
+            Config.Log(ex);
+            return false;
+        }
+    }
+
+    public static void Restore()
+    {
+        if (IsEnabled) SetEnabled(false, allowElevate: false);
+    }
+
+    static bool RunElevatedReg(bool enable)
+    {
+        try
+        {
+            string args = enable
+                ? $@"add ""HKCU\{SubKey}"" /v {ValueName} /t REG_DWORD /d 1 /f"
+                : $@"delete ""HKCU\{SubKey}"" /v {ValueName} /f";
+            var psi = new ProcessStartInfo("reg.exe", args)
+            {
+                UseShellExecute = true,
+                Verb = "runas",
+                WindowStyle = ProcessWindowStyle.Hidden,
+                CreateNoWindow = true
+            };
+            using var p = Process.Start(psi);
+            p?.WaitForExit(8000);
+            return enable ? IsEnabled : !IsEnabled;
+        }
+        catch { return false; }
+    }
+
+    /// <summary>Prüft, ob ein Windows-Update auf einen Neustart / das Herunterfahren wartet.</summary>
+    public static bool IsWindowsUpdatePending()
+    {
+        try
+        {
+            using var wu = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired");
+            if (wu != null) return true;
+        }
+        catch { }
+        try
+        {
+            using var cbs = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending");
+            if (cbs != null) return true;
+        }
+        catch { }
+        return false;
     }
 }

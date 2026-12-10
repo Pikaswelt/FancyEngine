@@ -63,10 +63,10 @@ internal static class DesktopLayer
     public static event Action? WindowsChanged;
 
     /// <param name="bottom">true = ganz unten in unserer Ebene (Video/Web-Hintergrund unter den Widgets)</param>
-    public static void Attach(Window w, bool bottom = false, bool embed = false)
+    public static void Attach(Window w, bool bottom = false, bool embed = false, System.Drawing.Rectangle? bounds = null)
     {
         if (Embedded.ContainsKey(w)) return;
-        if (embed && bottom && EmbedWallpaperWindow(w))
+        if (embed && bottom && EmbedWallpaperWindow(w, bounds))
         {
             EnsureHooks();
             return;
@@ -103,6 +103,25 @@ internal static class DesktopLayer
 
     /// <summary>Hängen Wallpaper gerade direkt im Windows-Desktop?</summary>
     public static bool IsEmbedded => Embedded.Count > 0 || BottomHandles.Count > 0;
+
+    /// <summary>Prüft, ob genau dieses Fenster direkt im Desktop-Host verankert ist.</summary>
+    public static bool IsWindowEmbedded(Window w) => Embedded.ContainsKey(w);
+
+    /// <summary>Aktualisiert die Position/Größe eines bereits eingebetteten Wallpaper-Fensters (z. B. nach Monitor-Änderung).</summary>
+    public static void UpdateEmbeddedBounds(Window w, System.Drawing.Rectangle bounds)
+    {
+        if (!Embedded.ContainsKey(w)) return;
+        var target = ResolveWallpaperEmbedTarget();
+        if (target == null) return;
+        var h = Native.Handle(w);
+        if (!Native.IsWindow(h)) return;
+        var pt = new Native.POINT { x = bounds.Left, y = bounds.Top };
+        Native.ScreenToClient(target.Parent, ref pt);
+        Native.SetWindowPos(h, target.DefView != IntPtr.Zero ? target.DefView : IntPtr.Zero,
+            pt.x, pt.y, bounds.Width, bounds.Height,
+            Native.SWP_NOACTIVATE | Native.SWP_NOOWNERZORDER);
+        FixEmbeddedOrder();
+    }
 
     /// <summary>Funktioniert jetzt auf ALLEN Windows-10/11-Versionen &amp; Multi-Monitor-Setups!</summary>
     public static bool CanEmbed => Config.Current.EmbedInDesktop && !Preview.Active;
@@ -165,7 +184,7 @@ internal static class DesktopLayer
     }
 
     /// <summary>Verankert ein nicht-transparentes Wallpaper-Fenster (Video / Web / Szene / App) sauber im Windows-Desktop.</summary>
-    public static bool EmbedWallpaperWindow(Window w)
+    public static bool EmbedWallpaperWindow(Window w, System.Drawing.Rectangle? bounds = null)
     {
         if (!CanEmbed || w.AllowsTransparency) return false;
         var target = ResolveWallpaperEmbedTarget();
@@ -178,7 +197,7 @@ internal static class DesktopLayer
         try
         {
             var h = Native.Handle(w);
-            var scr = Native.PrimaryScreenBounds();
+            var scr = bounds ?? Native.PrimaryScreenBounds();
 
             // 24H2 Progman braucht WS_EX_LAYERED VOR WS_CHILD + SetParent
             if (target.Is24H2)
@@ -257,22 +276,26 @@ internal static class DesktopLayer
 
         var defView = target.DefView;
         var above = new HashSet<IntPtr>();
-        for (var h = Native.GetWindow(defView, Native.GW_HWNDPREV); h != IntPtr.Zero; h = Native.GetWindow(h, Native.GW_HWNDPREV))
+        int guard = 0;
+        for (var h = Native.GetWindow(defView, Native.GW_HWNDPREV); h != IntPtr.Zero && guard++ < 2000; h = Native.GetWindow(h, Native.GW_HWNDPREV))
             above.Add(h);
 
         const uint flags = Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE | Native.SWP_NOOWNERZORDER;
+        IntPtr after = defView;
         foreach (var h in BottomHandles.ToList())
         {
             if (!Native.IsWindow(h)) { BottomHandles.Remove(h); continue; }
-            if (above.Contains(h) || Native.GetWindow(defView, Native.GW_HWNDNEXT) != h)
-                Native.SetWindowPos(h, defView, 0, 0, 0, 0, flags);
+            if (above.Contains(h) || Native.GetWindow(after, Native.GW_HWNDNEXT) != h)
+                Native.SetWindowPos(h, after, 0, 0, 0, 0, flags);
+            after = h;
         }
         foreach (var (w, _) in Embedded.ToList())
         {
             var h = Native.Handle(w);
             if (!Native.IsWindow(h)) { Embedded.Remove(w); continue; }
-            if (above.Contains(h) || Native.GetWindow(defView, Native.GW_HWNDNEXT) != h)
-                Native.SetWindowPos(h, defView, 0, 0, 0, 0, flags);
+            if (above.Contains(h) || Native.GetWindow(after, Native.GW_HWNDNEXT) != h)
+                Native.SetWindowPos(h, after, 0, 0, 0, 0, flags);
+            after = h;
         }
     }
 
@@ -298,28 +321,32 @@ internal static class DesktopLayer
 
     static void OnEvent(IntPtr hook, uint evt, IntPtr hwnd, int idObject, int idChild, uint thread, uint time)
     {
-        if (idObject != 0 || idChild != 0 || hwnd == IntPtr.Zero) return; // nur ganze Fenster
-        if (evt is Native.EVENT_OBJECT_SHOW or Native.EVENT_OBJECT_HIDE or Native.EVENT_OBJECT_DESTROY)
+        try
         {
-            // Kindfenster (Controls, Popups, Scrollbars) sofort ignorieren
-            if (GetParent(hwnd) != IntPtr.Zero) return;
-        }
-        if (evt == Native.EVENT_SYSTEM_FOREGROUND)
-        {
-            Restack(); // sofort, z. B. bei Win+D oder Klick auf den Desktop
-            WindowsChanged?.Invoke(); // Taskleiste ohne Verzögerung
-            if (ClassName(hwnd) is "Progman" or "WorkerW")
+            if (idObject != 0 || idChild != 0 || hwnd == IntPtr.Zero) return; // nur ganze Fenster
+            if (evt is Native.EVENT_OBJECT_SHOW or Native.EVENT_OBJECT_HIDE or Native.EVENT_OBJECT_DESTROY)
             {
-                // Explorer zieht Progman/WorkerW bei Win+D oft einen Frame später nach -> kurz danach nochmals sichern
-                _fastRestack ??= new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(35) };
-                _fastRestack.Tick -= OnFastRestack;
-                _fastRestack.Tick += OnFastRestack;
-                _fastRestack.Stop();
-                _fastRestack.Start();
+                // Kindfenster (Controls, Popups, Scrollbars) sofort ignorieren
+                if (GetParent(hwnd) != IntPtr.Zero) return;
             }
+            if (evt == Native.EVENT_SYSTEM_FOREGROUND)
+            {
+                Restack(); // sofort, z. B. bei Win+D oder Klick auf den Desktop
+                WindowsChanged?.Invoke(); // Taskleiste ohne Verzögerung
+                if (ClassName(hwnd) is "Progman" or "WorkerW")
+                {
+                    // Explorer zieht Progman/WorkerW bei Win+D oft einen Frame später nach -> kurz danach nochmals sichern
+                    _fastRestack ??= new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(35) };
+                    _fastRestack.Tick -= OnFastRestack;
+                    _fastRestack.Tick += OnFastRestack;
+                    _fastRestack.Stop();
+                    _fastRestack.Start();
+                }
+            }
+            _debounce?.Stop();
+            _debounce?.Start();
         }
-        _debounce!.Stop();
-        _debounce.Start();
+        catch (Exception ex) { Config.Log(ex); }
     }
 
     static void OnFastRestack(object? sender, EventArgs e)
@@ -350,7 +377,8 @@ internal static class DesktopLayer
         if (activeList.Count == 0) return;
 
         IntPtr after = host == IntPtr.Zero ? Native.HWND_BOTTOM : Native.GetWindow(host, Native.GW_HWNDPREV);
-        while (after != IntPtr.Zero && (mine.Contains(after) || !Native.IsWindowVisible(after) || ClassName(after) is "Progman" or "WorkerW"))
+        int guard = 0;
+        while (after != IntPtr.Zero && guard++ < 2000 && (mine.Contains(after) || !Native.IsWindowVisible(after) || ClassName(after) is "Progman" or "WorkerW"))
             after = Native.GetWindow(after, Native.GW_HWNDPREV);
         if (after != IntPtr.Zero && after != Native.HWND_BOTTOM &&
             (Native.GetWindowLong(after, Native.GWL_EXSTYLE) & 0x8 /* WS_EX_TOPMOST */) != 0)
@@ -382,8 +410,9 @@ internal static class DesktopLayer
         {
             if (w is WidgetWindow ww && ww.IsPinnedTopmost) continue;
             var wh = Native.Handle(w);
+            int guard = 0;
             do h = Native.GetWindow(h, Native.GW_HWNDPREV);
-            while (h != IntPtr.Zero && !Native.IsWindowVisible(h) && h != wh);
+            while (h != IntPtr.Zero && !Native.IsWindowVisible(h) && h != wh && ++guard < 2000);
             if (h != wh) return false;
         }
         return true;
@@ -443,21 +472,67 @@ internal static class DesktopLayer
         _hiddenByUs = _hideIcons;
     }
 
+    static Dictionary<string, bool> _coveredByMonitor = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Prüft pro Bildschirm, ob dieser Zielbereich komplett von einem maximierten/Vollbild-Fenster verdeckt ist.</summary>
+    public static bool IsBoundsCovered(System.Drawing.Rectangle bounds)
+    {
+        if (_coveredByMonitor.Count == 0) return Covered;
+        var screens = WF.Screen.AllScreens;
+        if (screens.Length == 0) return Covered;
+
+        bool matchedAny = false;
+        foreach (var sc in screens)
+        {
+            if (!sc.Bounds.IntersectsWith(bounds)) continue;
+            matchedAny = true;
+            if (!_coveredByMonitor.TryGetValue(sc.DeviceName, out bool isCov) || !isCov)
+                return false;
+        }
+        return matchedAny ? true : Covered;
+    }
+
+    public static bool IsMonitorCovered(string? monitorId)
+    {
+        var mon = MonitorHelper.ResolveMonitor(monitorId);
+        return _coveredByMonitor.TryGetValue(mon.DeviceName, out bool cov) ? cov : Covered;
+    }
+
     static void UpdateCovered()
     {
         if (_hideIcons) EnsureIconState(); // z. B. nach einem Explorer-Neustart wieder ausblenden
-        bool c = ComputeCovered();
-        if (c == Covered) return;
-        Covered = c;
-        CoveredChanged?.Invoke(c);
+        var nextMap = ComputeCoveredByMonitor();
+        var primary = WF.Screen.PrimaryScreen?.DeviceName;
+        bool primaryCovered = primary != null && nextMap.TryGetValue(primary, out var pc) && pc;
+
+        bool anyChanged = primaryCovered != Covered || nextMap.Count != _coveredByMonitor.Count;
+        if (!anyChanged)
+        {
+            foreach (var (k, v) in nextMap)
+            {
+                if (!_coveredByMonitor.TryGetValue(k, out var oldV) || oldV != v)
+                {
+                    anyChanged = true;
+                    break;
+                }
+            }
+        }
+        _coveredByMonitor = nextMap;
+        Covered = primaryCovered;
+        if (anyChanged) CoveredChanged?.Invoke(primaryCovered);
     }
 
-    static bool ComputeCovered()
+    static Dictionary<string, bool> ComputeCoveredByMonitor()
     {
-        var wa = Native.PrimaryWorkingArea();
+        var screens = WF.Screen.AllScreens;
+        var result = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        foreach (var sc in screens) result[sc.DeviceName] = false;
+        if (screens.Length == 0) return result;
+
         var host = DesktopHost();
         uint me = (uint)Environment.ProcessId;
-        bool covered = false;
+        int remaining = screens.Length;
+
         Native.EnumWindows((h, _) =>
         {
             if (h == host) return false; // alles darunter ist sowieso unsichtbar
@@ -467,16 +542,23 @@ internal static class DesktopLayer
             if (Native.DwmGetWindowAttribute(h, 14 /* DWMWA_CLOAKED */, out int cloaked, sizeof(int)) == 0 && cloaked != 0) return true;
             if ((Native.GetWindowLong(h, Native.GWL_EXSTYLE) & Native.WS_EX_TOOLWINDOW) != 0) return true;
             if (!Native.GetWindowRect(h, out var r)) return true;
-            if (r.left <= wa.Left + 8 && r.top <= wa.Top + 8 && r.right >= wa.Right - 8 && r.bottom >= wa.Bottom - 8)
+
+            var cls = ClassName(h);
+            if (cls is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd") return true;
+
+            foreach (var sc in screens)
             {
-                var cls = ClassName(h);
-                if (cls is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd") return true;
-                covered = true;
-                return false;
+                if (result[sc.DeviceName]) continue;
+                var wa = sc.WorkingArea;
+                if (r.left <= wa.Left + 8 && r.top <= wa.Top + 8 && r.right >= wa.Right - 8 && r.bottom >= wa.Bottom - 8)
+                {
+                    result[sc.DeviceName] = true;
+                    remaining--;
+                }
             }
-            return true;
+            return remaining > 0;
         }, IntPtr.Zero);
-        return covered;
+        return result;
     }
 
     /// <summary>Läuft gerade eine App im echten Vollbild (Spiel, Video)?</summary>
@@ -566,8 +648,29 @@ public abstract class WidgetWindow : Window
             if (!ClosingByApp && !App.Exiting) App.Current.WidgetLost(this);
         };
         SizeChanged += (_, _) => { if (Cfg.X == null) MoveToDefault(); };
-        PreviewMouseLeftButtonDown += OnEditDrag;
+        PreviewMouseLeftButtonDown += OnWidgetMouseDown;
+        PreviewMouseMove += OnWidgetMouseMove;
+        PreviewMouseLeftButtonUp += OnWidgetMouseUp;
+        LostMouseCapture += OnWidgetLostCapture;
     }
+
+    /// <summary>True für Desktop-App-Symbole: dürfen jederzeit direkt gezogen werden (wie auf dem normalen Windows-Desktop).</summary>
+    protected virtual bool AllowDirectDrag => false;
+    /// <summary>Ziel-Monitor dieses Widgets (null/leer = Hauptmonitor).</summary>
+    protected virtual string? TargetMonitorId => Cfg.MonitorId;
+    /// <summary>Aktualisiert die Monitor-Zuordnung, nachdem das Widget auf einen anderen Bildschirm gezogen wurde.</summary>
+    protected virtual void OnMonitorAssigned(string deviceName) => Cfg.MonitorId = deviceName;
+    /// <summary>Prüft, ob dieses Widget auf dem Ziel-Bildschirm erlaubt ist.</summary>
+    protected virtual bool CanPlaceOnMonitor(MonitorProfile profile) => profile.AllowsWidgets;
+    /// <summary>Optionales Einrasten nach dem Ziehen (z. B. Desktop-Raster ohne Überlappung).</summary>
+    protected virtual Point SnapDroppedPosition(Point pos) => pos;
+    /// <summary>True direkt nach einem Ziehvorgang, damit ein Klick-Handler die App nicht versehentlich startet.</summary>
+    protected bool WasDragged => _dragMoved;
+
+    bool _dragCandidate;
+    bool _dragMoved;
+    Point _dragStartScreen;
+    double _dragOriginLeft, _dragOriginTop;
 
     readonly Border _editFrame = new()
     {
@@ -701,7 +804,8 @@ public abstract class WidgetWindow : Window
         double w = ActualWidth > 0 ? ActualWidth : Width;
         double h = ActualHeight > 0 ? ActualHeight : Height;
         if (double.IsNaN(w) || w <= 0 || double.IsNaN(h) || h <= 0) return;
-        var p = DefaultPosition(SystemParameters.WorkArea, new Size(w, h));
+        var wa = MonitorHelper.GetWorkAreaDip(TargetMonitorId);
+        var p = DefaultPosition(wa, new Size(w, h));
         Left = Math.Round(p.X);
         Top = Math.Round(p.Y);
     }
@@ -710,22 +814,97 @@ public abstract class WidgetWindow : Window
     {
         bool edit = App.Current.EditMode;
         var a = Theme.Accent;
-        _editFrame.BorderBrush = edit ? new SolidColorBrush(a) : null;
-        _editFrame.Background = edit ? new SolidColorBrush(Color.FromArgb(0x26, a.R, a.G, a.B)) : Brushes.Transparent;
+        _editFrame.BorderBrush = edit ? Theme.Frozen(new SolidColorBrush(a)) : null;
+        _editFrame.Background = edit ? Theme.Frozen(new SolidColorBrush(Color.FromArgb(0x26, a.R, a.G, a.B))) : Brushes.Transparent;
         _editFrame.IsHitTestVisible = _interactive && edit;
         _editFrame.Visibility = edit ? Visibility.Visible : Visibility.Collapsed;
         Cursor = edit ? Cursors.SizeAll : null;
-        _grip.Background = new SolidColorBrush(a);
+        _grip.Background = Theme.Frozen(new SolidColorBrush(a));
         _grip.Visibility = edit ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    void OnEditDrag(object sender, MouseButtonEventArgs e)
+    void OnWidgetMouseDown(object sender, MouseButtonEventArgs e)
     {
-        if (!App.Current.EditMode || _grip.IsMouseOver) return;
-        e.Handled = true;
-        try { DragMove(); } catch { }
+        _dragMoved = false;
+        if (_grip.IsMouseOver) return;
+        if (!App.Current.EditMode && !AllowDirectDrag) return;
+        _dragCandidate = true;
+        _dragStartScreen = PointToScreen(e.GetPosition(this));
+        _dragOriginLeft = Left;
+        _dragOriginTop = Top;
+        if (App.Current.EditMode)
+        {
+            e.Handled = true;
+            CaptureMouse();
+        }
+    }
+
+    void OnWidgetMouseMove(object sender, MouseEventArgs e)
+    {
+        if (!_dragCandidate) return;
+        if (e.LeftButton != MouseButtonState.Pressed)
+        {
+            FinishWidgetDrag(save: _dragMoved);
+            return;
+        }
+        var cur = PointToScreen(e.GetPosition(this));
+        var dpi = VisualTreeHelper.GetDpi(this);
+        double dx = (cur.X - _dragStartScreen.X) / Math.Max(0.5, dpi.DpiScaleX);
+        double dy = (cur.Y - _dragStartScreen.Y) / Math.Max(0.5, dpi.DpiScaleY);
+
+        if (!_dragMoved)
+        {
+            if (Math.Abs(dx) < 6 && Math.Abs(dy) < 6) return;
+            _dragMoved = true;
+            if (!IsMouseCaptured) CaptureMouse();
+            Cursor = Cursors.SizeAll;
+        }
+
+        Left = Math.Round(_dragOriginLeft + dx);
+        Top = Math.Round(_dragOriginTop + dy);
+    }
+
+    void OnWidgetMouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (!_dragCandidate) return;
+        bool dragged = _dragMoved;
+        FinishWidgetDrag(save: dragged);
+        if (dragged || App.Current.EditMode) e.Handled = true;
+    }
+
+    void OnWidgetLostCapture(object sender, MouseEventArgs e)
+    {
+        if (_dragCandidate) FinishWidgetDrag(save: _dragMoved);
+    }
+
+    void FinishWidgetDrag(bool save)
+    {
+        bool dragged = _dragMoved;
+        _dragCandidate = false;
+        if (IsMouseCaptured) ReleaseMouseCapture();
+        Cursor = App.Current.EditMode ? Cursors.SizeAll : null;
+        if (!save || !dragged) return;
+
         var (x, y) = ReadCurrentPosition();
         if (!IsPositionOnScreen(x, y)) return;
+
+        // Prüfen, auf welchem Bildschirm das Widget abgelegt wurde
+        double cx = x + (ActualWidth > 10 ? ActualWidth / 2 : 60);
+        double cy = y + (ActualHeight > 10 ? ActualHeight / 2 : 60);
+        var droppedMon = MonitorHelper.GetMonitorAtDipPoint(cx, cy);
+        var droppedProfile = Config.Current.Monitor(droppedMon.DeviceName, droppedMon.IsPrimary);
+        if (!CanPlaceOnMonitor(droppedProfile))
+        {
+            // Ziel-Bildschirm erlaubt keine Widgets/Apps (z. B. "Nur Hintergrund" oder "Aus") -> zurück zur alten Position
+            Left = Math.Round(_dragOriginLeft);
+            Top = Math.Round(_dragOriginTop);
+            return;
+        }
+
+        OnMonitorAssigned(droppedMon.DeviceName);
+        var snapped = SnapDroppedPosition(new Point(x, y));
+        x = Math.Round(snapped.X);
+        y = Math.Round(snapped.Y);
         Cfg.X = x;
         Cfg.Y = y;
         Left = x;

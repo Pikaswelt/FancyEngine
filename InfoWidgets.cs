@@ -267,19 +267,20 @@ public sealed class SystemWidget : WidgetWindow
         }
 
         var mem = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf<MEMORYSTATUSEX>() };
-        if (GlobalMemoryStatusEx(ref mem))
+        if (GlobalMemoryStatusEx(ref mem) && mem.ullTotalPhys > 0)
         {
             double used = (mem.ullTotalPhys - mem.ullAvailPhys) / 1073741824.0, total = mem.ullTotalPhys / 1073741824.0;
-            Set(_ram, used / total, $"{used:0.0} / {total:0} GB");
+            Set(_ram, Math.Clamp(used / total, 0, 1), $"{used:0.0} / {total:0} GB");
         }
 
         var p = System.Windows.Forms.SystemInformation.PowerStatus;
-        bool hasBattery = p.BatteryChargeStatus != System.Windows.Forms.BatteryChargeStatus.NoSystemBattery && p.BatteryLifePercent <= 1;
+        bool hasBattery = p.BatteryChargeStatus != System.Windows.Forms.BatteryChargeStatus.NoSystemBattery && p.BatteryLifePercent >= 0f && p.BatteryLifePercent <= 1f;
         _bat.Row.Visibility = hasBattery ? Visibility.Visible : Visibility.Collapsed;
         if (hasBattery)
         {
+            float pct = Math.Clamp(p.BatteryLifePercent, 0f, 1f);
             bool charging = p.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Online;
-            Set(_bat, p.BatteryLifePercent, $"{p.BatteryLifePercent * 100:0} %{(charging ? "  ⚡" : "")}");
+            Set(_bat, pct, $"{pct * 100:0} %{(charging ? "  ⚡" : "")}");
         }
     }
 

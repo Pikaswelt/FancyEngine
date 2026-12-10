@@ -26,7 +26,7 @@ public sealed class StripeIntroWindow : Window
     readonly Rectangle _sheen = new() { Width = 140, Opacity = 0, IsHitTestVisible = false };
     readonly TranslateTransform _sheenMove = new();
 
-    bool _finishing;
+    bool _finishing, _closed;
     public event Action? Done;
 
     public StripeIntroWindow()
@@ -165,11 +165,12 @@ public sealed class StripeIntroWindow : Window
 
         PreviewKeyDown += (_, _) => FinishNow();
         PreviewMouseDown += (_, _) => FinishNow();
+        Closed += (_, _) => { _closed = true; FinishNow(); };
     }
 
     public void Play()
     {
-        var scr = WF.Screen.PrimaryScreen!.Bounds;
+        var scr = Native.PrimaryScreenBounds();
         Show();
         Native.PlaceOn(this, scr, topmost: true);
         UpdateLayout();
@@ -255,7 +256,10 @@ public sealed class StripeIntroWindow : Window
     {
         if (_finishing) return;
         _finishing = true;
-        try { Close(); } catch { }
+        if (!_closed)
+        {
+            try { Close(); } catch { }
+        }
         Done?.Invoke();
     }
 }
