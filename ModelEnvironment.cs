@@ -67,7 +67,10 @@ public static partial class SceneWallpaper
 
         foreach (var file in paths.EnumerateArray())
         {
-            if (file.ValueKind != JsonValueKind.String || vfs.TryRead(file.GetString()!) is not byte[] bytes) continue;
+            if (file.ValueKind != JsonValueKind.String) continue;
+            var p = file.GetString()!;
+            var bytes = vfs.TryRead(p) ?? vfs.TryReadAny(BuildAssetPathCandidates(p, "camera", [".json"]));
+            if (bytes == null) continue;
             try
             {
                 using var doc = JsonDocument.Parse(bytes, new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });

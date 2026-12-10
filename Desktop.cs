@@ -257,7 +257,8 @@ internal static class DesktopLayer
 
         var defView = target.DefView;
         var above = new HashSet<IntPtr>();
-        for (var h = Native.GetWindow(defView, Native.GW_HWNDPREV); h != IntPtr.Zero; h = Native.GetWindow(h, Native.GW_HWNDPREV))
+        int guard = 0;
+        for (var h = Native.GetWindow(defView, Native.GW_HWNDPREV); h != IntPtr.Zero && guard++ < 2000; h = Native.GetWindow(h, Native.GW_HWNDPREV))
             above.Add(h);
 
         const uint flags = Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE | Native.SWP_NOOWNERZORDER;
@@ -298,28 +299,32 @@ internal static class DesktopLayer
 
     static void OnEvent(IntPtr hook, uint evt, IntPtr hwnd, int idObject, int idChild, uint thread, uint time)
     {
-        if (idObject != 0 || idChild != 0 || hwnd == IntPtr.Zero) return; // nur ganze Fenster
-        if (evt is Native.EVENT_OBJECT_SHOW or Native.EVENT_OBJECT_HIDE or Native.EVENT_OBJECT_DESTROY)
+        try
         {
-            // Kindfenster (Controls, Popups, Scrollbars) sofort ignorieren
-            if (GetParent(hwnd) != IntPtr.Zero) return;
-        }
-        if (evt == Native.EVENT_SYSTEM_FOREGROUND)
-        {
-            Restack(); // sofort, z. B. bei Win+D oder Klick auf den Desktop
-            WindowsChanged?.Invoke(); // Taskleiste ohne Verzögerung
-            if (ClassName(hwnd) is "Progman" or "WorkerW")
+            if (idObject != 0 || idChild != 0 || hwnd == IntPtr.Zero) return; // nur ganze Fenster
+            if (evt is Native.EVENT_OBJECT_SHOW or Native.EVENT_OBJECT_HIDE or Native.EVENT_OBJECT_DESTROY)
             {
-                // Explorer zieht Progman/WorkerW bei Win+D oft einen Frame später nach -> kurz danach nochmals sichern
-                _fastRestack ??= new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(35) };
-                _fastRestack.Tick -= OnFastRestack;
-                _fastRestack.Tick += OnFastRestack;
-                _fastRestack.Stop();
-                _fastRestack.Start();
+                // Kindfenster (Controls, Popups, Scrollbars) sofort ignorieren
+                if (GetParent(hwnd) != IntPtr.Zero) return;
             }
+            if (evt == Native.EVENT_SYSTEM_FOREGROUND)
+            {
+                Restack(); // sofort, z. B. bei Win+D oder Klick auf den Desktop
+                WindowsChanged?.Invoke(); // Taskleiste ohne Verzögerung
+                if (ClassName(hwnd) is "Progman" or "WorkerW")
+                {
+                    // Explorer zieht Progman/WorkerW bei Win+D oft einen Frame später nach -> kurz danach nochmals sichern
+                    _fastRestack ??= new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(35) };
+                    _fastRestack.Tick -= OnFastRestack;
+                    _fastRestack.Tick += OnFastRestack;
+                    _fastRestack.Stop();
+                    _fastRestack.Start();
+                }
+            }
+            _debounce?.Stop();
+            _debounce?.Start();
         }
-        _debounce!.Stop();
-        _debounce.Start();
+        catch (Exception ex) { Config.Log(ex); }
     }
 
     static void OnFastRestack(object? sender, EventArgs e)
@@ -350,7 +355,8 @@ internal static class DesktopLayer
         if (activeList.Count == 0) return;
 
         IntPtr after = host == IntPtr.Zero ? Native.HWND_BOTTOM : Native.GetWindow(host, Native.GW_HWNDPREV);
-        while (after != IntPtr.Zero && (mine.Contains(after) || !Native.IsWindowVisible(after) || ClassName(after) is "Progman" or "WorkerW"))
+        int guard = 0;
+        while (after != IntPtr.Zero && guard++ < 2000 && (mine.Contains(after) || !Native.IsWindowVisible(after) || ClassName(after) is "Progman" or "WorkerW"))
             after = Native.GetWindow(after, Native.GW_HWNDPREV);
         if (after != IntPtr.Zero && after != Native.HWND_BOTTOM &&
             (Native.GetWindowLong(after, Native.GWL_EXSTYLE) & 0x8 /* WS_EX_TOPMOST */) != 0)
@@ -382,8 +388,9 @@ internal static class DesktopLayer
         {
             if (w is WidgetWindow ww && ww.IsPinnedTopmost) continue;
             var wh = Native.Handle(w);
+            int guard = 0;
             do h = Native.GetWindow(h, Native.GW_HWNDPREV);
-            while (h != IntPtr.Zero && !Native.IsWindowVisible(h) && h != wh);
+            while (h != IntPtr.Zero && !Native.IsWindowVisible(h) && h != wh && ++guard < 2000);
             if (h != wh) return false;
         }
         return true;
@@ -710,12 +717,12 @@ public abstract class WidgetWindow : Window
     {
         bool edit = App.Current.EditMode;
         var a = Theme.Accent;
-        _editFrame.BorderBrush = edit ? new SolidColorBrush(a) : null;
-        _editFrame.Background = edit ? new SolidColorBrush(Color.FromArgb(0x26, a.R, a.G, a.B)) : Brushes.Transparent;
+        _editFrame.BorderBrush = edit ? Theme.Frozen(new SolidColorBrush(a)) : null;
+        _editFrame.Background = edit ? Theme.Frozen(new SolidColorBrush(Color.FromArgb(0x26, a.R, a.G, a.B))) : Brushes.Transparent;
         _editFrame.IsHitTestVisible = _interactive && edit;
         _editFrame.Visibility = edit ? Visibility.Visible : Visibility.Collapsed;
         Cursor = edit ? Cursors.SizeAll : null;
-        _grip.Background = new SolidColorBrush(a);
+        _grip.Background = Theme.Frozen(new SolidColorBrush(a));
         _grip.Visibility = edit ? Visibility.Visible : Visibility.Collapsed;
     }
 

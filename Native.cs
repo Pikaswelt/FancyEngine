@@ -56,7 +56,9 @@ internal static class Native
     public static System.Drawing.Rectangle PrimaryWorkingArea() =>
         System.Windows.Forms.Screen.PrimaryScreen?.WorkingArea ?? new System.Drawing.Rectangle(0, 0, 1920, 1040);
 
-    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int index, IntPtr value);
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] static extern IntPtr SetWindowLongPtr64(IntPtr hWnd, int index, IntPtr value);
+    static IntPtr SetWindowLongPtr(IntPtr hWnd, int index, IntPtr value) =>
+        IntPtr.Size == 8 ? SetWindowLongPtr64(hWnd, index, value) : new IntPtr(SetWindowLong(hWnd, index, value.ToInt32()));
 
     /// <summary>
     /// Löst das unsichtbare WPF-Besitzerfenster (ShowInTaskbar=False). Ein besessenes Fenster klebt immer
@@ -393,8 +395,11 @@ internal static class Native
     public static double SinceBoot() => Environment.TickCount64 / 1000.0;
 
     /// <summary>Millisekunden seit dem Start des Programms (für Messwerte mit FANCYENGINE_TRACE=1).</summary>
-    public static double SinceStart() =>
-        (DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime).TotalMilliseconds;
+    public static double SinceStart()
+    {
+        using var proc = System.Diagnostics.Process.GetCurrentProcess();
+        return (DateTime.Now - proc.StartTime).TotalMilliseconds;
+    }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     struct PROCESSENTRY32W

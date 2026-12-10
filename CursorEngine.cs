@@ -28,7 +28,9 @@ public static class CursorEngine
         ("custom",          "Eigene Datei", "Beliebige .cur-, .ani-, .png- oder .ico-Datei"),
     ];
 
+    static readonly object SyncLock = new();
     static bool _applied;
+    static bool _exitHooked;
     static string? _lastSig;
 
     public static void Apply()
@@ -38,79 +40,102 @@ public static class CursorEngine
         string sig = $"{s.CustomCursorEnabled}|{s.CustomCursorStyle}|{s.CustomCursorPath}|{s.CustomCursorHandPath}|" +
                      $"{s.CustomCursorApplyToHand}|{s.CustomCursorApplyToText}|{s.CustomCursorSize}|{effColor}|{s.CustomCursorHotspot}";
 
-        if (!s.CustomCursorEnabled)
+        lock (SyncLock)
         {
-            if (_applied) Restore();
-            _lastSig = sig;
-            return;
-        }
-
-        if (_applied && sig == _lastSig) return;
-        _lastSig = sig;
-
-        try
-        {
-            // Vor dem Neusetzen sauber auf Windows-Standard zurücksetzen, damit abgewählte Rollen (z. B. Hand/Text) zurückkehren
-            if (_applied) Native.SystemParametersInfoRaw(Native.SPI_SETCURSORS, 0, IntPtr.Zero, 0);
-
-            int size = Math.Clamp(s.CustomCursorSize, 24, 96);
-            string style = (s.CustomCursorStyle ?? "neon-arrow").ToLowerInvariant();
-            SD.Color accent = ToDrawingColor(effColor);
-
-            IntPtr normalCur = CreateCursorForRole(s, style, size, accent, hand: false);
-            if (normalCur == IntPtr.Zero)
+            if (!s.CustomCursorEnabled)
             {
-                if (_applied) Restore();
+                if (_applied) RestoreLocked();
+                _lastSig = sig;
                 return;
+            }
+
+            if (_applied && sig == _lastSig) return;
+
+            if (!_exitHooked)
+            {
+                _exitHooked = true;
+                AppDomain.CurrentDomain.ProcessExit += (_, _) => Shutdown();
             }
 
             try
             {
-                SetRoleCursor(normalCur, Native.OCR_NORMAL);
-
-                if (s.CustomCursorApplyToHand)
+                // Vor dem Neusetzen sauber auf Windows-Standard zurücksetzen, damit abgewählte Rollen (z. B. Hand/Text) zurückkehren
+                if (_applied)
                 {
-                    IntPtr handCur = CreateCursorForRole(s, style, size, accent, hand: true);
-                    if (handCur != IntPtr.Zero)
-                    {
-                        try { SetRoleCursor(handCur, Native.OCR_HAND); }
-                        finally { Native.DestroyCursor(handCur); }
-                    }
-                    else
-                    {
-                        SetRoleCursor(normalCur, Native.OCR_HAND);
-                    }
+                    Native.SystemParametersInfoRaw(Native.SPI_SETCURSORS, 0, IntPtr.Zero, 0);
+                    _applied = false;
                 }
 
-                if (s.CustomCursorApplyToText)
+                int size = Math.Clamp(s.CustomCursorSize, 24, 96);
+                string style = (s.CustomCursorStyle ?? "neon-arrow").ToLowerInvariant();
+                SD.Color accent = ToDrawingColor(effColor);
+
+                IntPtr normalCur = CreateCursorForRole(s, style, size, accent, hand: false);
+                if (normalCur == IntPtr.Zero)
                 {
-                    IntPtr textCur = CreateIBeamCursor(size, accent);
-                    if (textCur != IntPtr.Zero)
-                    {
-                        try { SetRoleCursor(textCur, Native.OCR_IBEAM); }
-                        finally { Native.DestroyCursor(textCur); }
-                    }
+                    RestoreLocked();
+                    return;
                 }
 
-                _applied = true;
+                try
+                {
+                    SetRoleCursor(normalCur, Native.OCR_NORMAL);
+
+                    if (s.CustomCursorApplyToHand)
+                    {
+                        IntPtr handCur = CreateCursorForRole(s, style, size, accent, hand: true);
+                        if (handCur != IntPtr.Zero)
+                        {
+                            try { SetRoleCursor(handCur, Native.OCR_HAND); }
+                            finally { Native.DestroyCursor(handCur); }
+                        }
+                        else
+                        {
+                            SetRoleCursor(normalCur, Native.OCR_HAND);
+                        }
+                    }
+
+                    if (s.CustomCursorApplyToText)
+                    {
+                        IntPtr textCur = CreateIBeamCursor(size, accent);
+                        if (textCur != IntPtr.Zero)
+                        {
+                            try { SetRoleCursor(textCur, Native.OCR_IBEAM); }
+                            finally { Native.DestroyCursor(textCur); }
+                        }
+                    }
+
+                    _applied = true;
+                    _lastSig = sig;
+                }
+                finally
+                {
+                    Native.DestroyCursor(normalCur);
+                }
             }
-            finally
+            catch (Exception ex)
             {
-                Native.DestroyCursor(normalCur);
+                _applied = false;
+                _lastSig = null;
+                Config.Log(ex);
             }
-        }
-        catch (Exception ex)
-        {
-            Config.Log(ex);
         }
     }
 
     public static void Shutdown()
     {
-        if (_applied) Restore();
+        lock (SyncLock)
+        {
+            if (_applied) RestoreLocked();
+        }
     }
 
     public static void Restore()
+    {
+        lock (SyncLock) RestoreLocked();
+    }
+
+    static void RestoreLocked()
     {
         try
         {
@@ -309,9 +334,20 @@ public static class CursorEngine
             return IntPtr.Zero;
         }
 
-        // Leere 1-bpp-Maske (komplett 0), damit Windows ausschließlich den 32-bit Alpha-Kanal nutzt
+        // 1-bpp AND-Maske: 1 für volltransparente Pixel (Alpha == 0), 0 für sichtbare -> schützt auch Legacy/RDP-Pfade vor schwarzen Rändern
         int maskStride = ((width + 15) / 16) * 2;
         var maskBytes = new byte[maskStride * height];
+        for (int y = 0; y < height; y++)
+        {
+            int rowOff = y * width * 4;
+            int maskRow = y * maskStride;
+            for (int x = 0; x < width; x++)
+            {
+                int pxIdx = rowOff + x * 4 + 3;
+                if (pxIdx < pixels.Length && pixels[pxIdx] == 0)
+                    maskBytes[maskRow + (x >> 3)] |= (byte)(0x80 >> (x & 7));
+            }
+        }
         var maskPin = GCHandle.Alloc(maskBytes, GCHandleType.Pinned);
         IntPtr hMask = IntPtr.Zero;
         try

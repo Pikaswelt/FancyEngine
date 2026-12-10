@@ -79,7 +79,7 @@ public static class AutoUpdater
                 return NormalizeVersion(v);
         }
         catch { }
-        return new Version(0, 6, 14, 0);
+        return new Version(0, 6, 15, 0);
     }
 
     static Version NormalizeVersion(Version v) =>
@@ -244,12 +244,18 @@ public static class AutoUpdater
                 return (false, msg);
             }
 
-            var workDir = Path.Combine(Path.GetTempPath(), "FancyEngine-Update");
-            try { if (Directory.Exists(workDir)) Directory.Delete(workDir, true); } catch { }
+            var workDir = Path.Combine(Path.GetTempPath(), $"FancyEngine-Update-{Guid.NewGuid():N}"[..28]);
             Directory.CreateDirectory(workDir);
 
             var zipPath = Path.Combine(workDir, "update.zip");
             var stageDir = Path.Combine(workDir, "stage");
+
+            if (!IsAllowedUpdateUrl(zipUrl))
+            {
+                var msg = "Update-URL abgelehnt (nur HTTPS von GitHub erlaubt).";
+                NotifyStatus(msg, isError: true);
+                return (false, msg);
+            }
 
             NotifyStatus($"⬇ Lade Update {remoteLabel} herunter …");
             HttpResponseMessage dlResp = await DownloadWithRetryAsync(zipUrl);
@@ -257,7 +263,7 @@ public static class AutoUpdater
             {
                 // Fallback: exakte ZIP-Asset-URL per Release-Tag-API auflösen (falls Dateiname abweicht)
                 var apiAssetUrl = await TryResolveZipAssetFromApiAsync(tag);
-                if (!string.IsNullOrWhiteSpace(apiAssetUrl) && !string.Equals(apiAssetUrl, zipUrl, StringComparison.OrdinalIgnoreCase))
+                if (!string.IsNullOrWhiteSpace(apiAssetUrl) && IsAllowedUpdateUrl(apiAssetUrl) && !string.Equals(apiAssetUrl, zipUrl, StringComparison.OrdinalIgnoreCase))
                 {
                     dlResp.Dispose();
                     zipUrl = apiAssetUrl;
@@ -301,7 +307,7 @@ public static class AutoUpdater
             }
 
             NotifyStatus($"Entpacke Update {remoteLabel} …");
-            ZipFile.ExtractToDirectory(zipPath, stageDir, overwriteFiles: true);
+            ExtractZipSafely(zipPath, stageDir);
 
             // Falls das ZIP einen Unterordner enthält, automatisch den Ordner mit FancyEngine.exe finden
             var payloadDir = stageDir;
@@ -338,11 +344,11 @@ public static class AutoUpdater
                 for /L %%i in (1,1,45) do (
                   tasklist /FI "PID eq %PID%" 2>NUL | find /I "%PID%" >NUL
                   if errorlevel 1 goto :apply
-                  timeout /t 1 /nobreak >NUL
+                  ping -n 2 127.0.0.1 >NUL
                 )
                 taskkill /F /PID %PID% >NUL 2>&1
                 :apply
-                timeout /t 1 /nobreak >NUL
+                ping -n 2 127.0.0.1 >NUL
                 if exist "%DST%\StarterWallpapers" rmdir /S /Q "%DST%\StarterWallpapers" >NUL 2>&1
                 robocopy "%SRC%" "%DST%" /E /IS /IT /R:15 /W:1 /NFL /NDL /NJH /NJS /NC /NS >> "%LOG%" 2>&1
                 if errorlevel 8 (
@@ -351,7 +357,7 @@ public static class AutoUpdater
                 )
                 echo [%date% %time%] Starte neue FancyEngine.exe >> "%LOG%"
                 start "" "{targetExe}" --no-boot
-                timeout /t 3 /nobreak >NUL
+                ping -n 4 127.0.0.1 >NUL
                 rmdir /S /Q "{workDir}" >NUL 2>&1
                 """;
             await File.WriteAllTextAsync(batPath, script, new UTF8Encoding(false));
@@ -503,6 +509,43 @@ public static class AutoUpdater
         return (true, $"v{CurrentVersionText}", CurrentVersion, null, null);
     }
 
+    static bool IsAllowedUpdateUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url, UriKind.Absolute, out var uri))
+            return false;
+        if (!uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase))
+            return false;
+        return uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase)
+               || uri.Host.EndsWith(".githubusercontent.com", StringComparison.OrdinalIgnoreCase);
+    }
+
+    static void ExtractZipSafely(string zipPath, string destDir)
+    {
+        const long maxExtractedBytes = 512L * 1024 * 1024;
+        Directory.CreateDirectory(destDir);
+        string fullRoot = Path.GetFullPath(destDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                          + Path.DirectorySeparatorChar;
+        long totalExtracted = 0;
+
+        using var archive = ZipFile.OpenRead(zipPath);
+        foreach (var entry in archive.Entries)
+        {
+            string dest = Path.GetFullPath(Path.Combine(destDir, entry.FullName));
+            if (!dest.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException($"Unsicherer ZIP-Pfad abgelehnt: {entry.FullName}");
+            if (string.IsNullOrEmpty(entry.Name))
+            {
+                Directory.CreateDirectory(dest);
+                continue;
+            }
+            totalExtracted += Math.Max(0, entry.Length);
+            if (totalExtracted > maxExtractedBytes)
+                throw new InvalidDataException("Update-Paket überschreitet das Größenlimit.");
+            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+            entry.ExtractToFile(dest, overwrite: true);
+        }
+    }
+
     static string BuildDefaultZipUrl(string tag) =>
         $"https://github.com/{RepoSlug}/releases/download/{Uri.EscapeDataString(tag)}/{DefaultZipAsset}";
 
@@ -625,7 +668,7 @@ public static class AutoUpdater
         {
             var name = a.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
             var dl = a.TryGetProperty("browser_download_url", out var u) ? u.GetString() : null;
-            if (string.IsNullOrWhiteSpace(dl) || !name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) continue;
+            if (string.IsNullOrWhiteSpace(dl) || !IsAllowedUpdateUrl(dl) || !name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) continue;
             if (name.Equals(DefaultZipAsset, StringComparison.OrdinalIgnoreCase)) return dl;
             fallbackZip ??= dl;
         }
@@ -686,9 +729,9 @@ sealed class UpdatePromptWindow : Window
                 try { DragMove(); } catch { }
         };
 
-        var remoteVer = AutoUpdater.LatestFoundVersion != null
-            ? $"v{AutoUpdater.LatestFoundTag?.TrimStart('v', 'V')}"
-            : "Neu";
+        var remoteVer = AutoUpdater.LatestFoundVersion != null && !string.IsNullOrWhiteSpace(AutoUpdater.LatestFoundTag)
+            ? $"v{AutoUpdater.LatestFoundTag.TrimStart('v', 'V')}"
+            : (AutoUpdater.LatestFoundVersion != null ? $"v{AutoUpdater.LatestFoundVersion}" : "Neu");
 
         var badge = new Border
         {

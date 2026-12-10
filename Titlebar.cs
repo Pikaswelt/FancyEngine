@@ -48,7 +48,7 @@ public static class TitlebarEngine
         if (_proc == null)
         {
             _proc = OnEvent;
-            const uint flags = Native.WINEVENT_OUTOFCONTEXT;
+            const uint flags = Native.WINEVENT_OUTOFCONTEXT | Native.WINEVENT_SKIPOWNPROCESS;
             Hooks.Add(Native.SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, IntPtr.Zero, _proc, 0, 0, flags));
             Hooks.Add(Native.SetWinEventHook(Native.EVENT_SYSTEM_FOREGROUND, Native.EVENT_SYSTEM_FOREGROUND, IntPtr.Zero, _proc, 0, 0, flags));
         }
@@ -77,14 +77,18 @@ public static class TitlebarEngine
 
     static void OnEvent(IntPtr hook, uint evt, IntPtr hwnd, int idObject, int idChild, uint thread, uint time)
     {
-        if (!_on || idObject != 0 || hwnd == IntPtr.Zero) return;
-        if (evt == Native.EVENT_SYSTEM_FOREGROUND)
+        try
         {
-            var old = _active;
-            _active = hwnd;
-            if (old != IntPtr.Zero && old != hwnd) Style(old);
+            if (!_on || idObject != 0 || hwnd == IntPtr.Zero) return;
+            if (evt == Native.EVENT_SYSTEM_FOREGROUND)
+            {
+                var old = _active;
+                _active = hwnd;
+                if (old != IntPtr.Zero && old != hwnd) Style(old);
+            }
+            Style(hwnd);
         }
-        Style(hwnd);
+        catch (Exception ex) { Config.Log(ex); }
     }
 
     static void Style(IntPtr h)

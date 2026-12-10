@@ -53,8 +53,24 @@ public sealed class DiscordWidget : WidgetWindow
 
     bool _ready;
     bool _initializing;
+    bool _closed;
     bool _isTopmost;
     string _currentUrl = "https://discord.com/channels/@me";
+
+    static bool IsDiscordUrl(string? url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return false;
+        if (!uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)) return false;
+        var host = uri.Host;
+        return host.Equals("discord.com", StringComparison.OrdinalIgnoreCase)
+            || host.EndsWith(".discord.com", StringComparison.OrdinalIgnoreCase)
+            || host.Equals("discordapp.com", StringComparison.OrdinalIgnoreCase)
+            || host.EndsWith(".discordapp.com", StringComparison.OrdinalIgnoreCase);
+    }
+
+    static bool IsDiscordChannelsUrl(string? url) =>
+        IsDiscordUrl(url) && Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
+        uri.AbsolutePath.StartsWith("/channels/", StringComparison.OrdinalIgnoreCase);
 
     public override bool IsPinnedTopmost => _isTopmost;
 
@@ -148,6 +164,7 @@ public sealed class DiscordWidget : WidgetWindow
         Loaded += (_, _) => _ = EnsureInitAsync();
         Closed += (_, _) =>
         {
+            _closed = true;
             try { _web.Dispose(); } catch { }
         };
     }
@@ -190,7 +207,7 @@ public sealed class DiscordWidget : WidgetWindow
 
     async Task EnsureInitAsync()
     {
-        if (_ready || _initializing) return;
+        if (_ready || _initializing || _closed) return;
         _initializing = true;
         ShowLoading("Discord wird verbunden …", "Login, Calls & Nachrichten werden geladen …", showActions: false);
 
@@ -205,7 +222,9 @@ public sealed class DiscordWidget : WidgetWindow
                 "--disable-backgrounding-occluded-windows " +
                 "--disable-features=CalculateNativeWinOcclusion");
             var env = await CoreWebView2Environment.CreateAsync(null, DiscordDataDir, opts);
+            if (_closed) return;
             await _web.EnsureCoreWebView2Async(env);
+            if (_closed) return;
 
             var core = _web.CoreWebView2;
             core.Settings.AreDefaultContextMenusEnabled = true;
@@ -217,8 +236,7 @@ public sealed class DiscordWidget : WidgetWindow
             // Mikrofon, Kamera, Benachrichtigungen & Zwischenablage für Discord-Calls automatisch erlauben!
             core.PermissionRequested += (_, e) =>
             {
-                if (e.Uri.Contains("discord.com", StringComparison.OrdinalIgnoreCase) ||
-                    e.Uri.Contains("discordapp.com", StringComparison.OrdinalIgnoreCase))
+                if (IsDiscordUrl(e.Uri))
                 {
                     if (e.PermissionKind is CoreWebView2PermissionKind.Microphone
                         or CoreWebView2PermissionKind.Camera
@@ -238,7 +256,7 @@ public sealed class DiscordWidget : WidgetWindow
                 if (!string.IsNullOrWhiteSpace(e.Uri) &&
                     (e.Uri.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || e.Uri.StartsWith("http://", StringComparison.OrdinalIgnoreCase)))
                 {
-                    if (e.Uri.Contains("discord.com/channels/", StringComparison.OrdinalIgnoreCase))
+                    if (IsDiscordChannelsUrl(e.Uri))
                         core.Navigate(e.Uri);
                     else
                         Launch.Start(e.Uri);
@@ -248,12 +266,13 @@ public sealed class DiscordWidget : WidgetWindow
             core.SourceChanged += (_, _) =>
             {
                 var u = core.Source;
-                if (!string.IsNullOrWhiteSpace(u) && u.Contains("discord.com", StringComparison.OrdinalIgnoreCase))
+                if (IsDiscordUrl(u))
                     _currentUrl = u;
             };
 
             core.NavigationCompleted += async (_, e) =>
             {
+                if (_closed) return;
                 if (!e.IsSuccess && e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled)
                 {
                     _statusDot.Fill = new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x6B));
@@ -269,9 +288,10 @@ public sealed class DiscordWidget : WidgetWindow
             // Automatische Selbstheilung, falls der Chromium-Prozess unerwartet abstürzt
             core.ProcessFailed += (_, _) =>
             {
-                if (App.Exiting) return;
+                if (App.Exiting || _closed) return;
                 Dispatcher.BeginInvoke(() =>
                 {
+                    if (_closed) return;
                     _statusDot.Fill = new SolidColorBrush(Color.FromRgb(0xFF, 0xB0, 0x20));
                     ShowLoading("Discord wird neu verbunden …", "Prozess wird automatisch wiederhergestellt.", showActions: true);
                     try { core.Reload(); } catch { }
@@ -282,7 +302,7 @@ public sealed class DiscordWidget : WidgetWindow
             var startUrl = string.IsNullOrWhiteSpace(Config.Current.DiscordStartUrl)
                 ? "https://discord.com/channels/@me"
                 : Config.Current.DiscordStartUrl.Trim();
-            if (!startUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            if (!IsDiscordUrl(startUrl))
                 startUrl = "https://discord.com/channels/@me";
             _currentUrl = startUrl;
             core.Navigate(startUrl);
@@ -400,7 +420,7 @@ public sealed class DiscordWidget : WidgetWindow
     async void PinCurrentChannel()
     {
         var url = _currentUrl;
-        if (string.IsNullOrWhiteSpace(url) || !url.Contains("discord.com/channels/", StringComparison.OrdinalIgnoreCase))
+        if (!IsDiscordChannelsUrl(url))
             return;
 
         string title = "Discord Kanal";

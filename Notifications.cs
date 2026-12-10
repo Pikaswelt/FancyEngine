@@ -69,6 +69,12 @@ public static class NotificationCenter
 
     public static void Apply()
     {
+        var d = Application.Current?.Dispatcher;
+        if (d != null && !d.CheckAccess())
+        {
+            d.BeginInvoke(Apply);
+            return;
+        }
         if (Config.Current.NotificationsEnabled) _ = Start();
         else Stop();
     }
@@ -112,6 +118,7 @@ public static class NotificationCenter
         catch (Exception ex)
         {
             Config.Log(ex);
+            RestoreWindowsBanners();
             SetStatus("Auf diesem PC nicht verfügbar");
         }
         finally { _starting = false; }
@@ -119,6 +126,13 @@ public static class NotificationCenter
 
     public static void Stop()
     {
+        var d = Application.Current?.Dispatcher;
+        if (d != null && !d.CheckAccess())
+        {
+            d.BeginInvoke(Stop);
+            RestoreWindowsBanners();
+            return;
+        }
         Timer.Stop();
         ToastHost.CloseAll();
         _primed = false;
@@ -187,7 +201,9 @@ public static class NotificationCenter
 
     static void SuppressAppBanner(string aumid)
     {
-        if (string.IsNullOrWhiteSpace(aumid) || aumid.Contains('\\')) return;
+        if (string.IsNullOrWhiteSpace(aumid) || aumid.Length > 256 ||
+            aumid.IndexOfAny(['\\', '/', '\0']) >= 0 || aumid.Contains(".."))
+            return;
         lock (BannerSync)
         try
         {
@@ -291,12 +307,15 @@ public static class NotificationCenter
         try
         {
             var list = await _listener.GetNotificationsAsync(NotificationKinds.Toast);
+            if (!Timer.IsEnabled) return;
             var ids = new HashSet<uint>();
             foreach (var n in list.OrderBy(n => n.CreationTime))
             {
+                if (!Timer.IsEnabled) return;
                 ids.Add(n.Id);
                 if (!Seen.Add(n.Id)) continue;
                 var item = await Read(n);
+                if (!Timer.IsEnabled) return;
                 if (item == null) continue;
                 if (item.Aumid.Length > 0) SuppressAppBanner(item.Aumid);
                 Items.Insert(0, item);
@@ -355,7 +374,7 @@ public static class NotificationCenter
             var r = n.AppInfo.DisplayInfo.GetLogo(new Windows.Foundation.Size(64, 64));
             using var ws = await r.OpenReadAsync();
             using var s = ws.AsStream();
-            var ms = new MemoryStream();
+            using var ms = new MemoryStream();
             await s.CopyToAsync(ms);
             ms.Position = 0;
             var bmp = new BitmapImage();
@@ -371,7 +390,11 @@ public static class NotificationCenter
             // Klassische Desktop-Apps: Symbol über die Shell
             if (aumid.Length > 0) img = IconLoader.Load(@"shell:AppsFolder\" + aumid, 48);
         }
-        if (aumid.Length > 0) Logos[aumid] = img;
+        if (aumid.Length > 0)
+        {
+            if (Logos.Count >= 256) Logos.Clear();
+            Logos[aumid] = img;
+        }
         return img;
     }
 
@@ -527,6 +550,7 @@ internal sealed class ToastWindow : Window
             StartLife(TimeSpan.FromSeconds(Math.Clamp(Config.Current.NotificationSeconds, 2, 30)));
         };
         _life.Tick += (_, _) => Dismiss();
+        Closed += (_, _) => _life.Stop();
     }
 
     void StartLife(TimeSpan t)

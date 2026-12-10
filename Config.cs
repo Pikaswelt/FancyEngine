@@ -235,6 +235,7 @@ public sealed class ShellSettings
     public List<DesktopApp> DesktopApps { get; set; } = new();
 
     // Animierter Hintergrund
+    public bool WallpaperEnabled { get; set; } = true;
     public string? WallpaperFile { get; set; }
     public bool WallpaperMuted { get; set; } = true;
     public double WallpaperVolume { get; set; } = 0.65;
@@ -265,6 +266,33 @@ public sealed class ShellSettings
     public double RgbGamingSmoothness { get; set; } = 0.25;
     public double RgbGamingSaturation { get; set; } = 1.45;
 
+    // Tastatur-RGB (MonsGeek FUN68 ISO HE + Akko/Royuan Nativ + OpenRGB Zusatz-Ressourcen)
+    public bool KeyboardRgbEnabled { get; set; }
+    /// <summary>perkey, gaming, static, gradient, hw_effect, breathing, rainbow, audio, accent, sync_pc, off</summary>
+    public string KeyboardRgbMode { get; set; } = "gaming";
+    /// <summary>Onboard-Hardware-Effekt-ID für MonsGeek/Akko (1=Constant, 2=Breathing, 3=Neon, 4=Wave, 5=Ripple, ...).</summary>
+    public int KeyboardRgbHwEffect { get; set; } = 4;
+    /// <summary>Regenbogen-/Dazzle-Farbzyklus für Hardware-Effekte (true=Dazzle, false=Eigene Farbe).</summary>
+    public bool KeyboardRgbHwDazzle { get; set; } = true;
+    public string KeyboardRgbColor1 { get; set; } = "#BF5AF2";
+    public string KeyboardRgbColor2 { get; set; } = "#38C6F4";
+    /// <summary>custom, cyberpunk, sakura, ocean, sunset, aurora, fire, rainbow</summary>
+    public string KeyboardRgbGradientPreset { get; set; } = "cyberpunk";
+    public double KeyboardRgbBrightness { get; set; } = 1.0;
+    public double KeyboardRgbSpeed { get; set; } = 1.0;
+    /// <summary>Schaltet beim Starten eines Vollbild-Spiels automatisch auf Live-Gaming-Mode um.</summary>
+    public bool KeyboardRgbGamingAutoSwitch { get; set; } = true;
+    public double KeyboardRgbGamingSmoothness { get; set; } = 0.22;
+    public double KeyboardRgbGamingSaturation { get; set; } = 1.55;
+    /// <summary>Visuelles Tastatur-Layout im Per-Key-Editor: iso_de, iso_uk, ansi</summary>
+    public string KeyboardRgbLayout { get; set; } = "iso_de";
+    /// <summary>Individuelle Tastenfarben im Per-Key-Editor (KeyId → #RRGGBB).</summary>
+    public Dictionary<string, string> KeyboardRgbPerKeyColors { get; set; } = new();
+    /// <summary>Aktive Pinselfarbe im Per-Key-Editor.</summary>
+    public string KeyboardRgbBrushColor { get; set; } = "#00E5FF";
+    /// <summary>Startet die heruntergeladene OpenRGB-Engine bei Bedarf automatisch im Hintergrund.</summary>
+    public bool KeyboardRgbOpenRgbAutoStart { get; set; } = true;
+
     // Musik-Widget
     public bool MediaSpotifyOnly { get; set; } = true;
     public bool MediaHideWhenIdle { get; set; }
@@ -279,6 +307,28 @@ public sealed class ShellSettings
     public bool TaskbarHideOnDesktop { get; set; } = true;
     /// <summary>Taskleiste dauerhaft komplett ausblenden (fährt auch am unteren Rand nicht wieder ein).</summary>
     public bool TaskbarCompletelyHidden { get; set; }
+
+    // Custom Task-Manager (minimalistisches Homescreen-Design, muss erst aktiviert werden)
+    public bool TaskManagerEnabled { get; set; }
+    /// <summary>Fängt Strg+Shift+Esc global ab und öffnet den FancyEngine Task-Manager.</summary>
+    public bool TaskManagerInterceptShortcut { get; set; } = true;
+    /// <summary>Fenster des FancyEngine Task-Managers immer im Vordergrund halten.</summary>
+    public bool TaskManagerAlwaysOnTop { get; set; }
+    /// <summary>Aktualisierungsrate in Millisekunden (500 = Hoch, 1000 = Normal, 2000 = Niedrig).</summary>
+    public int TaskManagerUpdateMs { get; set; } = 1000;
+
+    // KI & MCP-Server (muss erst aktiviert werden; lokal auf 127.0.0.1)
+    public bool McpEnabled { get; set; }
+    /// <summary>Lokaler Loopback-Port für den internen FancyEngine-MCP-Endpunkt.</summary>
+    public int McpPort { get; set; } = 47391;
+    /// <summary>Erlaubt KI-Agenten Desktop-/Fenster-Screenshots zum visuellen Prüfen.</summary>
+    public bool McpAllowScreenshots { get; set; } = true;
+    /// <summary>Erlaubt KI-Agenten Apps zu starten und Fenster auf Monitoren zu verteilen.</summary>
+    public bool McpAllowWindowControl { get; set; } = true;
+    /// <summary>Erlaubt KI-Agenten Glas-Popups, Rückfragen mit Buttons und Formulare anzuzeigen.</summary>
+    public bool McpAllowPopups { get; set; } = true;
+    /// <summary>Erlaubt KI-Agenten Hardware/System (RGB, Tastatur-RGB, Audio, Task-Manager, Presets) zu steuern.</summary>
+    public bool McpAllowSystemActions { get; set; } = true;
 
     // Titelleisten aller Programme
     public bool TitlebarEnabled { get; set; } = true;
@@ -489,52 +539,58 @@ public static class Config
 
     static string FilePath => Path.Combine(Dir, "settings.json");
     static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
+    static readonly object SaveLock = new();
+    static readonly object LogLock = new();
 
     public static ShellSettings Current { get; private set; } = new();
 
     public static void Load()
     {
-        try
+        lock (SaveLock)
         {
-            if (File.Exists(FilePath))
-                Current = JsonSerializer.Deserialize<ShellSettings>(File.ReadAllText(FilePath), Json) ?? new();
-        }
-        catch
-        {
-            // Kaputte Datei sichern statt still zu überschreiben
-            try { File.Copy(FilePath, FilePath + ".broken", true); } catch { }
-            Current = new();
-        }
-        if (Current.Title == "NovaShell") Current.Title = "FancyEngine";
-        // Wenn noch kein App-Hintergrund gesetzt ist (oder auf eine entfernte Datei zeigt), automatisch Standard-Bild 2 nutzen
-        if (Current.AppBackdrop == null || (Current.AppBackdrop.Length > 0 && AppBackdrops.ResolvePath(Current.AppBackdrop) == null))
-            Current.AppBackdrop = AppBackdrops.DefaultFileName;
-        Current.DockItems ??= ShellSettings.DefaultDockItems();
-        Current.Widgets ??= new();
-        Current.DesktopApps ??= new();
-        Current.WallpaperSchedules ??= new();
-        Current.DiscordQuickLinks ??= new();
-        Current.Launcher ??= new();
-        Current.Launcher.QuickPlaces ??= LauncherSettings.DefaultQuickPlaces();
-        // Abwärtskompatibilität: altes WinKeyOpensLauncher mit Launcher.WinKeyMode synchron halten
-        if (Current.WinKeyOpensLauncher && string.Equals(Current.Launcher.WinKeyMode, "off", StringComparison.OrdinalIgnoreCase))
-            Current.Launcher.WinKeyMode = "both";
-        else if (!string.Equals(Current.Launcher.WinKeyMode, "off", StringComparison.OrdinalIgnoreCase))
-            Current.WinKeyOpensLauncher = true;
-        Current.TaskbarStates ??= TaskbarAppearance.Defaults();
-        foreach (var (k, v) in TaskbarAppearance.Defaults())
-            Current.TaskbarStates.TryAdd(k, v);
+            try
+            {
+                if (File.Exists(FilePath))
+                    Current = JsonSerializer.Deserialize<ShellSettings>(File.ReadAllText(FilePath), Json) ?? new();
+            }
+            catch
+            {
+                // Kaputte Datei sichern statt still zu überschreiben
+                try { File.Copy(FilePath, FilePath + ".broken", true); } catch { }
+                Current = new();
+            }
+            if (Current.Title == "NovaShell") Current.Title = "FancyEngine";
+            // Wenn noch kein App-Hintergrund gesetzt ist (oder auf eine entfernte Datei zeigt), automatisch Standard-Bild 2 nutzen
+            if (Current.AppBackdrop == null || (Current.AppBackdrop.Length > 0 && AppBackdrops.ResolvePath(Current.AppBackdrop) == null))
+                Current.AppBackdrop = AppBackdrops.DefaultFileName;
+            Current.DockItems ??= ShellSettings.DefaultDockItems();
+            Current.Widgets ??= new();
+            Current.DesktopApps ??= new();
+            Current.WallpaperSchedules ??= new();
+            Current.DiscordQuickLinks ??= new();
+            Current.KeyboardRgbPerKeyColors ??= new();
+            Current.Launcher ??= new();
+            Current.Launcher.QuickPlaces ??= LauncherSettings.DefaultQuickPlaces();
+            // Abwärtskompatibilität: altes WinKeyOpensLauncher mit Launcher.WinKeyMode synchron halten
+            if (Current.WinKeyOpensLauncher && string.Equals(Current.Launcher.WinKeyMode, "off", StringComparison.OrdinalIgnoreCase))
+                Current.Launcher.WinKeyMode = "both";
+            else if (!string.Equals(Current.Launcher.WinKeyMode, "off", StringComparison.OrdinalIgnoreCase))
+                Current.WinKeyOpensLauncher = true;
+            Current.TaskbarStates ??= TaskbarAppearance.Defaults();
+            foreach (var (k, v) in TaskbarAppearance.Defaults())
+                Current.TaskbarStates.TryAdd(k, v);
 
-        if (Current.Version < CurrentVersion)
-        {
-            // Alte Standard-Dock-Apps durch die echten Taskleisten-Apps ersetzen
-            if (Current.DockItems.Count == 5 && Current.DockItems[1].Path == @"shell:AppsFolder\MSEdge")
-                Current.DockItems = ShellSettings.DefaultDockItems();
-            if (Current.Accent == "#7C5CFF") Current.Accent = "#38C6F4";
-            // 0.3: Einbetten in Explorer bremst den ganzen Desktop aus -> standardmäßig aus
-            if (Current.Version < 3) Current.EmbedInDesktop = false;
-            Current.Version = CurrentVersion;
-            try { Save(); } catch { }
+            if (Current.Version < CurrentVersion)
+            {
+                // Alte Standard-Dock-Apps durch die echten Taskleisten-Apps ersetzen
+                if (Current.DockItems.Count == 5 && Current.DockItems[1].Path == @"shell:AppsFolder\MSEdge")
+                    Current.DockItems = ShellSettings.DefaultDockItems();
+                if (Current.Accent == "#7C5CFF") Current.Accent = "#38C6F4";
+                // 0.3: Einbetten in Explorer bremst den ganzen Desktop aus -> standardmäßig aus
+                if (Current.Version < 3) Current.EmbedInDesktop = false;
+                Current.Version = CurrentVersion;
+                try { Save(); } catch { }
+            }
         }
     }
 
@@ -542,16 +598,22 @@ public static class Config
 
     public static void ResetAll()
     {
-        Current = new ShellSettings { Version = CurrentVersion };
-        Save();
+        lock (SaveLock)
+        {
+            Current = new ShellSettings { Version = CurrentVersion };
+            Save();
+        }
     }
 
     public static void Save()
     {
-        Directory.CreateDirectory(Dir);
-        var tmp = FilePath + ".tmp";
-        File.WriteAllText(tmp, JsonSerializer.Serialize(Current, Json));
-        File.Move(tmp, FilePath, true);
+        lock (SaveLock)
+        {
+            Directory.CreateDirectory(Dir);
+            var tmp = FilePath + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(Current, Json));
+            File.Move(tmp, FilePath, true);
+        }
     }
 
     // ---------- PIN (PBKDF2-Hash, die PIN selbst wird nie gespeichert) ----------
@@ -590,12 +652,18 @@ public static class Config
 
     public static void Log(Exception ex)
     {
-        try
+        lock (LogLock)
         {
-            Directory.CreateDirectory(Dir);
-            File.AppendAllText(Path.Combine(Dir, "error.log"), $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {ex}\n\n");
+            try
+            {
+                Directory.CreateDirectory(Dir);
+                var logPath = Path.Combine(Dir, "error.log");
+                if (File.Exists(logPath) && new FileInfo(logPath).Length > 2 * 1024 * 1024)
+                    File.Move(logPath, logPath + ".old", overwrite: true);
+                File.AppendAllText(logPath, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {ex}\n\n");
+            }
+            catch { }
         }
-        catch { }
     }
 }
 
@@ -633,7 +701,8 @@ public static class Autostart
             RunSchtasks($"/delete /tn \"{TaskName}\" /f");
             return;
         }
-        var exe = Environment.ProcessPath!;
+        var exe = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(exe)) return;
         if (CreateTask(exe)) k.DeleteValue(Name, false);
         else k.SetValue(Name, $"\"{exe}\"");
     }

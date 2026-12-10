@@ -78,7 +78,31 @@ public partial class BootWindow : Window
         };
         PreviewKeyDown += (_, _) => Finish();
         PreviewMouseDown += (_, _) => Finish();
-        Closed += (_, _) => { StopLoop(); StopWipe(); _maxTimer?.Stop(); DropVideo(); };
+        Closing += (_, e) =>
+        {
+            if (!App.Exiting && !Preview.Active)
+            {
+                e.Cancel = true;
+                Finish();
+            }
+        };
+        Closed += (_, _) =>
+        {
+            CompositionTarget.Rendering -= FirstFrame;
+            StopLoop();
+            StopWipe();
+            _openTimer?.Stop();
+            _openTimer = null;
+            _maxTimer?.Stop();
+            DropVideo();
+            if (_playing)
+            {
+                _playing = false;
+                _finishing = false;
+                _waitingReveal = false;
+                Done?.Invoke();
+            }
+        };
 
         PreloadVideo(); // Video schon jetzt öffnen: das ist der teure Teil
     }
@@ -89,7 +113,7 @@ public partial class BootWindow : Window
     public void Prepare()
     {
         if (_prepared) return;
-        var b = WF.Screen.PrimaryScreen!.Bounds;
+        var b = Native.PrimaryScreenBounds();
         // Außerhalb des sichtbaren Bereichs: echtes Fenster, echtes Layout, MediaElement öffnet & dekodiert Frame 0
         Native.PlaceOn(this, new System.Drawing.Rectangle(-32000, -32000, b.Width, b.Height), topmost: false);
         Show();
@@ -116,13 +140,14 @@ public partial class BootWindow : Window
         Reset();
 
         _since.Restart();
+        CompositionTarget.Rendering -= FirstFrame;
         if (Trace) CompositionTarget.Rendering += FirstFrame;
         Start();
     }
 
     void RevealOnScreen()
     {
-        var b = WF.Screen.PrimaryScreen!.Bounds;
+        var b = Native.PrimaryScreenBounds();
         Native.PlaceOn(this, b, topmost: true);
         if (!IsVisible) Show();
         UpdateLayout();
@@ -133,7 +158,7 @@ public partial class BootWindow : Window
     void RevealVideoNow()
     {
         if (!string.IsNullOrWhiteSpace(_videoPath))
-            ContentHost.Background = WallpaperPoster.Brush(_videoPath);
+            ContentHost.Background = WallpaperPoster.Brush(_videoPath, applyToDesktop: false);
         Video.Position = TimeSpan.Zero;
         Video.IsMuted = false;
         Video.Play();
@@ -149,7 +174,7 @@ public partial class BootWindow : Window
                 ShowOverlay();
                 StartMaxTimer();
                 if (!string.IsNullOrWhiteSpace(_videoPath))
-                    WallpaperPoster.CaptureLater(Video, _videoPath);
+                    WallpaperPoster.CaptureLater(Video, _videoPath, applyToDesktop: false);
             });
         }, DispatcherPriority.Render);
     }
@@ -384,7 +409,7 @@ public partial class BootWindow : Window
         }
 
         // Noch nicht dekodiert -> außerhalb des Bildschirms öffnen & stumm anspielen, damit MediaOpened sofort triggert
-        var b = WF.Screen.PrimaryScreen!.Bounds;
+        var b = Native.PrimaryScreenBounds();
         Native.PlaceOn(this, new System.Drawing.Rectangle(-32000, -32000, b.Width, b.Height), topmost: false);
         if (!IsVisible) Show();
         UpdateLayout();
@@ -393,8 +418,22 @@ public partial class BootWindow : Window
         _videoReady = false;
         _videoPath = path;
         Video.IsMuted = true;
-        Video.Source = new Uri(path);
-        Video.Play();
+        try
+        {
+            Video.Source = new Uri(Path.GetFullPath(path), UriKind.Absolute);
+            Video.Play();
+        }
+        catch (Exception ex)
+        {
+            Config.Log(ex);
+            _waitingReveal = false;
+            DropVideo();
+            ContentHost.Background = Brushes.Black;
+            RevealOnScreen();
+            PlayIntro();
+            StartMaxTimer();
+            return;
+        }
 
         // Sicherheits-Fallback: falls das Video beschädigt ist und nach 5 s nicht öffnet -> eingebaute Animation
         _openTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
@@ -542,7 +581,7 @@ public partial class BootWindow : Window
             Video.Pause();
             Video.IsMuted = true;
             Video.Position = TimeSpan.Zero;
-            var b = WF.Screen.PrimaryScreen!.Bounds;
+            var b = Native.PrimaryScreenBounds();
             Native.PlaceOn(this, new System.Drawing.Rectangle(-32000, -32000, b.Width, b.Height), topmost: false);
             Hide();
             _playing = false;
@@ -589,6 +628,7 @@ public partial class BootWindow : Window
     /// <summary>Alles auf den Startzustand: das Fenster wird ja wiederverwendet.</summary>
     void Reset()
     {
+        CompositionTarget.Rendering -= FirstFrame;
         Root.BeginAnimation(OpacityProperty, null);
         Root.Opacity = 1;
         Clear(Wave, OpacityProperty); Wave.Opacity = 0;
@@ -620,12 +660,21 @@ public partial class BootWindow : Window
         var path = Config.Current.BootVideoPath;
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
         if (string.Equals(_videoPath, path, StringComparison.OrdinalIgnoreCase) && Video.Source != null && _videoReady) return;
-        _videoReady = false;
-        _videoPath = path;
-        Video.Visibility = Visibility.Visible;
-        Video.IsMuted = true;
-        Video.Source = new Uri(path);
-        if (forceDecode) Video.Play(); // zwingt Media Foundation, Frame 0 sofort vorab zu dekodieren -> bei MediaOpened pausiert
+        try
+        {
+            var full = Path.GetFullPath(path);
+            _videoReady = false;
+            _videoPath = path;
+            Video.Visibility = Visibility.Visible;
+            Video.IsMuted = true;
+            Video.Source = new Uri(full, UriKind.Absolute);
+            if (forceDecode) Video.Play(); // zwingt Media Foundation, Frame 0 sofort vorab zu dekodieren -> bei MediaOpened pausiert
+        }
+        catch (Exception ex)
+        {
+            Config.Log(ex);
+            DropVideo();
+        }
     }
 
     void DropVideo()

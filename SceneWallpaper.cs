@@ -109,6 +109,8 @@ public static partial class SceneWallpaper
         };
         var manifestPath = Path.Combine(targetDir, ManifestFileName);
         await File.WriteAllTextAsync(manifestPath, JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }), ct);
+        using (ParityLog.BeginImportScope(targetDir, title, "web", sourceFolderOrHtml, sourceId))
+            ParityLog.FinishImportScope(manifestPath, CurrentConverterVersion);
         return manifestPath;
     }
 
@@ -185,6 +187,8 @@ public static partial class SceneWallpaper
         };
         var manifestPath = Path.Combine(targetDir, ManifestFileName);
         await File.WriteAllTextAsync(manifestPath, JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }), ct);
+        using (ParityLog.BeginImportScope(targetDir, title, "video", Path.GetDirectoryName(sourceMediaFile), sourceId))
+            ParityLog.FinishImportScope(manifestPath, CurrentConverterVersion);
         return manifestPath;
     }
 
@@ -205,8 +209,14 @@ public static partial class SceneWallpaper
         string exeFull = "";
         if (!string.IsNullOrWhiteSpace(exeRelative))
         {
-            var cand = Path.Combine(sourceFolder, exeRelative.Replace('/', '\\').TrimStart('\\'));
-            if (File.Exists(cand)) exeFull = cand;
+            var cleanedExe = exeRelative.Replace('/', '\\').TrimStart('\\');
+            if (!Path.IsPathRooted(cleanedExe))
+            {
+                var srcBase = Path.GetFullPath(sourceFolder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                var cand = Path.GetFullPath(Path.Combine(sourceFolder, cleanedExe));
+                if (cand.StartsWith(srcBase, StringComparison.OrdinalIgnoreCase) && File.Exists(cand))
+                    exeFull = cand;
+            }
         }
         if (string.IsNullOrEmpty(exeFull))
             exeFull = Directory.EnumerateFiles(sourceFolder, "*.exe", SearchOption.AllDirectories).FirstOrDefault() ?? "";
@@ -247,6 +257,8 @@ public static partial class SceneWallpaper
         };
         var manifestPath = Path.Combine(targetDir, ManifestFileName);
         await File.WriteAllTextAsync(manifestPath, JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }), ct);
+        using (ParityLog.BeginImportScope(targetDir, title, "application", sourceFolder, sourceId))
+            ParityLog.FinishImportScope(manifestPath, CurrentConverterVersion);
         return manifestPath;
     }
 
@@ -287,6 +299,7 @@ public static partial class SceneWallpaper
         Directory.CreateDirectory(assetsDir);
 
         var sceneData = new SceneRenderData { Title = title };
+        using var parityScope = ParityLog.BeginImportScope(targetDir, title, "scene", sourceFolder, sourceId);
 
         await Task.Run(() =>
         {
@@ -304,12 +317,16 @@ public static partial class SceneWallpaper
                     if (string.IsNullOrWhiteSpace(rawRef)) return null;
                     var candidates = BuildAssetPathCandidates(rawRef, "materials", [".tex", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".webm", ".bmp", ".tga", ".dds"]);
                     string cachePrefix = rg88Mode switch { Rg88Mode.FlowMap => "flow|", Rg88Mode.Mask => "mask|", Rg88Mode.Opaque => "opaque|", _ => "tex|" };
+                    bool anyFoundInVfs = false;
+                    string? foundPath = null;
                     foreach (var cand in candidates)
                     {
                         var cacheKey = cachePrefix + cand;
                         if (decodedCache.TryGetValue(cacheKey, out var hit)) return hit;
                         var bytes = vfs.TryRead(cand);
                         if (bytes == null || bytes.Length < 12) continue;
+                        anyFoundInVfs = true;
+                        foundPath = cand;
 
                         var ext = Path.GetExtension(cand).ToLowerInvariant();
                         DecodedTex? dec = null;
@@ -338,8 +355,17 @@ public static partial class SceneWallpaper
                             dec = TryDecodeTga(bytes, assetsDir, stem, null);
 
                         decodedCache[cacheKey] = dec;
-                        if (dec != null) return dec;
+                        if (dec != null)
+                        {
+                            ParityLog.UpdateImportStats(st => st.TexturesDecoded++);
+                            return dec;
+                        }
                     }
+                    ParityLog.UpdateImportStats(st => st.TexturesFailed++);
+                    if (anyFoundInVfs)
+                        ParityLog.RecordImport("ERROR", "TEXTURE", "TEX_DECODE_FAILED", "Textur im Paket gefunden, aber Decodierung fehlgeschlagen.", sourceRef: foundPath ?? rawRef);
+                    else
+                        ParityLog.RecordImport("ERROR", "TEXTURE", "TEX_NOT_FOUND", "Referenzierte Textur nicht im PKG/Projekt/WE-Assets gefunden.", sourceRef: rawRef);
                     return null;
                 }
 
@@ -352,6 +378,10 @@ public static partial class SceneWallpaper
                 if (sceneBytes != null)
                 {
                     ParseFullSceneJson(sceneBytes, vfs, userProps, assetsDir, ExtractTextureAsset, ref assetCounter, sceneData, ct);
+                }
+                else
+                {
+                    ParityLog.RecordImport("ERROR", "SCENE", "SCENE_JSON_MISSING", "scene.json nicht im PKG oder Projektordner gefunden — Szene kann nicht 1:1 rekonstruiert werden.", sourceRef: pkgRelative ?? "scene.json");
                 }
 
                 // 2) Audio-Fallback: Falls scene.json keine Sounds eingetragen hat, aber im Projekt/PKG Sounddateien liegen
@@ -371,6 +401,7 @@ public static partial class SceneWallpaper
                     }
                     if (fallbackTracks.Count > 0)
                     {
+                        ParityLog.RecordImport("WARN", "AUDIO", "AUDIO_FALLBACK", $"Keine Sound-Gruppen in scene.json — {fallbackTracks.Count} Audiodateien per Fallback im Loop eingebunden.");
                         sceneData.SoundGroups.Add(new SceneSoundGroupSpec
                         {
                             Tracks = fallbackTracks,
@@ -383,6 +414,8 @@ public static partial class SceneWallpaper
                 // 3) Visueller Fallback: Falls scene.json keine Ebenen aufgelöst hat, alle Projekt-Medien direkt extrahieren
                 if (sceneData.Layers.Count == 0 && sceneData.Meshes.Count == 0)
                 {
+                    ParityLog.RecordImport("ERROR", "SCENE", "VISUAL_FALLBACK", "scene.json hat 0 Ebenen und 0 3D-Meshes aufgelöst — roher Medien-Fallback aktiv (nicht 1:1).");
+                    ParityLog.UpdateImportStats(st => st.FallbackMode = "visual_fallback");
                     var fallbackVisuals = new List<(DecodedTex Dec, string Name, long Area)>();
                     foreach (var path in vfs.ProjectPaths)
                     {
@@ -450,6 +483,7 @@ public static partial class SceneWallpaper
             }
             catch (Exception ex)
             {
+                ParityLog.RecordImport("ERROR", "SCENE", "IMPORT_EXCEPTION", "Ausnahme beim Importieren der Szene.", details: ex.ToString());
                 Config.Log(ex);
             }
         }, ct);
@@ -470,6 +504,8 @@ public static partial class SceneWallpaper
 
         if (sceneData.Layers.Count == 0 && sceneData.Meshes.Count == 0)
         {
+            ParityLog.RecordImport("ERROR", "SCENE", "PREVIEW_ONLY_FALLBACK", "Keine visuellen Ebenen/Meshes extrahierbar — zeige nur statisches Preview-Bild/GIF (nicht 1:1).");
+            ParityLog.UpdateImportStats(st => st.FallbackMode = "preview_fallback");
             var fallbackSrc = animGifRel ?? relPreview;
             if (!string.IsNullOrEmpty(fallbackSrc))
             {
@@ -518,6 +554,22 @@ public static partial class SceneWallpaper
         };
         var manifestPath = Path.Combine(targetDir, ManifestFileName);
         await File.WriteAllTextAsync(manifestPath, JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }), ct);
+        ParityLog.UpdateImportStats(st =>
+        {
+            st.LayersCount = sceneData.Layers.Count;
+            st.MeshesCount = sceneData.Meshes.Count;
+            st.ParticlesCount = sceneData.Particles.Count;
+            st.EffectsCount = sceneData.Layers.Sum(l => l.Effects.Count);
+            st.CustomShaderEffectsCount = sceneData.Layers.Sum(l => l.Effects.Count(e => e.CustomPipeline != null));
+            st.BuiltinFallbackEffectsCount = st.EffectsCount - st.CustomShaderEffectsCount;
+            st.TextsCount = sceneData.Texts.Count;
+            st.SoundGroupsCount = sceneData.SoundGroups.Count;
+            st.ScriptsCount = sceneData.Nodes.Sum(n =>
+                (n.OriginScript != null ? 1 : 0) + (n.ScaleScript != null ? 1 : 0) + (n.AngleScript != null ? 1 : 0) +
+                (n.AlphaScript != null ? 1 : 0) + (n.ColorScript != null ? 1 : 0) + (n.VisibleScript != null ? 1 : 0))
+                + sceneData.Texts.Count(t => !string.IsNullOrEmpty(t.TextScript));
+        });
+        ParityLog.FinishImportScope(manifestPath, CurrentConverterVersion);
         try
         {
             var dbg = new
@@ -1118,7 +1170,11 @@ public static partial class SceneWallpaper
                         foreach (var sRef in soundRefs)
                         {
                             var found = vfs.TryReadAnyWithPath(BuildAssetPathCandidates(sRef, "sounds", [".mp3", ".ogg", ".wav", ".flac", ".m4a", ".aac"]));
-                            if (found == null || found.Value.Bytes.Length < 256 || found.Value.Bytes.Length > 60 * 1024 * 1024) continue;
+                            if (found == null || found.Value.Bytes.Length < 256 || found.Value.Bytes.Length > 60 * 1024 * 1024)
+                            {
+                                ParityLog.RecordImport("WARN", "AUDIO", "SOUND_MISSING", "Sound-Datei nicht gefunden oder ungültige Größe.", objName, sRef);
+                                continue;
+                            }
                             var ext = Path.GetExtension(found.Value.Path).ToLowerInvariant();
                             if (string.IsNullOrEmpty(ext)) ext = ".mp3";
                             var fn = $"sound_{++assetCounter}{ext}";
@@ -1151,12 +1207,19 @@ public static partial class SceneWallpaper
                 }
 
                 // 2) Partikel-System (Pfad ODER inline JSON-Objekt, bis zu 96 Emitter)
-                if (obj.TryGetProperty("particle", out var partProp) && data.Particles.Count < 96)
+                if (obj.TryGetProperty("particle", out var partProp))
                 {
+                    if (data.Particles.Count >= 96)
+                    {
+                        ParityLog.RecordImport("WARN", "PARTICLE", "PARTICLE_CAP_EXCEEDED", "Partikel-Emitter übersprungen (Limit von 96 Emittern erreicht).", objName);
+                        continue;
+                    }
                     SceneParticleSpec? pSpec = null;
                     if (partProp.ValueKind == JsonValueKind.Object)
                     {
                         pSpec = ParseParticleJson(partProp, obj, vfs, userProps, extractTex, assetsDir, objId, parentId, myZ, ox, oy, sx, sy, rz, data.OrthoW, data.OrthoH, alpha, tintHex, px, py);
+                        if (pSpec == null)
+                            ParityLog.RecordImport("ERROR", "PARTICLE", "PARTICLE_PARSE_FAILED", "Inline-Partikel-Objekt konnte nicht geparst werden (fehlende Textur oder ungültige Struktur).", objName);
                     }
                     else
                     {
@@ -1170,8 +1233,17 @@ public static partial class SceneWallpaper
                                 {
                                     using var pDoc = JsonDocument.Parse(pBytes, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
                                     pSpec = ParseParticleJson(pDoc.RootElement, obj, vfs, userProps, extractTex, assetsDir, objId, parentId, myZ, ox, oy, sx, sy, rz, data.OrthoW, data.OrthoH, alpha, tintHex, px, py);
+                                    if (pSpec == null)
+                                        ParityLog.RecordImport("ERROR", "PARTICLE", "PARTICLE_PARSE_FAILED", "Partikel-JSON geladen, aber kein gültiger Emitter erzeugt (z. B. Material/Textur fehlt).", objName, particleRef);
                                 }
-                                catch { }
+                                catch (Exception pex)
+                                {
+                                    ParityLog.RecordImport("ERROR", "PARTICLE", "PARTICLE_JSON_ERROR", "Partikel-JSON konnte nicht geparst werden.", objName, particleRef, pex.Message);
+                                }
+                            }
+                            else
+                            {
+                                ParityLog.RecordImport("ERROR", "PARTICLE", "PARTICLE_JSON_MISSING", "Partikel-JSON nicht im PKG/Projekt/WE-Assets gefunden.", objName, particleRef);
                             }
                         }
                     }
@@ -1199,6 +1271,10 @@ public static partial class SceneWallpaper
                     }
                     var fontRef = ReadStringProp(obj, "font", userProps);
                     var fontSpec = ExtractFontAsset(fontRef, vfs, assetsDir, fontCache, ref assetCounter);
+                    if (!string.IsNullOrWhiteSpace(fontRef) && fontSpec == null)
+                        ParityLog.RecordImport("WARN", "FONT", "FONT_MISSING", "Benutzerdefinierte Schriftart nicht gefunden — Systemschrift-Fallback aktiv.", objName, fontRef);
+                    if (obj.TryGetProperty("effects", out var txtEffs) && txtEffs.ValueKind == JsonValueKind.Array && txtEffs.GetArrayLength() > 0)
+                        ParityLog.RecordImport("WARN", "TEXT", "TEXT_EFFECTS_UNSUPPORTED", $"Text-Ebene hat {txtEffs.GetArrayLength()} Effekt(e), die aktuell nicht auf Text-Objekte angewendet werden.", objName);
                     if (fontSpec != null && !data.Fonts.Any(f => f.Family == fontSpec.Family))
                         data.Fonts.Add(fontSpec);
                     bool dropShadow = ReadBoolProp(obj, "dropshadow", userProps, false);
@@ -1260,7 +1336,11 @@ public static partial class SceneWallpaper
                      imageRef.Contains("util/solid", StringComparison.OrdinalIgnoreCase) ||
                      imageRef.Contains("util/effect", StringComparison.OrdinalIgnoreCase) ||
                      imageRef.Contains("composelayer", StringComparison.OrdinalIgnoreCase));
-                if (resolved?.Tex == null && !isSolid) continue;
+                if (resolved?.Tex == null && !isSolid)
+                {
+                    ParityLog.RecordImport("ERROR", "SCENE", "LAYER_DROPPED_NO_TEXTURE", "Bild-/Modell-Ebene übersprungen: Textur konnte nicht aufgelöst oder decodiert werden.", objName, imageRef);
+                    continue;
+                }
 
                 double defaultW = resolved?.Tex?.Width ?? data.OrthoW;
                 double defaultH = resolved?.Tex?.Height ?? data.OrthoH;
@@ -1281,6 +1361,12 @@ public static partial class SceneWallpaper
                 if (!string.IsNullOrWhiteSpace(resolved?.PuppetPath))
                 {
                     puppetSpec = TryParsePuppetMdl(resolved.PuppetPath, obj, vfs, userProps);
+                    if (puppetSpec == null)
+                        ParityLog.RecordImport("ERROR", "PUPPET", "PUPPET_MDL_FAILED", "Puppet-Warp/Skelett (.mdl) konnte nicht geparst werden — Ebene wird flach ohne Puppet-Animation gerendert.", objName, resolved.PuppetPath);
+                }
+                else if (hasPuppet)
+                {
+                    ParityLog.RecordImport("WARN", "PUPPET", "PUPPET_ANIM_NO_MDL", "Ebene hat animationlayers, aber keinen aufgelösten Puppet-.mdl-Pfad.", objName, imageRef);
                 }
 
                 string alignment = (ReadStringProp(obj, "alignment", userProps) ?? "center").ToLowerInvariant();
@@ -1331,6 +1417,7 @@ public static partial class SceneWallpaper
         }
         catch (Exception ex)
         {
+            ParityLog.RecordImport("ERROR", "SCENE", "SCENE_PARSE_EXCEPTION", "Ausnahme beim Parsen von scene.json.", details: ex.ToString());
             Config.Log(ex);
         }
     }
@@ -1384,7 +1471,15 @@ public static partial class SceneWallpaper
             if (string.IsNullOrEmpty(kind))
             {
                 if (customPipeline != null) kind = "custom";
-                else continue;
+                else
+                {
+                    ParityLog.RecordImport("ERROR", "EFFECT", "EFFECT_UNSUPPORTED_SKIPPED", $"Effekt nicht unterstützt und Custom-Shader-Pipeline fehlgeschlagen — Effekt komplett übersprungen.", ReadStringProp(obj, "name", userProps), string.IsNullOrEmpty(fileRaw) ? name : fileRaw);
+                    continue;
+                }
+            }
+            else if (customPipeline == null)
+            {
+                ParityLog.RecordImport("WARN", "EFFECT", "EFFECT_BUILTIN_APPROX", $"Original-WE-Shader für Effekt '{kind}' nicht extrahiert — Built-in-Näherung statt 1:1-Shader aktiv.", ReadStringProp(obj, "name", userProps), string.IsNullOrEmpty(fileRaw) ? name : fileRaw);
             }
 
             var spec = new SceneEffectSpec { Kind = kind, CustomPipeline = customPipeline };
@@ -1789,9 +1884,15 @@ public static partial class SceneWallpaper
             }
 
             if (expectedMask && spec.MaskSrc == null && kind == "opacity" && spec.CustomPipeline == null)
+            {
+                ParityLog.RecordImport("WARN", "EFFECT", "EFFECT_DROPPED_NO_MASK", "Opacity-Effekt übersprungen, weil die Masken-Textur fehlt.", ReadStringProp(obj, "name", userProps), fileRaw);
                 continue;
+            }
             if (kind == "blend" && spec.BlendSrc == null && spec.CustomPipeline == null)
+            {
+                ParityLog.RecordImport("WARN", "EFFECT", "EFFECT_DROPPED_NO_BLEND_TEX", "Blend-Effekt übersprungen, weil die Blend-Textur fehlt.", ReadStringProp(obj, "name", userProps), fileRaw);
                 continue;
+            }
 
             list.Add(spec);
         }
@@ -2031,7 +2132,12 @@ public static partial class SceneWallpaper
             int idxCount = (int)(idxBytes / 2);
             if (idxCount > 65536) return null;
             var idx = new int[idxCount];
-            for (int i = 0; i < idxCount; i++) idx[i] = br.ReadUInt16();
+            for (int i = 0; i < idxCount; i++)
+            {
+                int iv = br.ReadUInt16();
+                if (iv >= vertCount) return null;
+                idx[i] = iv;
+            }
 
             // MDLS (Skelett / Knochen)
             int mdlsVer = ReadMdlVer(br);
@@ -2551,6 +2657,10 @@ public static partial class SceneWallpaper
                         spec.AngVelYMin = wy0; spec.AngVelYMax = wy1;
                         spec.AngVelMin = w0; spec.AngVelMax = w1;
                     }
+                    else if (!string.IsNullOrWhiteSpace(name))
+                    {
+                        ParityLog.RecordImport("WARN", "PARTICLE", "PARTICLE_INIT_UNSUPPORTED", $"Nicht unterstützter Partikel-Initializer '{name}' wird ignoriert.", ReadStringProp(sceneObj, "name", userProps), name);
+                    }
                 }
             }
 
@@ -2682,6 +2792,10 @@ public static partial class SceneWallpaper
                         var (fdx, fdy, _) = ReadVec3Prop(op, "direction", userProps, 0, 1, 0);
                         spec.ForceDirX = fdx; spec.ForceDirY = fdy;
                         spec.ForceMouse = mouseControlPoints.Contains(cpIdx);
+                    }
+                    else if (!string.IsNullOrWhiteSpace(name))
+                    {
+                        ParityLog.RecordImport("WARN", "PARTICLE", "PARTICLE_OP_UNSUPPORTED", $"Nicht unterstützter Partikel-Operator '{name}' wird ignoriert.", ReadStringProp(sceneObj, "name", userProps), name);
                     }
                 }
             }
@@ -3211,7 +3325,10 @@ public static partial class SceneWallpaper
       const sc = Object.assign({ layerObj, inited: false, dead: false }, inst);
       allCompiledScripts.push(sc);
       return sc;
-    } catch { return null; }
+    } catch (e) {
+      if (window.__feReportParity) window.__feReportParity('SCRIPT', 'ERROR', 'SCENESCRIPT_COMPILE_ERROR', 'SceneScript konnte nicht kompiliert werden.', e && e.message ? e.message : String(e), layerObj && layerObj.name ? layerObj.name : null);
+      return null;
+    }
   }
   function runSceneScript(sc, val) {
     if (!sc || sc.dead) return val;
@@ -3219,12 +3336,18 @@ public static partial class SceneWallpaper
       if (!sc.inited) { sc.inited = true; if (sc.init) { const iv = sc.init(val); if (iv !== undefined) val = iv; } }
       if (sc.update) { const uv = sc.update(val); if (uv !== undefined) val = uv; }
       return val;
-    } catch { sc.dead = true; return val; }
+    } catch (e) {
+      sc.dead = true;
+      if (window.__feReportParity) window.__feReportParity('SCRIPT', 'ERROR', 'SCENESCRIPT_RUNTIME_ERROR', 'SceneScript zur Laufzeit abgestürzt (deaktiviert).', e && e.message ? e.message : String(e), sc.layerObj && sc.layerObj.name ? sc.layerObj.name : null);
+      return val;
+    }
   }
   function broadcastScriptEvent(hook, payload) {
     for (const sc of allCompiledScripts) {
       if (sc.dead || !sc[hook]) continue;
-      try { sc[hook](payload); } catch {}
+      try { sc[hook](payload); } catch (e) {
+        if (window.__feReportParity) window.__feReportParity('SCRIPT', 'WARN', 'SCENESCRIPT_HOOK_ERROR', 'SceneScript-Hook "' + hook + '" fehlgeschlagen.', e && e.message ? e.message : String(e), sc.layerObj && sc.layerObj.name ? sc.layerObj.name : null);
+      }
     }
   }
   // Wire live WE property & media events into SceneScript!
@@ -3364,16 +3487,17 @@ public static partial class SceneWallpaper
     const originChanged = vecDiff(lo.origin, n._baseOrigin);
     const scaleChanged = vecDiff(lo.scale, n._baseScale);
     const angChanged = vecDiff(lo.angles, n._baseAngles);
-    const baseOx = originChanged ? (+lo.origin.x || 0) : n.x;
-    const baseOy = originChanged ? (+lo.origin.y || 0) : n.y;
-    const baseOz = originChanged ? (+lo.origin.z || 0) : (n.z || 0);
-    const baseSx = scaleChanged ? (+lo.scale.x || 1) : n.scaleX;
-    const baseSy = scaleChanged ? (+lo.scale.y || 1) : n.scaleY;
-    const baseSz = scaleChanged ? (+lo.scale.z || 1) : (n.scaleZ ?? 1);
-    const baseAx = angChanged ? (+lo.angles.x || 0) : (n.angleX || 0);
-    const baseAy = angChanged ? (+lo.angles.y || 0) : (n.angleY || 0);
-    const baseAng = angChanged ? (+lo.angles.z || 0) : (n.angleRad || 0);
-    const baseAl = lo.alpha !== n._baseAlpha ? Math.max(0, Math.min(1, +lo.alpha || 0)) : n.alpha;
+    const numOr = (v, fb) => { const n = +v; return Number.isFinite(n) ? n : fb; };
+    const baseOx = originChanged ? numOr(lo.origin.x, 0) : n.x;
+    const baseOy = originChanged ? numOr(lo.origin.y, 0) : n.y;
+    const baseOz = originChanged ? numOr(lo.origin.z, 0) : (n.z || 0);
+    const baseSx = scaleChanged ? numOr(lo.scale.x, 1) : n.scaleX;
+    const baseSy = scaleChanged ? numOr(lo.scale.y, 1) : n.scaleY;
+    const baseSz = scaleChanged ? numOr(lo.scale.z, 1) : (n.scaleZ ?? 1);
+    const baseAx = angChanged ? numOr(lo.angles.x, 0) : (n.angleX || 0);
+    const baseAy = angChanged ? numOr(lo.angles.y, 0) : (n.angleY || 0);
+    const baseAng = angChanged ? numOr(lo.angles.z, 0) : (n.angleRad || 0);
+    const baseAl = lo.alpha !== n._baseAlpha ? Math.max(0, Math.min(1, numOr(lo.alpha, 0))) : n.alpha;
     const baseVis = lo.visible !== n._baseVisible ? !!lo.visible : n.visible;
 
     let [lx, ly, lz] = evalTrack(n.originAnim, tSec, baseOx, baseOy, baseOz);
@@ -3382,9 +3506,9 @@ public static partial class SceneWallpaper
     let [la] = evalTrack(n.alphaAnim, tSec, baseAl, 1, 1);
     let lvis = baseVis;
 
-    if (n._originSc) { const r = runSceneScript(n._originSc, new Vec3(lx, ly, lz)); if (r && typeof r === 'object') { lx = +r.x || 0; ly = +r.y || 0; lz = +r.z || 0; } }
-    if (n._scaleSc) { const r = runSceneScript(n._scaleSc, new Vec3(lsx, lsy, lsz)); if (r && typeof r === 'object') { lsx = +r.x || 1; lsy = +r.y || 1; lsz = +r.z || 1; } }
-    if (n._angleSc) { const r = runSceneScript(n._angleSc, new Vec3(lax, lay, lang)); if (r && typeof r === 'object') { lax = +r.x || 0; lay = +r.y || 0; lang = +r.z || 0; } else if (typeof r === 'number') lang = r; }
+    if (n._originSc) { const r = runSceneScript(n._originSc, new Vec3(lx, ly, lz)); if (r && typeof r === 'object') { lx = numOr(r.x, 0); ly = numOr(r.y, 0); lz = numOr(r.z, 0); } }
+    if (n._scaleSc) { const r = runSceneScript(n._scaleSc, new Vec3(lsx, lsy, lsz)); if (r && typeof r === 'object') { lsx = numOr(r.x, 1); lsy = numOr(r.y, 1); lsz = numOr(r.z, 1); } }
+    if (n._angleSc) { const r = runSceneScript(n._angleSc, new Vec3(lax, lay, lang)); if (r && typeof r === 'object') { lax = numOr(r.x, 0); lay = numOr(r.y, 0); lang = numOr(r.z, 0); } else if (typeof r === 'number' && Number.isFinite(r)) lang = r; }
     if (n._alphaSc) { const r = runSceneScript(n._alphaSc, la); if (typeof r === 'number' && isFinite(r)) la = Math.max(0, Math.min(1, r)); }
     if (n._colorSc) { const r = runSceneScript(n._colorSc, lo.color); if (r && typeof r === 'object') lo.color = new Vec3(+r.x || 0, +r.y || 0, +r.z || 0); }
     if (n._visSc) { const r = runSceneScript(n._visSc, lvis); lvis = !!r; }
@@ -3428,7 +3552,10 @@ public static partial class SceneWallpaper
     const w = getWorldTransform(nodeId, tSec);
     return { origin: [w.x, w.y, w.z], scale: [w.sx, w.sy, w.sz], angles: [w.ax, w.ay, w.ang], alpha: w.alpha, vis: w.vis };
   }
-  try { if (scene.meshes && scene.meshes.length) drawModels = renderModels(scene, getNodeTransform3D); } catch (error) { console.warn(error); }
+  try { if (scene.meshes && scene.meshes.length) drawModels = renderModels(scene, getNodeTransform3D); } catch (error) {
+    console.warn(error);
+    if (window.__feReportParity) window.__feReportParity('MODEL_3D', 'ERROR', 'MODEL_INIT_ERROR', '3D-Modell-Renderer konnte nicht initialisiert werden.', error && error.message ? error.message : String(error));
+  }
 
   // ---- 1:1 Wallpaper Engine Puppet (.mdl) Skelett-Animator & Matrix-Mathematik ----
   function mat4Mul(a, b, out) {
@@ -3699,7 +3826,20 @@ public static partial class SceneWallpaper
   }
 
   function initWebGL() {
-    if (!gl) return false;
+    if (!gl) {
+      if (window.__feReportParity) window.__feReportParity('WEBGL', 'ERROR', 'WEBGL2_UNAVAILABLE', 'WebGL2-Kontext nicht verfügbar — Szene fällt auf eingeschränkten 2D-Renderer zurück.');
+      return false;
+    }
+    try {
+      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+      if (window.__feReportEnv) window.__feReportEnv({
+        webgl2: 'true',
+        renderer: dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) : String(gl.getParameter(gl.RENDERER)),
+        vendor: dbg ? String(gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL)) : String(gl.getParameter(gl.VENDOR)),
+        maxTextureSize: String(gl.getParameter(gl.MAX_TEXTURE_SIZE)),
+        viewport: window.innerWidth + 'x' + window.innerHeight + '@' + (window.devicePixelRatio || 1)
+      });
+    } catch {}
     const vsSrc = `#version 300 es
       in vec2 aPos;
       in vec2 aUv;
@@ -4220,7 +4360,9 @@ public static partial class SceneWallpaper
       gl.shaderSource(sh, src);
       gl.compileShader(sh);
       if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
-        console.error('Shader compile error:', gl.getShaderInfoLog(sh));
+        const log = gl.getShaderInfoLog(sh) || '';
+        console.error('Shader compile error:', log);
+        if (window.__feReportParity) window.__feReportParity('SHADER', 'ERROR', 'CORE_SHADER_COMPILE_ERROR', 'Basis-Szenen-Shader konnte nicht kompiliert werden.', log);
         return null;
       }
       return sh;
@@ -4233,7 +4375,9 @@ public static partial class SceneWallpaper
     gl.attachShader(glProg, fs);
     gl.linkProgram(glProg);
     if (!gl.getProgramParameter(glProg, gl.LINK_STATUS)) {
-      console.error('Program link error:', gl.getProgramInfoLog(glProg));
+      const log = gl.getProgramInfoLog(glProg) || '';
+      console.error('Program link error:', log);
+      if (window.__feReportParity) window.__feReportParity('SHADER', 'ERROR', 'CORE_SHADER_LINK_ERROR', 'Basis-Szenen-Shader-Programm konnte nicht gelinkt werden.', log);
       return false;
     }
 
@@ -4372,6 +4516,7 @@ public static partial class SceneWallpaper
       return { spec: cp, passes: compiledPasses, namedFbos: new Map(), scratchFbos: null };
     } catch (e) {
       console.warn('Custom WE effect shader fallback:', cp.name, e.message);
+      if (window.__feReportParity) window.__feReportParity('SHADER', 'ERROR', 'CUSTOM_EFFECT_SHADER_FAILED', 'Original-WE-Effekt-Shader fehlgeschlagen — Fallback auf Built-in-Effekt.', e && e.message ? e.message : String(e), cp && cp.name ? cp.name : null);
       return null;
     }
   }
@@ -5000,6 +5145,7 @@ public static partial class SceneWallpaper
     };
   }
 
+  const tmpUvArr = new Float32Array(8);
   function drawGlGeom(tex, maskTex, flowTex, blendTex, isSolid, centerX, centerY, drawW, drawH, angleRad, tint, alpha, blend, uvInfo, fxPack, t, resW, resH, flipY, puppetRt, baseW, baseH, bloomCfg) {
     setGlBlend(blend);
     gl.useProgram(glProg);
@@ -5021,7 +5167,8 @@ public static partial class SceneWallpaper
       gl.enableVertexAttribArray(aPos);
       gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
       gl.bindBuffer(gl.ARRAY_BUFFER, glUvBuf);
-      gl.bufferSubData(gl.ARRAY_BUFFER, 0, new Float32Array(uvInfo.arr));
+      tmpUvArr.set(uvInfo.arr);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, tmpUvArr);
       gl.enableVertexAttribArray(aUv);
       gl.vertexAttribPointer(aUv, 2, gl.FLOAT, false, 0, 0);
       gl.uniform1i(glUniforms.uIsMesh, 0);
@@ -5202,13 +5349,255 @@ public static partial class SceneWallpaper
 
   let lastTs = performance.now();
   const unitUvFull = { arr: [0, 0, 1, 0, 0, 1, 1, 1], min: [0, 0], size: [1, 1] };
+  function updateAndDrawParticleEmitter(em, isChildEvent, t, dt, ow, oh, offX, offY, coverScale, pAmt, curTargetFbo, curTargetW, curTargetH, curFlipY, parentPw) {
+    const p = em.spec;
+    const hasOwnNode = p.id != null && nodeMap.has(p.id);
+    const pw = hasOwnNode
+      ? getWorldTransform(p.id, t)
+      : (parentPw || (p.parentId != null ? getWorldTransform(p.parentId, t) : { x: p.x, y: p.y, sx: 1, sy: 1, ang: 0, alpha: 1, vis: true }));
+    if (!pw.vis || pw.alpha <= 0.005) return;
+    const parAlpha = p.parentId != null ? getWorldTransform(p.parentId, t).alpha : 1;
+    const effLayerAlpha = hasOwnNode ? pw.alpha : (parentPw ? parentPw.alpha : (p.layerAlpha ?? 1) * parAlpha);
+    const baseX = (hasOwnNode || parentPw) ? pw.x : (p.parentId != null ? pw.x + p.x : p.x);
+    const baseY = (hasOwnNode || parentPw) ? pw.y : (p.parentId != null ? pw.y + p.y : p.y);
+    const speedMul = p.speedMult ?? 1;
+    const pCa = Math.cos(pw.ang || 0), pSa = Math.sin(pw.ang || 0);
+    const psx = Math.abs(pw.sx ?? 1) > 1e-4 ? (pw.sx ?? 1) : 1;
+    const psy = Math.abs(pw.sy ?? 1) > 1e-4 ? (pw.sy ?? 1) : 1;
+    const pScale = ((Math.abs(psx) + Math.abs(psy)) * 0.5) || 1;
+    const gxW = (p.gravityX ?? 0) * speedMul;
+    const gyW = (p.gravityY ?? 0) * speedMul;
+    const gx = (gxW * pCa + gyW * pSa) / psx;
+    const gy = (-gxW * pSa + gyW * pCa) / psy;
+    const mouseWorldX = mouseNx * ow - baseX;
+    const mouseWorldY = (1 - mouseNy) * oh - baseY;
+
+    // Rate-gesteuertes Nachspawnen bis maxCount (+ Audio-Emission & Maus-ControlPoint!)
+    if (!isChildEvent && em.rate > 0 && em.dots.length < em.maxCount) {
+      const audioMul = (p.audioEmitMult ?? 0) > 0 ? (0.15 + Math.pow(audioBass, p.audioEmitMult) * 4.0) : 1.0;
+      em.spawnAcc += em.rate * audioMul * dt;
+      while (em.spawnAcc >= 1 && em.dots.length < em.maxCount) {
+        em.spawnAcc -= 1;
+        const dot = p.emitFollowMouse ? em.spawnDot(false, mouseWorldX, mouseWorldY) : em.spawnDot(false);
+        em.dots.push(dot);
+        for (const ce of (em.childEmitters || [])) {
+          if (ce.type === 'eventspawn' && Math.random() <= ce.probability && ce.emitter.dots.length < ce.emitter.maxCount)
+            ce.emitter.dots.push(ce.emitter.spawnDot(false, dot.x, dot.y));
+        }
+      }
+    }
+
+    if (useGl) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, curTargetFbo);
+      gl.viewport(0, 0, curTargetW, curTargetH);
+    }
+
+    const ropePts = p.ropeMode ? [] : null;
+    for (let i = em.dots.length - 1; i >= 0; i--) {
+      const d = em.dots[i];
+      d.age += dt;
+      if (d.age >= d.life) {
+        for (const ce of (em.childEmitters || [])) {
+          if (ce.type === 'eventdeath' && Math.random() <= ce.probability) {
+            for (let k = 0; k < Math.min(8, Math.max(1, ce.emitter.spec.instantaneous || 3)); k++)
+              if (ce.emitter.dots.length < ce.emitter.maxCount) ce.emitter.dots.push(ce.emitter.spawnDot(false, d.x, d.y));
+          }
+        }
+        if (isChildEvent || em.rate > 0) em.dots.splice(i, 1);
+        else em.dots[i] = p.emitFollowMouse ? em.spawnDot(false, mouseWorldX, mouseWorldY) : em.spawnDot(false);
+        continue;
+      }
+      const dragMul = (p.drag ?? 0) > 0 ? Math.exp(-p.drag * dt) : 1;
+      d.vx = (d.vx + gx * dt) * dragMul;
+      d.vy = (d.vy + gy * dt) * dragMul;
+      if ((p.turbScale ?? 0) > 0) {
+        d.vx += Math.sin(t * (p.turbSpeed ?? 1.5) + d.ph + d.y * 0.01) * p.turbScale * dt;
+        d.vy += Math.cos(t * (p.turbSpeed ?? 1.5) * 0.8 + d.ph + d.x * 0.01) * p.turbScale * dt;
+      }
+      if ((p.oscPosScale ?? 0) > 0) {
+        d.vx += Math.sin(t * (p.oscPosFreq ?? 1.5) + d.ph) * p.oscPosScale * dt;
+        d.vy += Math.cos(t * (p.oscPosFreq ?? 1.5) + d.ph) * p.oscPosScale * dt;
+      }
+      if (Math.abs(p.vortexSpeed ?? 0) > 0.1) {
+        const vdx = d.x - (p.vortexOffX ?? 0), vdy = d.y - (p.vortexOffY ?? 0);
+        const vd = Math.hypot(vdx, vdy) || 1;
+        if (vd < (p.vortexDistOuter ?? 500)) {
+          const vf = 1 - Math.max(0, (vd - (p.vortexDistInner ?? 0)) / Math.max(1, (p.vortexDistOuter ?? 500) - (p.vortexDistInner ?? 0)));
+          d.vx += (-vdy / vd) * p.vortexSpeed * vf * dt;
+          d.vy += (vdx / vd) * p.vortexSpeed * vf * dt;
+        }
+      }
+      if (Math.abs(p.attractStrength ?? 0) > 0.1) {
+        const txA = p.attractMouse ? mouseWorldX : 0;
+        const tyA = p.attractMouse ? mouseWorldY : 0;
+        const adx = txA - d.x, ady = tyA - d.y;
+        const ad = Math.hypot(adx, ady) || 1;
+        if (ad < (p.attractThreshold ?? 400)) {
+          const af = 1 - ad / (p.attractThreshold ?? 400);
+          d.vx += (adx / ad) * p.attractStrength * af * dt;
+          d.vy += (ady / ad) * p.attractStrength * af * dt;
+        }
+      }
+      if (Math.abs(p.forceStrength ?? 0) > 0.1) {
+        if (p.forceMouse) {
+          const fdx = d.x - mouseWorldX, fdy = d.y - mouseWorldY, fd = Math.hypot(fdx, fdy) || 1;
+          if (fd < 380) { d.vx += (fdx / fd) * p.forceStrength * (1 - fd / 380) * dt; d.vy += (fdy / fd) * p.forceStrength * (1 - fd / 380) * dt; }
+        } else {
+          d.vx += (p.forceDirX ?? 0) * p.forceStrength * dt;
+          d.vy += (p.forceDirY ?? 1) * p.forceStrength * dt;
+        }
+      }
+      if ((p.boidsStrength ?? 0) > 0 && em.dots.length < 180) {
+        const br2 = (p.boidsRadius ?? 60) ** 2;
+        for (let j = Math.max(0, i - 12); j < Math.min(em.dots.length, i + 12); j++) {
+          if (j === i) continue;
+          const o = em.dots[j], bdx = d.x - o.x, bdy = d.y - o.y, d2 = bdx * bdx + bdy * bdy;
+          if (d2 > 1 && d2 < br2) { const inv = 1 / Math.sqrt(d2); d.vx += bdx * inv * p.boidsStrength * dt; d.vy += bdy * inv * p.boidsStrength * dt; }
+        }
+      }
+      if ((p.capVelocity ?? 0) > 0) {
+        const sp = Math.hypot(d.vx, d.vy);
+        if (sp > p.capVelocity) { const s = p.capVelocity / sp; d.vx *= s; d.vy *= s; }
+      }
+      d.x += d.vx * dt;
+      d.y += d.vy * dt;
+      if (p.collisionPlaneY != null && baseY + d.y < p.collisionPlaneY) {
+        d.y = p.collisionPlaneY - baseY;
+        d.vy = Math.abs(d.vy) * (p.collisionBounce ?? 0.6);
+      }
+      if (p.collisionBounds) {
+        const bnc = p.collisionBounce ?? 0.6;
+        if (baseX + d.x < 0) { d.x = -baseX; d.vx = Math.abs(d.vx) * bnc; }
+        else if (baseX + d.x > ow) { d.x = ow - baseX; d.vx = -Math.abs(d.vx) * bnc; }
+        if (baseY + d.y < 0) { d.y = -baseY; d.vy = Math.abs(d.vy) * bnc; }
+        else if (baseY + d.y > oh) { d.y = oh - baseY; d.vy = -Math.abs(d.vy) * bnc; }
+      }
+      for (const ce of (em.childEmitters || [])) {
+        if (ce.type === 'eventfollow' && Math.random() < Math.min(1, (ce.emitter.rate || 8) * dt * ce.probability) && ce.emitter.dots.length < ce.emitter.maxCount)
+          ce.emitter.dots.push(ce.emitter.spawnDot(false, d.x, d.y));
+      }
+      const angDragMul = (p.angDrag ?? 0) > 0 ? Math.exp(-p.angDrag * dt) : 1;
+      d.angVel *= angDragMul; d.angVelX *= angDragMul; d.angVelY *= angDragMul;
+      d.rot += d.angVel * dt;
+      d.rotX += d.angVelX * dt;
+      d.rotY += d.angVelY * dt;
+
+      const u = d.age / d.life;
+      let fade = 1;
+      if ((p.fadeIn ?? 0) > 0 && u < p.fadeIn) fade = u / p.fadeIn;
+      else if ((p.fadeOut ?? 1) < 1 && u > p.fadeOut) fade = Math.max(0, 1 - (u - p.fadeOut) / Math.max(0.01, 1 - p.fadeOut));
+      if (p.alphaStart != null && p.alphaEnd != null) {
+        const au = Math.max(0, Math.min(1, (u - (p.alphaChangeStart ?? 0)) / Math.max(0.01, (p.alphaChangeEnd ?? 1) - (p.alphaChangeStart ?? 0))));
+        fade *= p.alphaStart + (p.alphaEnd - p.alphaStart) * au;
+      }
+      if ((p.oscAlphaScale ?? 0) > 0) {
+        fade *= Math.max(0.05, 1 - p.oscAlphaScale * (0.5 + 0.5 * Math.sin(t * (p.oscAlphaFreq ?? 2) + d.ph)));
+      }
+
+      const su = Math.max(0, Math.min(1, (u - (p.sizeChangeStart ?? 0)) / Math.max(0.01, (p.sizeChangeEnd ?? 1) - (p.sizeChangeStart ?? 0))));
+      let szScale = (p.sizeStart ?? 1) + ((p.sizeEnd ?? 1) - (p.sizeStart ?? 1)) * su;
+      if ((p.oscSizeScale ?? 0) > 0) {
+        szScale *= 1 + p.oscSizeScale * Math.sin(t * (p.oscSizeFreq ?? 2) + d.ph);
+      }
+
+      let drawW = d.sz * szScale * pScale * coverScale;
+      let drawH = drawW;
+      let drawRot = -d.rot;
+      if (p.trailMode) {
+        const wvx = d.vx * psx * pCa - d.vy * psy * pSa;
+        const wvy = d.vx * psx * pSa + d.vy * psy * pCa;
+        const spd = Math.hypot(wvx, wvy);
+        drawH = Math.max(drawW, spd * (p.trailLength ?? 0.08) * coverScale);
+        drawRot = Math.atan2(wvx, wvy);
+      } else if (Math.abs(d.rotX) > 0.001 || Math.abs(d.rotY) > 0.001) {
+        drawW *= (0.25 + 0.75 * Math.abs(Math.cos(d.rotY)));
+        drawH *= (0.25 + 0.75 * Math.abs(Math.cos(d.rotX)));
+      }
+
+      const pxLoc = d.x * (pw.sx ?? 1), pyLoc = d.y * (pw.sy ?? 1);
+      const wxPos = baseX + (pxLoc * pCa - pyLoc * pSa);
+      const wyPos = baseY + (pxLoc * pSa + pyLoc * pCa);
+      const sxPos = offX + wxPos * coverScale - cx * pAmt * (p.parallaxX ?? 0.8);
+      const syPos = offY + (oh - wyPos) * coverScale - cy * pAmt * (p.parallaxY ?? 0.8);
+      const a = Math.max(0, Math.min(1, d.alpha * fade * effLayerAlpha));
+      if (a <= 0.005) continue;
+
+      let col = d.col;
+      if (em.colStart && em.colEnd) {
+        const cu = Math.max(0, Math.min(1, (u - (p.colorChangeStart ?? 0)) / Math.max(0.01, (p.colorChangeEnd ?? 1) - (p.colorChangeStart ?? 0))));
+        col = lerpColor(em.colStart, em.colEnd, cu);
+      }
+      const br = p.brightness ?? 1;
+      const tintCol = br !== 1 ? [col[0] * br, col[1] * br, col[2] * br] : col;
+
+      if (ropePts) {
+        ropePts.push({ x: sxPos, y: syPos, w: drawW, a, col: tintCol });
+        continue;
+      }
+
+      const bound = Math.max(drawW, drawH) * 2;
+      if (sxPos < -bound || sxPos > cw + bound || syPos < -bound || syPos > ch + bound) continue;
+
+      let pTex = em.tex;
+      let pUv = unitUvFull;
+      if (p.frames && p.frames.length > 1) {
+        const fi = p.animationMode === 'randomframe'
+          ? d.framePick
+          : (p.animationMode === 'once'
+            ? Math.min(p.frames.length - 1, Math.floor(u * p.frames.length * (p.sequenceMult || 1)))
+            : Math.floor(u * p.frames.length * (p.sequenceMult || 1)) % p.frames.length);
+        const fr = p.frames[fi];
+        pTex = em.atlases ? em.atlases[Math.max(0, Math.min(fr.imageId || 0, em.atlases.length - 1))] : em.tex;
+        if (pTex && pTex.ready) pUv = frameUvs(fr, pTex.img.naturalWidth || p.atlasWidth, pTex.img.naturalHeight || p.atlasHeight);
+      }
+
+      if (useGl && pTex && pTex.ready && pTex.glTex) {
+        drawGlGeom(pTex.glTex, null, null, null, false, sxPos, syPos, drawW, drawH, drawRot, tintCol, a, p.blend, pUv, null, t, cw, ch, curFlipY, null, 1, 1, null);
+      } else {
+        uiCtx.save();
+        uiCtx.globalAlpha = a;
+        uiCtx.globalCompositeOperation = p.blend === 'screen' ? 'screen' : (p.blend === 'normal' ? 'source-over' : 'lighter');
+        if (pTex && pTex.ready && pTex.img) {
+          uiCtx.translate(sxPos, syPos);
+          if (drawRot) uiCtx.rotate(drawRot);
+          uiCtx.drawImage(pTex.img, -drawW / 2, -drawH / 2, drawW, drawH);
+        } else {
+          uiCtx.beginPath();
+          uiCtx.arc(sxPos, syPos, Math.max(1.2, drawW * 0.28), 0, Math.PI * 2);
+          uiCtx.fillStyle = `rgb(${Math.min(255, Math.round(tintCol[0]*255))},${Math.min(255, Math.round(tintCol[1]*255))},${Math.min(255, Math.round(tintCol[2]*255))})`;
+          uiCtx.fill();
+        }
+        uiCtx.restore();
+      }
+    }
+    if (ropePts && ropePts.length >= 2) {
+      uiCtx.save();
+      uiCtx.globalCompositeOperation = p.blend === 'normal' ? 'source-over' : 'lighter';
+      uiCtx.lineCap = 'round'; uiCtx.lineJoin = 'round';
+      for (let ri = 1; ri < ropePts.length; ri++) {
+        const r0 = ropePts[ri - 1], r1 = ropePts[ri];
+        uiCtx.globalAlpha = (r0.a + r1.a) * 0.5;
+        uiCtx.lineWidth = Math.max(1, (r0.w + r1.w) * 0.25);
+        uiCtx.strokeStyle = `rgb(${Math.min(255, Math.round(r1.col[0]*255))},${Math.min(255, Math.round(r1.col[1]*255))},${Math.min(255, Math.round(r1.col[2]*255))})`;
+        uiCtx.beginPath(); uiCtx.moveTo(r0.x, r0.y); uiCtx.lineTo(r1.x, r1.y); uiCtx.stroke();
+      }
+      uiCtx.restore();
+    }
+    for (const ce of (em.childEmitters || [])) {
+      updateAndDrawParticleEmitter(ce.emitter, ce.type !== 'static', t, dt, ow, oh, offX, offY, coverScale, pAmt, curTargetFbo, curTargetW, curTargetH, curFlipY, pw);
+    }
+  }
   function frame(ts) {
     try {
     const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
     lastTs = ts;
     const t = ts * 0.001;
     worldCache.clear();
-    if (drawModels) { try { drawModels(t, mouseNx, mouseNy, audioSpectrum128); } catch (error) { console.warn(error); drawModels = null; } }
+    if (drawModels) { try { drawModels(t, mouseNx, mouseNy, audioSpectrum128); } catch (error) {
+      console.warn(error);
+      if (window.__feReportParity) window.__feReportParity('MODEL_3D', 'ERROR', 'MODEL_RENDER_ERROR', '3D-Modell-Rendering zur Laufzeit abgestürzt (deaktiviert).', error && error.message ? error.message : String(error));
+      drawModels = null;
+    } }
 
     const nowDate = new Date();
     scriptEngine.frametime = dt;
@@ -5370,243 +5759,7 @@ public static partial class SceneWallpaper
           uiCtx.restore();
         }
       } else if (node.kind === 'particle') {
-        function updateAndDrawParticleEmitter(em, isChildEvent) {
-        const p = em.spec;
-        const pw = (p.id != null && nodeMap.has(p.id))
-          ? getWorldTransform(p.id, t)
-          : (p.parentId != null ? getWorldTransform(p.parentId, t) : { x: p.x, y: p.y, sx: 1, sy: 1, ang: 0, alpha: 1, vis: true });
-        if (!pw.vis || pw.alpha <= 0.005) return;
-        const parAlpha = p.parentId != null ? getWorldTransform(p.parentId, t).alpha : 1;
-        const baseX = (p.id != null && nodeMap.has(p.id)) ? pw.x : (p.parentId != null ? pw.x + p.x : p.x);
-        const baseY = (p.id != null && nodeMap.has(p.id)) ? pw.y : (p.parentId != null ? pw.y + p.y : p.y);
-        const speedMul = p.speedMult ?? 1;
-        const pCa = Math.cos(pw.ang || 0), pSa = Math.sin(pw.ang || 0);
-        const psx = Math.abs(pw.sx ?? 1) > 1e-4 ? (pw.sx ?? 1) : 1;
-        const psy = Math.abs(pw.sy ?? 1) > 1e-4 ? (pw.sy ?? 1) : 1;
-        const pScale = ((Math.abs(psx) + Math.abs(psy)) * 0.5) || 1;
-        const gxW = (p.gravityX ?? 0) * speedMul;
-        const gyW = (p.gravityY ?? 0) * speedMul;
-        const gx = (gxW * pCa + gyW * pSa) / psx;
-        const gy = (-gxW * pSa + gyW * pCa) / psy;
-        const mouseWorldX = mouseNx * ow - baseX;
-        const mouseWorldY = (1 - mouseNy) * oh - baseY;
-
-        // Rate-gesteuertes Nachspawnen bis maxCount (+ Audio-Emission & Maus-ControlPoint!)
-        if (!isChildEvent && em.rate > 0 && em.dots.length < em.maxCount) {
-          const audioMul = (p.audioEmitMult ?? 0) > 0 ? (0.15 + Math.pow(audioBass, p.audioEmitMult) * 4.0) : 1.0;
-          em.spawnAcc += em.rate * audioMul * dt;
-          while (em.spawnAcc >= 1 && em.dots.length < em.maxCount) {
-            em.spawnAcc -= 1;
-            const dot = p.emitFollowMouse ? em.spawnDot(false, mouseWorldX, mouseWorldY) : em.spawnDot(false);
-            em.dots.push(dot);
-            for (const ce of (em.childEmitters || [])) {
-              if (ce.type === 'eventspawn' && Math.random() <= ce.probability && ce.emitter.dots.length < ce.emitter.maxCount)
-                ce.emitter.dots.push(ce.emitter.spawnDot(false, dot.x, dot.y));
-            }
-          }
-        }
-
-        if (useGl) {
-          gl.bindFramebuffer(gl.FRAMEBUFFER, curTargetFbo);
-          gl.viewport(0, 0, curTargetW, curTargetH);
-        }
-
-        const ropePts = p.ropeMode ? [] : null;
-        for (let i = em.dots.length - 1; i >= 0; i--) {
-          const d = em.dots[i];
-          d.age += dt;
-          if (d.age >= d.life) {
-            for (const ce of (em.childEmitters || [])) {
-              if (ce.type === 'eventdeath' && Math.random() <= ce.probability) {
-                for (let k = 0; k < Math.min(8, Math.max(1, ce.emitter.spec.instantaneous || 3)); k++)
-                  if (ce.emitter.dots.length < ce.emitter.maxCount) ce.emitter.dots.push(ce.emitter.spawnDot(false, d.x, d.y));
-              }
-            }
-            if (isChildEvent || em.rate > 0) em.dots.splice(i, 1);
-            else em.dots[i] = p.emitFollowMouse ? em.spawnDot(false, mouseWorldX, mouseWorldY) : em.spawnDot(false);
-            continue;
-          }
-          const dragMul = (p.drag ?? 0) > 0 ? Math.max(0.05, 1 - p.drag * dt) : 1;
-          d.vx = (d.vx + gx * dt) * dragMul;
-          d.vy = (d.vy + gy * dt) * dragMul;
-          if ((p.turbScale ?? 0) > 0) {
-            d.vx += Math.sin(t * (p.turbSpeed ?? 1.5) + d.ph + d.y * 0.01) * p.turbScale * dt;
-            d.vy += Math.cos(t * (p.turbSpeed ?? 1.5) * 0.8 + d.ph + d.x * 0.01) * p.turbScale * dt;
-          }
-          if ((p.oscPosScale ?? 0) > 0) {
-            d.vx += Math.sin(t * (p.oscPosFreq ?? 1.5) + d.ph) * p.oscPosScale * dt;
-            d.vy += Math.cos(t * (p.oscPosFreq ?? 1.5) + d.ph) * p.oscPosScale * dt;
-          }
-          if (Math.abs(p.vortexSpeed ?? 0) > 0.1) {
-            const vdx = d.x - (p.vortexOffX ?? 0), vdy = d.y - (p.vortexOffY ?? 0);
-            const vd = Math.hypot(vdx, vdy) || 1;
-            if (vd < (p.vortexDistOuter ?? 500)) {
-              const vf = 1 - Math.max(0, (vd - (p.vortexDistInner ?? 0)) / Math.max(1, (p.vortexDistOuter ?? 500) - (p.vortexDistInner ?? 0)));
-              d.vx += (-vdy / vd) * p.vortexSpeed * vf * dt;
-              d.vy += (vdx / vd) * p.vortexSpeed * vf * dt;
-            }
-          }
-          if (Math.abs(p.attractStrength ?? 0) > 0.1) {
-            const txA = p.attractMouse ? mouseWorldX : 0;
-            const tyA = p.attractMouse ? mouseWorldY : 0;
-            const adx = txA - d.x, ady = tyA - d.y;
-            const ad = Math.hypot(adx, ady) || 1;
-            if (ad < (p.attractThreshold ?? 400)) {
-              const af = 1 - ad / (p.attractThreshold ?? 400);
-              d.vx += (adx / ad) * p.attractStrength * af * dt;
-              d.vy += (ady / ad) * p.attractStrength * af * dt;
-            }
-          }
-          if (Math.abs(p.forceStrength ?? 0) > 0.1) {
-            if (p.forceMouse) {
-              const fdx = d.x - mouseWorldX, fdy = d.y - mouseWorldY, fd = Math.hypot(fdx, fdy) || 1;
-              if (fd < 380) { d.vx += (fdx / fd) * p.forceStrength * (1 - fd / 380) * dt; d.vy += (fdy / fd) * p.forceStrength * (1 - fd / 380) * dt; }
-            } else {
-              d.vx += (p.forceDirX ?? 0) * p.forceStrength * dt;
-              d.vy += (p.forceDirY ?? 1) * p.forceStrength * dt;
-            }
-          }
-          if ((p.boidsStrength ?? 0) > 0 && em.dots.length < 180) {
-            const br2 = (p.boidsRadius ?? 60) ** 2;
-            for (let j = Math.max(0, i - 12); j < Math.min(em.dots.length, i + 12); j++) {
-              if (j === i) continue;
-              const o = em.dots[j], bdx = d.x - o.x, bdy = d.y - o.y, d2 = bdx * bdx + bdy * bdy;
-              if (d2 > 1 && d2 < br2) { const inv = 1 / Math.sqrt(d2); d.vx += bdx * inv * p.boidsStrength * dt; d.vy += bdy * inv * p.boidsStrength * dt; }
-            }
-          }
-          if ((p.capVelocity ?? 0) > 0) {
-            const sp = Math.hypot(d.vx, d.vy);
-            if (sp > p.capVelocity) { const s = p.capVelocity / sp; d.vx *= s; d.vy *= s; }
-          }
-          d.x += d.vx * dt;
-          d.y += d.vy * dt;
-          if (p.collisionPlaneY != null && baseY + d.y < p.collisionPlaneY) {
-            d.y = p.collisionPlaneY - baseY;
-            d.vy = Math.abs(d.vy) * (p.collisionBounce ?? 0.6);
-          }
-          if (p.collisionBounds) {
-            const bnc = p.collisionBounce ?? 0.6;
-            if (baseX + d.x < 0) { d.x = -baseX; d.vx = Math.abs(d.vx) * bnc; }
-            else if (baseX + d.x > ow) { d.x = ow - baseX; d.vx = -Math.abs(d.vx) * bnc; }
-            if (baseY + d.y < 0) { d.y = -baseY; d.vy = Math.abs(d.vy) * bnc; }
-            else if (baseY + d.y > oh) { d.y = oh - baseY; d.vy = -Math.abs(d.vy) * bnc; }
-          }
-          for (const ce of (em.childEmitters || [])) {
-            if (ce.type === 'eventfollow' && Math.random() < Math.min(1, (ce.emitter.rate || 8) * dt * ce.probability) && ce.emitter.dots.length < ce.emitter.maxCount)
-              ce.emitter.dots.push(ce.emitter.spawnDot(false, d.x, d.y));
-          }
-          const angDragMul = (p.angDrag ?? 0) > 0 ? Math.max(0.05, 1 - p.angDrag * dt) : 1;
-          d.angVel *= angDragMul; d.angVelX *= angDragMul; d.angVelY *= angDragMul;
-          d.rot += d.angVel * dt;
-          d.rotX += d.angVelX * dt;
-          d.rotY += d.angVelY * dt;
-
-          const u = d.age / d.life;
-          let fade = 1;
-          if ((p.fadeIn ?? 0) > 0 && u < p.fadeIn) fade = u / p.fadeIn;
-          else if ((p.fadeOut ?? 1) < 1 && u > p.fadeOut) fade = Math.max(0, 1 - (u - p.fadeOut) / Math.max(0.01, 1 - p.fadeOut));
-          if (p.alphaStart != null && p.alphaEnd != null) {
-            const au = Math.max(0, Math.min(1, (u - (p.alphaChangeStart ?? 0)) / Math.max(0.01, (p.alphaChangeEnd ?? 1) - (p.alphaChangeStart ?? 0))));
-            fade *= p.alphaStart + (p.alphaEnd - p.alphaStart) * au;
-          }
-          if ((p.oscAlphaScale ?? 0) > 0) {
-            fade *= Math.max(0.05, 1 - p.oscAlphaScale * (0.5 + 0.5 * Math.sin(t * (p.oscAlphaFreq ?? 2) + d.ph)));
-          }
-
-          const su = Math.max(0, Math.min(1, (u - (p.sizeChangeStart ?? 0)) / Math.max(0.01, (p.sizeChangeEnd ?? 1) - (p.sizeChangeStart ?? 0))));
-          let szScale = (p.sizeStart ?? 1) + ((p.sizeEnd ?? 1) - (p.sizeStart ?? 1)) * su;
-          if ((p.oscSizeScale ?? 0) > 0) {
-            szScale *= 1 + p.oscSizeScale * Math.sin(t * (p.oscSizeFreq ?? 2) + d.ph);
-          }
-
-          let drawW = d.sz * szScale * pScale * coverScale;
-          let drawH = drawW;
-          let drawRot = -d.rot;
-          if (p.trailMode) {
-            const wvx = d.vx * psx * pCa - d.vy * psy * pSa;
-            const wvy = d.vx * psx * pSa + d.vy * psy * pCa;
-            const spd = Math.hypot(wvx, wvy);
-            drawH = Math.max(drawW, spd * (p.trailLength ?? 0.08) * coverScale);
-            drawRot = Math.atan2(wvx, wvy);
-          } else if (Math.abs(d.rotX) > 0.001 || Math.abs(d.rotY) > 0.001) {
-            drawW *= (0.25 + 0.75 * Math.abs(Math.cos(d.rotY)));
-            drawH *= (0.25 + 0.75 * Math.abs(Math.cos(d.rotX)));
-          }
-
-          const pxLoc = d.x * (pw.sx ?? 1), pyLoc = d.y * (pw.sy ?? 1);
-          const wxPos = baseX + (pxLoc * pCa - pyLoc * pSa);
-          const wyPos = baseY + (pxLoc * pSa + pyLoc * pCa);
-          const sxPos = offX + wxPos * coverScale - cx * pAmt * (p.parallaxX ?? 0.8);
-          const syPos = offY + (oh - wyPos) * coverScale - cy * pAmt * (p.parallaxY ?? 0.8);
-          const a = Math.max(0, Math.min(1, d.alpha * fade * (p.layerAlpha ?? 1) * parAlpha));
-          if (a <= 0.005) continue;
-
-          let col = d.col;
-          if (em.colStart && em.colEnd) {
-            const cu = Math.max(0, Math.min(1, (u - (p.colorChangeStart ?? 0)) / Math.max(0.01, (p.colorChangeEnd ?? 1) - (p.colorChangeStart ?? 0))));
-            col = lerpColor(em.colStart, em.colEnd, cu);
-          }
-          const br = p.brightness ?? 1;
-          const tintCol = br !== 1 ? [col[0] * br, col[1] * br, col[2] * br] : col;
-
-          if (ropePts) {
-            ropePts.push({ x: sxPos, y: syPos, w: drawW, a, col: tintCol });
-            continue;
-          }
-
-          const bound = Math.max(drawW, drawH) * 2;
-          if (sxPos < -bound || sxPos > cw + bound || syPos < -bound || syPos > ch + bound) continue;
-
-          let pTex = em.tex;
-          let pUv = unitUvFull;
-          if (p.frames && p.frames.length > 1) {
-            const fi = p.animationMode === 'randomframe'
-              ? d.framePick
-              : (p.animationMode === 'once'
-                ? Math.min(p.frames.length - 1, Math.floor(u * p.frames.length * (p.sequenceMult || 1)))
-                : Math.floor(u * p.frames.length * (p.sequenceMult || 1)) % p.frames.length);
-            const fr = p.frames[fi];
-            pTex = em.atlases ? em.atlases[Math.max(0, Math.min(fr.imageId || 0, em.atlases.length - 1))] : em.tex;
-            if (pTex && pTex.ready) pUv = frameUvs(fr, pTex.img.naturalWidth || p.atlasWidth, pTex.img.naturalHeight || p.atlasHeight);
-          }
-
-          if (useGl && pTex && pTex.ready && pTex.glTex) {
-            drawGlGeom(pTex.glTex, null, null, null, false, sxPos, syPos, drawW, drawH, drawRot, tintCol, a, p.blend, pUv, null, t, cw, ch, curFlipY, null, 1, 1, null);
-          } else {
-            uiCtx.save();
-            uiCtx.globalAlpha = a;
-            uiCtx.globalCompositeOperation = p.blend === 'screen' ? 'screen' : (p.blend === 'normal' ? 'source-over' : 'lighter');
-            if (pTex && pTex.ready && pTex.img) {
-              uiCtx.translate(sxPos, syPos);
-              if (drawRot) uiCtx.rotate(drawRot);
-              uiCtx.drawImage(pTex.img, -drawW / 2, -drawH / 2, drawW, drawH);
-            } else {
-              uiCtx.beginPath();
-              uiCtx.arc(sxPos, syPos, Math.max(1.2, drawW * 0.28), 0, Math.PI * 2);
-              uiCtx.fillStyle = `rgb(${Math.min(255, Math.round(tintCol[0]*255))},${Math.min(255, Math.round(tintCol[1]*255))},${Math.min(255, Math.round(tintCol[2]*255))})`;
-              uiCtx.fill();
-            }
-            uiCtx.restore();
-          }
-        }
-        if (ropePts && ropePts.length >= 2) {
-          uiCtx.save();
-          uiCtx.globalCompositeOperation = p.blend === 'normal' ? 'source-over' : 'lighter';
-          uiCtx.lineCap = 'round'; uiCtx.lineJoin = 'round';
-          for (let ri = 1; ri < ropePts.length; ri++) {
-            const r0 = ropePts[ri - 1], r1 = ropePts[ri];
-            uiCtx.globalAlpha = (r0.a + r1.a) * 0.5;
-            uiCtx.lineWidth = Math.max(1, (r0.w + r1.w) * 0.25);
-            uiCtx.strokeStyle = `rgb(${Math.min(255, Math.round(r1.col[0]*255))},${Math.min(255, Math.round(r1.col[1]*255))},${Math.min(255, Math.round(r1.col[2]*255))})`;
-            uiCtx.beginPath(); uiCtx.moveTo(r0.x, r0.y); uiCtx.lineTo(r1.x, r1.y); uiCtx.stroke();
-          }
-          uiCtx.restore();
-        }
-        for (const ce of (em.childEmitters || [])) {
-          updateAndDrawParticleEmitter(ce.emitter, ce.type !== 'static');
-        }
-        }
-        updateAndDrawParticleEmitter(node, false);
+        updateAndDrawParticleEmitter(node, false, t, dt, ow, oh, offX, offY, coverScale, pAmt, curTargetFbo, curTargetW, curTargetH, curFlipY, null);
       } else if (node.kind === 'text') {
         const txt = node.spec;
         const wt = nodeMap.has(txt.id) ? getWorldTransform(txt.id, t) : { x: txt.x, y: txt.y, sx: 1, sy: 1, ang: 0, alpha: txt.alpha ?? 1, vis: true };
@@ -5628,7 +5781,7 @@ public static partial class SceneWallpaper
         const dy = -cy * pAmt * (txt.parallaxY ?? 1.0);
         uiCtx.translate(offX + wt.x * coverScale + dx, offY + (oh - wt.y) * coverScale + dy);
         if (wt.ang) uiCtx.rotate(-wt.ang);
-        let lines = String(node.curText).split('\n');
+        let lines = String(node.curText).replace(/\r\n/g, '\n').split('\n');
         if (txt.maxWidth > 20) {
           const wrapped = [];
           const mw = txt.maxWidth * coverScale;
@@ -5793,16 +5946,16 @@ public static partial class SceneWallpaper
                 _shared = GetSharedWeAssets(steamLibraries, sourceFolder)
             };
 
-            // 1) Alle .pkg / .mpkg Archive im Projektordner
+            // 1) Alle .pkg / .mpkg / .wepkg Archive im Projektordner
             bool singlePkgOnly = !string.IsNullOrWhiteSpace(pkgRelative) &&
-                                 (pkgRelative.EndsWith(".pkg", StringComparison.OrdinalIgnoreCase) || pkgRelative.EndsWith(".mpkg", StringComparison.OrdinalIgnoreCase)) &&
+                                 (pkgRelative.EndsWith(".pkg", StringComparison.OrdinalIgnoreCase) || pkgRelative.EndsWith(".mpkg", StringComparison.OrdinalIgnoreCase) || pkgRelative.EndsWith(".wepkg", StringComparison.OrdinalIgnoreCase)) &&
                                  !File.Exists(Path.Combine(sourceFolder, "project.json"));
 
             var pkgs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (!string.IsNullOrWhiteSpace(pkgRelative))
             {
                 var cand = Path.Combine(sourceFolder, pkgRelative.Replace('/', '\\').TrimStart('\\'));
-                if (File.Exists(cand) && (cand.EndsWith(".pkg", StringComparison.OrdinalIgnoreCase) || cand.EndsWith(".mpkg", StringComparison.OrdinalIgnoreCase)))
+                if (File.Exists(cand) && (cand.EndsWith(".pkg", StringComparison.OrdinalIgnoreCase) || cand.EndsWith(".mpkg", StringComparison.OrdinalIgnoreCase) || cand.EndsWith(".wepkg", StringComparison.OrdinalIgnoreCase)))
                     pkgs.Add(cand);
             }
             if (!singlePkgOnly)
@@ -5811,6 +5964,7 @@ public static partial class SceneWallpaper
                 {
                     foreach (var f in Directory.EnumerateFiles(sourceFolder, "*.pkg", SearchOption.AllDirectories)) pkgs.Add(f);
                     foreach (var f in Directory.EnumerateFiles(sourceFolder, "*.mpkg", SearchOption.AllDirectories)) pkgs.Add(f);
+                    foreach (var f in Directory.EnumerateFiles(sourceFolder, "*.wepkg", SearchOption.AllDirectories)) pkgs.Add(f);
                 }
                 catch { }
             }
@@ -5841,7 +5995,7 @@ public static partial class SceneWallpaper
                     foreach (var f in Directory.EnumerateFiles(sourceFolder, "*", SearchOption.AllDirectories))
                     {
                         var ext = Path.GetExtension(f).ToLowerInvariant();
-                        if (ext is ".pkg" or ".mpkg") continue;
+                        if (ext is ".pkg" or ".mpkg" or ".wepkg") continue;
                         var rel = NormalizeVfsKey(Path.GetRelativePath(sourceFolder, f));
                         var captured = f;
                         vfs._projectMap[rel] = () =>
@@ -6018,9 +6172,17 @@ public static partial class SceneWallpaper
             using var br = new BinaryReader(ms, Encoding.ASCII);
 
             var magic1 = ReadNullTermString(br, 16);
-            if (!magic1.StartsWith("TEXV", StringComparison.Ordinal)) return null;
+            if (!magic1.StartsWith("TEXV", StringComparison.Ordinal))
+            {
+                ParityLog.RecordImport("ERROR", "TEXTURE", "TEX_UNKNOWN_MAGIC", $"Unbekannter TEX-Header '{magic1}' (erwartet TEXV*).", sourceRef: stem);
+                return null;
+            }
             var magic2 = ReadNullTermString(br, 16);
-            if (!magic2.StartsWith("TEXI", StringComparison.Ordinal)) return null;
+            if (!magic2.StartsWith("TEXI", StringComparison.Ordinal))
+            {
+                ParityLog.RecordImport("ERROR", "TEXTURE", "TEX_UNKNOWN_TEXI", $"Unbekannter TEXI-Block '{magic2}'.", sourceRef: stem);
+                return null;
+            }
 
             int format = br.ReadInt32(); // 0=RGBA8888, 4=DXT5, 6=DXT3, 7=DXT1, 8=RG88, 9=R8
             int flags = br.ReadInt32();  // Bit2=IsGif(4), Bit5=IsVideoTexture(32)
@@ -7169,11 +7331,13 @@ public static partial class SceneWallpaper
 
     static async Task CopyDirectoryAsync(string sourceDir, string targetDir, CancellationToken ct)
     {
+        var targetBase = Path.GetFullPath(targetDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
         foreach (var file in Directory.EnumerateFiles(sourceDir, "*", SearchOption.AllDirectories))
         {
             ct.ThrowIfCancellationRequested();
             var rel = Path.GetRelativePath(sourceDir, file);
-            var dest = Path.Combine(targetDir, rel);
+            var dest = Path.GetFullPath(Path.Combine(targetDir, rel));
+            if (!dest.StartsWith(targetBase, StringComparison.OrdinalIgnoreCase)) continue;
             Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
             await CopyFileAsync(file, dest, ct);
         }

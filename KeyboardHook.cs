@@ -22,6 +22,7 @@ internal sealed class KeyboardHook : IDisposable
     bool _winDown, _otherWhileWin;
     uint _activeWinVk;
     bool _extraDown;
+    bool _taskMgrDown;
 
     public bool BlockSystemKeys { get; set; }
     /// <summary>"off", "both", "left", "right"</summary>
@@ -31,8 +32,11 @@ internal sealed class KeyboardHook : IDisposable
     public bool ExtraMenuKeyCtrl { get; set; }
     public bool ExtraMenuKeyAlt { get; set; }
     public bool ExtraMenuKeyShift { get; set; }
+    /// <summary>Fängt Strg+Shift+Esc ab und öffnet den FancyEngine Task-Manager.</summary>
+    public bool InterceptTaskManagerShortcut { get; set; }
 
     public event Action? WinKeyTapped;
+    public event Action? TaskManagerRequested;
 
     public KeyboardHook() => _proc = Callback;
 
@@ -40,10 +44,14 @@ internal sealed class KeyboardHook : IDisposable
     {
         bool winActive = !string.Equals(WinKeyMode, "off", StringComparison.OrdinalIgnoreCase);
         bool extraActive = ExtraMenuKeyEnabled && ExtraMenuKeyVk != 0;
-        bool need = BlockSystemKeys || winActive || extraActive;
+        bool need = BlockSystemKeys || winActive || extraActive || InterceptTaskManagerShortcut;
 
         if (need && _hook == IntPtr.Zero)
+        {
             _hook = Native.SetWindowsHookEx(WH_KEYBOARD_LL, _proc, Native.GetModuleHandle(null), 0);
+            if (_hook == IntPtr.Zero)
+                Config.Log(new InvalidOperationException($"SetWindowsHookEx(WH_KEYBOARD_LL) fehlgeschlagen: {Marshal.GetLastWin32Error()}"));
+        }
         else if (!need && _hook != IntPtr.Zero)
         {
             Native.UnhookWindowsHookEx(_hook);
@@ -51,14 +59,20 @@ internal sealed class KeyboardHook : IDisposable
         }
         _winDown = false;
         _extraDown = false;
+        _taskMgrDown = false;
     }
 
     IntPtr Callback(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        if (nCode >= 0)
+        if (nCode >= 0 && lParam != IntPtr.Zero)
         {
-            var k = Marshal.PtrToStructure<Native.KBDLLHOOKSTRUCT>(lParam);
-            if ((k.flags & LLKHF_INJECTED) == 0 && Swallow(k, (int)wParam)) return new IntPtr(1);
+            try
+            {
+                var k = Marshal.PtrToStructure<Native.KBDLLHOOKSTRUCT>(lParam);
+                int msg = unchecked((int)wParam.ToInt64());
+                if ((k.flags & LLKHF_INJECTED) == 0 && Swallow(k, msg)) return new IntPtr(1);
+            }
+            catch (Exception ex) { Config.Log(ex); }
         }
         return Native.CallNextHookEx(_hook, nCode, wParam, lParam);
     }
@@ -85,6 +99,28 @@ internal sealed class KeyboardHook : IDisposable
             bool alt = (k.flags & LLKHF_ALTDOWN) != 0;
             if (alt && (k.vkCode is VK_TAB or VK_ESCAPE or VK_F4)) return true;
             return IsDown(VK_CONTROL) && k.vkCode == VK_ESCAPE;
+        }
+
+        // 0) Strg+Shift+Esc -> FancyEngine Task-Manager (nur wenn aktiviert)
+        if (InterceptTaskManagerShortcut && k.vkCode == VK_ESCAPE)
+        {
+            bool ctrl = IsDown(VK_CONTROL);
+            bool shift = IsDown(VK_SHIFT);
+            bool alt = (k.flags & LLKHF_ALTDOWN) != 0 || IsDown(VK_MENU);
+            if (down && ctrl && shift && !alt)
+            {
+                if (!_taskMgrDown)
+                {
+                    _taskMgrDown = true;
+                    TaskManagerRequested?.Invoke();
+                }
+                return true;
+            }
+            if (up && _taskMgrDown)
+            {
+                _taskMgrDown = false;
+                return true;
+            }
         }
 
         // 1) Extra Menü-Taste / Custom Hotkey (z. B. Menü-Taste VK_APPS, Alt+Space, Strg+Space, F13 …)
@@ -118,7 +154,7 @@ internal sealed class KeyboardHook : IDisposable
             {
                 if (down)
                 {
-                    if (!_winDown) { _winDown = true; _otherWhileWin = false; _activeWinVk = k.vkCode; }
+                    if (!_winDown || _activeWinVk != k.vkCode) { _winDown = true; _otherWhileWin = false; _activeWinVk = k.vkCode; }
                     return false;
                 }
                 if (up)

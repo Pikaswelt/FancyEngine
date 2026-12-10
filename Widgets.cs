@@ -527,6 +527,7 @@ public sealed class AudioMonitor : IMMNotificationClient
     readonly float[] _ringL = new float[4096];
     readonly float[] _ringR = new float[4096];
     readonly object _lock = new();
+    readonly object _ctrlLock = new();
     int _pos;
     long _lastLoud;
     WasapiLoopbackCapture? _cap;
@@ -538,45 +539,69 @@ public sealed class AudioMonitor : IMMNotificationClient
 
     public void Start()
     {
-        _wanted = true;
-        if (_cap != null) return;
-        try
+        lock (_ctrlLock)
         {
-            if (_enum == null)
+            if (App.Exiting) return;
+            _wanted = true;
+            if (_cap != null) return;
+            try
             {
-                _enum = new MMDeviceEnumerator();
-                _enum.RegisterEndpointNotificationCallback(this);
+                if (_enum == null)
+                {
+                    _enum = new MMDeviceEnumerator();
+                    _enum.RegisterEndpointNotificationCallback(this);
+                }
+                var cap = new WasapiLoopbackCapture();
+                cap.DataAvailable += OnData;
+                cap.RecordingStopped += OnStopped;
+                cap.StartRecording();
+                _cap = cap;
             }
-            var cap = new WasapiLoopbackCapture();
-            cap.DataAvailable += OnData;
-            cap.RecordingStopped += OnStopped;
-            cap.StartRecording();
-            _cap = cap;
+            catch (Exception ex) { Config.Log(ex); }
         }
-        catch (Exception ex) { Config.Log(ex); }
     }
 
     public void Stop()
     {
-        _wanted = false;
-        var c = _cap;
-        _cap = null;
-        if (c == null) return;
-        c.DataAvailable -= OnData;
-        c.RecordingStopped -= OnStopped;
-        try { c.StopRecording(); c.Dispose(); } catch { }
+        WasapiLoopbackCapture? c;
+        MMDeviceEnumerator? en = null;
+        lock (_ctrlLock)
+        {
+            _wanted = false;
+            c = _cap;
+            _cap = null;
+            if (App.Exiting && _enum != null)
+            {
+                en = _enum;
+                _enum = null;
+            }
+        }
+        if (c != null)
+        {
+            c.DataAvailable -= OnData;
+            c.RecordingStopped -= OnStopped;
+            try { c.StopRecording(); c.Dispose(); } catch { }
+        }
+        if (en != null)
+        {
+            try { en.UnregisterEndpointNotificationCallback(this); } catch { }
+            try { en.Dispose(); } catch { }
+        }
     }
 
     void Restart()
     {
-        bool want = _wanted;
-        Stop();
-        if (want) Start();
+        lock (_ctrlLock)
+        {
+            if (!_wanted || App.Exiting) return;
+            Stop();
+            Start();
+        }
     }
 
     void OnStopped(object? sender, StoppedEventArgs e)
     {
-        if (e.Exception == null) return;
+        if (e.Exception == null || App.Exiting) return;
         // z. B. Kopfhörer abgezogen -> kurz warten und neu verbinden
         Application.Current?.Dispatcher.BeginInvoke(async () =>
         {
@@ -587,9 +612,9 @@ public sealed class AudioMonitor : IMMNotificationClient
 
     void OnData(object? sender, WaveInEventArgs e)
     {
-        var cap = (WasapiLoopbackCapture)sender!;
+        if (sender is not WasapiLoopbackCapture cap) return;
         var wf = cap.WaveFormat;
-        if (wf.Encoding != WaveFormatEncoding.IeeeFloat && wf.BitsPerSample != 32) return;
+        if (wf.Encoding != WaveFormatEncoding.IeeeFloat || wf.BitsPerSample != 32) return;
         var f = MemoryMarshal.Cast<byte, float>(e.Buffer.AsSpan(0, e.BytesRecorded));
         int ch = Math.Max(1, wf.Channels);
         SampleRate = wf.SampleRate;
@@ -643,7 +668,7 @@ public sealed class AudioMonitor : IMMNotificationClient
     // Standard-Ausgabegerät gewechselt -> neu verbinden
     public void OnDefaultDeviceChanged(DataFlow flow, Role role, string defaultDeviceId)
     {
-        if (flow == DataFlow.Render && role == Role.Multimedia)
+        if (flow == DataFlow.Render && role == Role.Multimedia && !App.Exiting)
             Application.Current?.Dispatcher.BeginInvoke(Restart);
     }
     public void OnDeviceStateChanged(string deviceId, DeviceState newState) { }

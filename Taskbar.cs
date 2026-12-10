@@ -61,8 +61,10 @@ public static class TaskbarEngine
         if (!_running) return;
         var fgKind = ForegroundKind();
         bool battery = Native.BatterySaverOn();
+        var active = new HashSet<IntPtr>();
         foreach (var tb in Taskbars())
         {
+            active.Add(tb);
             string state = Pick(fgKind, battery, tb);
             if (!CurrentState.TryGetValue(tb, out var old) || old != state)
             {
@@ -70,6 +72,8 @@ public static class TaskbarEngine
                 if (Appearance(state).Accent == "normal") Restore(tb);
             }
         }
+        foreach (var stale in CurrentState.Keys.Where(k => !active.Contains(k)).ToArray())
+            CurrentState.Remove(stale);
         Reapply();
     }
 

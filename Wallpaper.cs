@@ -29,6 +29,7 @@ public static class WallpaperEngine
 
     static IVideoSurface? _window;
     static string? _applied;
+    static string? _originalWindowsWallpaper;
     static string? _randomPick;
     static DispatcherTimer? _randomTimer;
     static DispatcherTimer? _scheduleTimer;
@@ -148,12 +149,15 @@ public static class WallpaperEngine
             if (Path.GetFileName(path).Equals(SceneWallpaper.ManifestFileName, StringComparison.OrdinalIgnoreCase))
             {
                 var dir = Path.GetDirectoryName(path);
-                if (!string.IsNullOrEmpty(dir) &&
-                    dir.StartsWith(Config.WallpaperDir, StringComparison.OrdinalIgnoreCase) &&
-                    Directory.Exists(dir))
+                if (!string.IsNullOrEmpty(dir))
                 {
-                    Directory.Delete(dir, true);
-                    return;
+                    var baseDir = Path.GetFullPath(Config.WallpaperDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                    var fullDir = Path.GetFullPath(dir);
+                    if (fullDir.StartsWith(baseDir, StringComparison.OrdinalIgnoreCase) && Directory.Exists(fullDir))
+                    {
+                        Directory.Delete(fullDir, true);
+                        return;
+                    }
                 }
             }
             if (File.Exists(path)) File.Delete(path);
@@ -222,6 +226,11 @@ public static class WallpaperEngine
     static string? ResolveFile()
     {
         var s = Config.Current;
+        if (!s.WallpaperEnabled)
+        {
+            ActiveSourceLabel = "Aus";
+            return null;
+        }
 
         var sched = ActiveScheduleEntry();
         if (sched != null)
@@ -274,7 +283,7 @@ public static class WallpaperEngine
         }
 
         var s = Config.Current;
-        bool needSchedule = s.WallpaperScheduleEnabled && s.WallpaperSchedules.Any(e => e.Enabled);
+        bool needSchedule = s.WallpaperEnabled && s.WallpaperScheduleEnabled && s.WallpaperSchedules.Any(e => e.Enabled);
         if (needSchedule)
         {
             if (_scheduleTimer == null)
@@ -295,7 +304,7 @@ public static class WallpaperEngine
             _scheduleTimer?.Stop();
         }
 
-        int mins = s.WallpaperRandomEnabled ? Math.Max(0, s.WallpaperRandomIntervalMinutes) : 0;
+        int mins = (s.WallpaperEnabled && s.WallpaperRandomEnabled) ? Math.Max(0, s.WallpaperRandomIntervalMinutes) : 0;
         if (mins > 0)
         {
             if (_randomTimer == null || _randomTimerMinutes != mins)
@@ -350,6 +359,11 @@ public static class WallpaperEngine
         if (string.IsNullOrWhiteSpace(file) || !EntryExists(file))
         {
             StopVideo();
+            if (!Config.Current.WallpaperEnabled && _applied != null && IsImage(_applied) &&
+                !string.IsNullOrWhiteSpace(_originalWindowsWallpaper) && File.Exists(_originalWindowsWallpaper))
+            {
+                Native.SystemParametersInfo(0x0014, 0, _originalWindowsWallpaper, 0x01 | 0x02);
+            }
             _applied = null;
             return;
         }
@@ -389,6 +403,15 @@ public static class WallpaperEngine
             StopVideo();
             if (!string.Equals(_applied, file, StringComparison.OrdinalIgnoreCase))
             {
+                if (_originalWindowsWallpaper == null)
+                {
+                    var sb = new System.Text.StringBuilder(512);
+                    Native.GetDeskWallpaper(sb);
+                    var cur = sb.ToString().Trim();
+                    if (!string.IsNullOrWhiteSpace(cur) && File.Exists(cur) &&
+                        !string.Equals(cur, file, StringComparison.OrdinalIgnoreCase))
+                        _originalWindowsWallpaper = cur;
+                }
                 // SPI_SETDESKWALLPAPER, dauerhaft speichern + Änderung melden
                 Native.SystemParametersInfo(0x0014, 0, file, 0x01 | 0x02);
                 _applied = file;
@@ -480,6 +503,7 @@ public static class WallpaperEngine
         }
         StopVideo();
         WallpaperAudioDucking.Shutdown();
+        ParityLog.FlushAll();
     }
 
     /// <summary>Video-Fenster schließen; das nächste Apply baut es neu (z. B. eingebettet, sobald der Desktop da ist).</summary>
@@ -555,7 +579,11 @@ public sealed class VideoWallpaperWindow : Window, IVideoSurface
         _video.MediaFailed += (_, e) =>
         {
             Config.Log(e.ErrorException);
-            if (_currentFile != null) WallpaperEngine.FallbackToWebVideo(_currentFile);
+            if (_currentFile != null)
+            {
+                ParityLog.RecordRuntime(_currentFile, "ERROR", "VIDEO", "VIDEO_MEDIA_FAILED", "WPF MediaElement konnte Video nicht decodieren — Wechsel auf WebView2-Video-Fallback.", details: e.ErrorException?.Message);
+                WallpaperEngine.FallbackToWebVideo(_currentFile);
+            }
         };
         _video.MediaOpened += (_, _) =>
         {
@@ -637,7 +665,11 @@ public sealed class VideoWallpaperWindow : Window, IVideoSurface
     }
 
     // Nichts zu sehen oder Energiesparmodus -> Video anhalten (spart GPU/CPU wie bei Lively)
-    void OnCovered(bool _) => UpdatePause();
+    void OnCovered(bool _)
+    {
+        if (!Dispatcher.CheckAccess()) { Dispatcher.BeginInvoke(UpdatePause); return; }
+        UpdatePause();
+    }
 
     void UpdatePause()
     {
@@ -672,7 +704,7 @@ public static class WallpaperPoster
     }
 
     /// <summary>Standbild als Hintergrund-Pinsel (oder Schwarz, solange es noch keins gibt).</summary>
-    public static Brush Brush(string video)
+    public static Brush Brush(string video, bool applyToDesktop = true)
     {
         try
         {
@@ -687,7 +719,7 @@ public static class WallpaperPoster
                 bi.Freeze();
                 var b = new ImageBrush(bi) { Stretch = Stretch.UniformToFill };
                 b.Freeze();
-                EnsureWindowsWallpaper(p);
+                if (applyToDesktop) EnsureWindowsWallpaper(p);
                 return b;
             }
         }
@@ -696,17 +728,17 @@ public static class WallpaperPoster
     }
 
     /// <summary>Kurz nach dem Abspielstart ein Bild aus dem Video sichern (nur einmal pro Video).</summary>
-    public static void CaptureLater(MediaElement video, string file)
+    public static void CaptureLater(MediaElement video, string file, bool applyToDesktop = true)
     {
         if (_armedFor == file) return;
         try { if (File.Exists(PathFor(file))) { _armedFor = file; return; } } catch { return; }
         _armedFor = file;
         var t = new DispatcherTimer(DispatcherPriority.Background, video.Dispatcher) { Interval = TimeSpan.FromSeconds(1.5) };
-        t.Tick += (_, _) => { t.Stop(); if (!Capture(video, file)) _armedFor = null; };
+        t.Tick += (_, _) => { t.Stop(); if (!Capture(video, file, applyToDesktop)) _armedFor = null; };
         t.Start();
     }
 
-    static bool Capture(MediaElement video, string file)
+    static bool Capture(MediaElement video, string file, bool applyToDesktop)
     {
         try
         {
@@ -727,7 +759,7 @@ public static class WallpaperPoster
             var enc = new JpegBitmapEncoder { QualityLevel = 92 };
             enc.Frames.Add(BitmapFrame.Create(frame));
             using (var fs = File.Create(path)) enc.Save(fs);
-            EnsureWindowsWallpaper(path);
+            if (applyToDesktop) EnsureWindowsWallpaper(path);
             return true;
         }
         catch (Exception ex) { Config.Log(ex); return false; }
@@ -876,19 +908,33 @@ internal static class WallpaperAudioDucking
             _enum ??= new MMDeviceEnumerator();
             using var dev = _enum.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
             var sessions = dev.AudioSessionManager.Sessions;
-            uint[] extra;
-            lock (PidLock) extra = ExtraOwnRoots.ToArray();
-            // Eigene Prozess-Hierarchie inkl. WebView2-BrowserProcessId & App-Wallpaper-Child ausschließen!
-            var ownPids = Native.GetOwnProcessTreePids(extra);
-            for (int i = 0; i < sessions.Count; i++)
+            try
             {
-                var ses = sessions[i];
-                if (ses.State != AudioSessionState.AudioSessionStateActive) continue;
-                if (ses.IsSystemSoundsSession) continue;
-                uint pid = ses.GetProcessID;
-                if (pid == 0 || ownPids.Contains(pid)) continue;
-                if (ses.SimpleAudioVolume.Mute) continue;
-                if (ses.AudioMeterInformation.MasterPeakValue > 0.002f) return true;
+                uint[] extra;
+                lock (PidLock) extra = ExtraOwnRoots.ToArray();
+                // Eigene Prozess-Hierarchie inkl. WebView2-BrowserProcessId & App-Wallpaper-Child ausschließen!
+                var ownPids = Native.GetOwnProcessTreePids(extra);
+                for (int i = 0; i < sessions.Count; i++)
+                {
+                    var ses = sessions[i];
+                    try
+                    {
+                        if (ses.State != AudioSessionState.AudioSessionStateActive) continue;
+                        if (ses.IsSystemSoundsSession) continue;
+                        uint pid = ses.GetProcessID;
+                        if (pid == 0 || ownPids.Contains(pid)) continue;
+                        if (ses.SimpleAudioVolume.Mute) continue;
+                        if (ses.AudioMeterInformation.MasterPeakValue > 0.002f) return true;
+                    }
+                    finally
+                    {
+                        (ses as IDisposable)?.Dispose();
+                    }
+                }
+            }
+            finally
+            {
+                (sessions as IDisposable)?.Dispose();
             }
         }
         catch { }
@@ -946,7 +992,11 @@ public sealed class EmbeddedVideo : IVideoSurface
         _video.MediaFailed += (_, e) =>
         {
             Config.Log(e.ErrorException);
-            if (_currentFile != null) WallpaperEngine.FallbackToWebVideo(_currentFile);
+            if (_currentFile != null)
+            {
+                ParityLog.RecordRuntime(_currentFile, "ERROR", "VIDEO", "VIDEO_MEDIA_FAILED", "WPF MediaElement konnte Video nicht decodieren — Wechsel auf WebView2-Video-Fallback.", details: e.ErrorException?.Message);
+                WallpaperEngine.FallbackToWebVideo(_currentFile);
+            }
         };
         DesktopLayer.CoveredChanged += OnCovered;
         Microsoft.Win32.SystemEvents.PowerModeChanged += OnPower;
@@ -988,10 +1038,15 @@ public sealed class EmbeddedVideo : IVideoSurface
                (s.WallpaperPauseOnBatterySaver && Native.BatterySaverOn());
     }
 
-    void OnCovered(bool _) => UpdatePause();
+    void OnCovered(bool _)
+    {
+        if (!_video.Dispatcher.CheckAccess()) { _video.Dispatcher.BeginInvoke(() => UpdatePause()); return; }
+        UpdatePause();
+    }
 
     void UpdatePause(bool force = false)
     {
+        if (_closed) return;
         bool pause = ShouldPause();
         if (pause && (!_paused || force)) { _video.Pause(); _paused = true; }
         else if (!pause && (_paused || force))

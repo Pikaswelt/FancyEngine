@@ -105,7 +105,7 @@ public sealed class AppWallpaperWindow : Window, IVideoSurface
 
     IntPtr OnLowLevelMouse(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        if (nCode >= 0 && !_paused && _childHwnd != IntPtr.Zero && !DesktopLayer.Covered)
+        if (nCode >= 0 && !_paused && _childHwnd != IntPtr.Zero && !DesktopLayer.Covered && Native.IsWindow(_childHwnd))
         {
             int msg = wParam.ToInt32();
             if (msg is Native.WM_MOUSEMOVE or Native.WM_LBUTTONDOWN or Native.WM_LBUTTONUP
@@ -120,7 +120,7 @@ public sealed class AppWallpaperWindow : Window, IVideoSurface
                     {
                         var pt = info.pt;
                         Native.ScreenToClient(_childHwnd, ref pt);
-                        IntPtr lp = new((pt.y << 16) | (pt.x & 0xFFFF));
+                        IntPtr lp = new(unchecked((int)(((pt.y & 0xFFFF) << 16) | (pt.x & 0xFFFF))));
                         IntPtr wp = msg == Native.WM_MOUSEWHEEL
                             ? new((int)(info.mouseData & 0xFFFF0000))
                             : (msg == Native.WM_LBUTTONDOWN ? new IntPtr(1) : IntPtr.Zero);
@@ -159,6 +159,7 @@ public sealed class AppWallpaperWindow : Window, IVideoSurface
         var dir = Path.GetDirectoryName(manifestPath) ?? "";
 
         // Sofort Vorschau-Bild anzeigen, damit es nie schwarz flackert
+        _preview.Source = null;
         var previewPath = WallpaperEngine.GetPreviewPath(manifestPath);
         if (!string.IsNullOrEmpty(previewPath) && File.Exists(previewPath))
         {
@@ -181,8 +182,22 @@ public sealed class AppWallpaperWindow : Window, IVideoSurface
             _status.Text = "";
             return;
         }
-        var exePath = Path.IsPathRooted(exeRel) ? exeRel : Path.Combine(dir, exeRel.Replace('/', '\\').TrimStart('\\'));
-        if (!File.Exists(exePath))
+        string exePath;
+        if (Path.IsPathRooted(exeRel))
+        {
+            exePath = Path.GetFullPath(exeRel);
+        }
+        else
+        {
+            var baseDir = Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            exePath = Path.GetFullPath(Path.Combine(dir, exeRel.Replace('/', '\\').TrimStart('\\')));
+            if (!exePath.StartsWith(baseDir, StringComparison.OrdinalIgnoreCase))
+            {
+                _status.Text = "";
+                return;
+            }
+        }
+        if (!string.Equals(Path.GetExtension(exePath), ".exe", StringComparison.OrdinalIgnoreCase) || !File.Exists(exePath))
         {
             _status.Text = "";
             return;
@@ -195,8 +210,11 @@ public sealed class AppWallpaperWindow : Window, IVideoSurface
 
     async Task LaunchAndEmbedAsync(string exePath, string workDir, string extraArgs, bool muted, double volume, CancellationToken ct)
     {
+        Process? proc = null;
+        bool embedded = false;
         try
         {
+            if (ct.IsCancellationRequested) return;
             var hostHwnd = Native.Handle(this);
             var scr = Native.PrimaryScreenBounds();
 
@@ -210,8 +228,9 @@ public sealed class AppWallpaperWindow : Window, IVideoSurface
                 WindowStyle = ProcessWindowStyle.Normal
             };
 
-            var proc = Process.Start(psi);
+            proc = Process.Start(psi);
             if (proc == null) return;
+            if (ct.IsCancellationRequested) return;
             _childProc = proc;
             WallpaperAudioDucking.RegisterOwnPid((uint)proc.Id);
 
@@ -250,12 +269,32 @@ public sealed class AppWallpaperWindow : Window, IVideoSurface
                 _status.Text = "";
                 SetAudio(muted, volume);
                 UpdatePause();
+                embedded = true;
             });
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
             Config.Log(ex);
+        }
+        finally
+        {
+            if (!embedded && proc != null)
+            {
+                try { WallpaperAudioDucking.UnregisterOwnPid((uint)proc.Id); } catch { }
+                try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
+                if (ReferenceEquals(_childProc, proc))
+                {
+                    _childProc = null;
+                    _childHwnd = IntPtr.Zero;
+                    proc.Dispose();
+                }
+                else
+                {
+                    try { proc.Dispose(); } catch { }
+                }
+                try { _ = Dispatcher.BeginInvoke(() => _status.Text = ""); } catch { }
+            }
         }
     }
 
@@ -311,6 +350,11 @@ public sealed class AppWallpaperWindow : Window, IVideoSurface
 
     void UpdatePause()
     {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(UpdatePause);
+            return;
+        }
         if (_childHwnd == IntPtr.Zero || !Native.IsWindow(_childHwnd)) return;
         bool pause = ShouldPause();
         if (pause == _paused) return;

@@ -29,7 +29,7 @@ public partial class LauncherWindow : Window
 
     List<AppEntry> _all = new();
     readonly DispatcherTimer _clock = new() { Interval = TimeSpan.FromSeconds(1) };
-    bool _syncingDnd;
+    bool _syncingDnd, _loadingApps;
     long _cpuIdle, _cpuTotal;
     Action? _smartAction;
     string? _loadedBgImage;
@@ -63,41 +63,54 @@ public partial class LauncherWindow : Window
 
     public async void ShowLauncher()
     {
-        var scr = Native.PrimaryScreenBounds();
-        var cfg = Config.Current.Launcher;
-
-        ApplyCustomization(cfg);
-
-        Root.Opacity = 0;
-        Show();
-        Native.PlaceOn(this, scr);
-        ApplyWindowBackdrop(cfg);
-
-        Greeting.Text = Txt.Expand(string.IsNullOrWhiteSpace(cfg.GreetingFormat) ? "{greeting}, {user}" : cfg.GreetingFormat);
-        UpdateClock();
-        UpdateSysStats();
-        _clock.Start();
-
-        Search.Text = "";
-        _syncingDnd = true;
-        DndToggle.IsChecked = Config.Current.NotificationsDoNotDisturb;
-        _syncingDnd = false;
-        UpdateNotesState();
-        LoadPinned();
-        LoadQuickPlaces();
-
-        Native.ForceForeground(this);
-        if (cfg.ShowSearch) Search.Focus();
-
-        PlayOpenAnimation(cfg.AnimationStyle);
-
-        if (_all.Count == 0 && cfg.ShowAllApps)
+        try
         {
-            SectionTitle.Text = "APPS WERDEN GELADEN …";
-            try { _all = await AppIndex.GetAsync(); }
-            catch (Exception ex) { Config.Log(ex); }
+            var scr = Native.PrimaryScreenBounds();
+            var cfg = Config.Current.Launcher;
+
+            ApplyCustomization(cfg);
+
+            Root.Opacity = 0;
+            Show();
+            Native.PlaceOn(this, scr);
+            ApplyWindowBackdrop(cfg);
+
+            Greeting.Text = Txt.Expand(string.IsNullOrWhiteSpace(cfg.GreetingFormat) ? "{greeting}, {user}" : cfg.GreetingFormat);
+            UpdateClock();
+            UpdateSysStats();
+            _clock.Start();
+
+            Search.Text = "";
+            _syncingDnd = true;
+            DndToggle.IsChecked = Config.Current.NotificationsDoNotDisturb;
+            _syncingDnd = false;
+            UpdateNotesState();
+            LoadPinned();
+            LoadQuickPlaces();
+
+            Native.ForceForeground(this);
+            if (cfg.ShowSearch) Search.Focus();
+
+            PlayOpenAnimation(cfg.AnimationStyle);
+
+            if (_all.Count == 0 && cfg.ShowAllApps)
+            {
+                SectionTitle.Text = "APPS WERDEN GELADEN …";
+                if (!_loadingApps)
+                {
+                    _loadingApps = true;
+                    try { _all = await AppIndex.GetAsync(); }
+                    catch (Exception ex) { Config.Log(ex); }
+                    finally { _loadingApps = false; }
+                }
+                if (!IsVisible) return;
+            }
+            Filter();
         }
-        Filter();
+        catch (Exception ex)
+        {
+            Config.Log(ex);
+        }
     }
 
     public void HideLauncher()
@@ -172,6 +185,12 @@ public partial class LauncherWindow : Window
         double radius = isFull ? 0 : Math.Clamp(cfg.CornerRadius, 0, 38);
         MenuCard.CornerRadius = new CornerRadius(radius);
 
+        static double ClampSize(double val, double min, double cap, double avail)
+        {
+            double hi = Math.Max(160, Math.Min(cap, avail));
+            return Math.Clamp(val, Math.Min(min, hi), hi);
+        }
+
         if (isFull)
         {
             MenuCard.HorizontalAlignment = HorizontalAlignment.Stretch;
@@ -197,7 +216,7 @@ public partial class LauncherWindow : Window
         {
             MenuCard.HorizontalAlignment = HorizontalAlignment.Left;
             MenuCard.VerticalAlignment = VerticalAlignment.Stretch;
-            MenuCard.Width = Math.Clamp(cfg.Width, 340, Math.Min(760, wa.Width - 24));
+            MenuCard.Width = ClampSize(cfg.Width, 340, 760, wa.Width - 24);
             MenuCard.Height = double.NaN;
             MenuCard.Margin = new Thickness(leftInset + 12, topInset + 12, 0, bottomInset + 12);
             Body.MaxWidth = double.PositiveInfinity;
@@ -207,8 +226,8 @@ public partial class LauncherWindow : Window
         {
             MenuCard.HorizontalAlignment = HorizontalAlignment.Center;
             MenuCard.VerticalAlignment = VerticalAlignment.Center;
-            MenuCard.Width = Math.Clamp(cfg.Width, 480, Math.Min(980, wa.Width - 40));
-            MenuCard.Height = Math.Clamp(cfg.Height, 360, Math.Min(740, wa.Height - 40));
+            MenuCard.Width = ClampSize(cfg.Width, 480, 980, wa.Width - 40);
+            MenuCard.Height = ClampSize(cfg.Height, 360, 740, wa.Height - 40);
             MenuCard.Margin = new Thickness(leftInset, topInset, rightInset, bottomInset);
             Body.MaxWidth = double.PositiveInfinity;
             Body.Margin = new Thickness(24, 20, 24, 18);
@@ -217,8 +236,8 @@ public partial class LauncherWindow : Window
         {
             MenuCard.HorizontalAlignment = mode == "left" ? HorizontalAlignment.Left : HorizontalAlignment.Center;
             MenuCard.VerticalAlignment = VerticalAlignment.Bottom;
-            MenuCard.Width = Math.Clamp(cfg.Width, 520, Math.Min(1400, wa.Width - 28));
-            MenuCard.Height = Math.Clamp(cfg.Height, 440, Math.Min(920, wa.Height - 28));
+            MenuCard.Width = ClampSize(cfg.Width, 520, 1400, wa.Width - 28);
+            MenuCard.Height = ClampSize(cfg.Height, 440, 920, wa.Height - 28);
             MenuCard.Margin = new Thickness(leftInset + (mode == "left" ? 14 : 0), topInset + 14, rightInset, bottomInset + 14);
             Body.MaxWidth = double.PositiveInfinity;
             Body.Margin = new Thickness(24, 20, 24, 18);
@@ -257,7 +276,6 @@ public partial class LauncherWindow : Window
         {
             if (!string.Equals(_loadedBgImage, cfg.BackgroundImage, StringComparison.OrdinalIgnoreCase))
             {
-                _loadedBgImage = cfg.BackgroundImage;
                 try
                 {
                     var bi = new BitmapImage();
@@ -268,8 +286,13 @@ public partial class LauncherWindow : Window
                     bi.EndInit();
                     bi.Freeze();
                     CustomBgImage.Source = bi;
+                    _loadedBgImage = cfg.BackgroundImage;
                 }
-                catch { CustomBgImage.Source = null; }
+                catch
+                {
+                    CustomBgImage.Source = null;
+                    _loadedBgImage = null;
+                }
             }
             CustomBgImage.Opacity = Math.Clamp(cfg.BackgroundImageOpacity, 0.1, 1.0);
             CustomBgImage.Visibility = Visibility.Visible;
@@ -277,6 +300,8 @@ public partial class LauncherWindow : Window
         }
         else
         {
+            CustomBgImage.Source = null;
+            _loadedBgImage = null;
             CustomBgImage.Visibility = Visibility.Collapsed;
             CustomBgScrim.Visibility = Visibility.Collapsed;
         }
@@ -501,7 +526,8 @@ public partial class LauncherWindow : Window
             try
             {
                 var expr = q.Replace(',', '.');
-                var val = new DataTable().Compute(expr, null);
+                using var dt = new DataTable();
+                var val = dt.Compute(expr, null);
                 if (val is IConvertible conv)
                 {
                     var dec = Convert.ToDecimal(conv);
@@ -613,7 +639,7 @@ public partial class LauncherWindow : Window
     void Root_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (!Config.Current.Launcher.CloseOnOutsideClick) return;
-        if (e.OriginalSource == Root || e.OriginalSource is System.Windows.Shapes.Ellipse) HideLauncher();
+        if (e.OriginalSource == Root) HideLauncher();
     }
 
     void Open(AppEntry a)

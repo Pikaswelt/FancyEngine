@@ -34,7 +34,7 @@ public partial class LockWindow : Window
     {
         InitializeComponent();
         _previewMode = previewMode;
-        var screen = WF.Screen.PrimaryScreen!.Bounds;
+        var screen = Native.PrimaryScreenBounds();
 
         var c = Theme.Accent;
         Fallback.Fill = Theme.Frozen(new LinearGradientBrush(Color.FromRgb((byte)(c.R / 3), (byte)(c.G / 3), (byte)(c.B / 3)), Colors.Black, 60));
@@ -52,11 +52,20 @@ public partial class LockWindow : Window
             };
             WallpaperVideo.Effect = _videoBlur;
             WallpaperVideo.IsMuted = Config.Current.LockVideoMuted;
-            WallpaperVideo.Source = new Uri(mediaPath);
-            WallpaperVideo.Visibility = Visibility.Visible;
-            WallpaperVideo.MediaEnded += (_, _) => { WallpaperVideo.Position = TimeSpan.Zero; WallpaperVideo.Play(); };
-            WallpaperVideo.MediaFailed += (_, e) => Config.Log(e.ErrorException);
-            WallpaperVideo.Play();
+            try
+            {
+                WallpaperVideo.Source = new Uri(System.IO.Path.GetFullPath(mediaPath), UriKind.Absolute);
+                WallpaperVideo.Visibility = Visibility.Visible;
+                WallpaperVideo.MediaEnded += (_, _) => { WallpaperVideo.Position = TimeSpan.Zero; WallpaperVideo.Play(); };
+                WallpaperVideo.MediaFailed += (_, e) => Config.Log(e.ErrorException);
+                WallpaperVideo.Play();
+            }
+            catch (Exception ex)
+            {
+                Config.Log(ex);
+                _hasVideo = false;
+                WallpaperVideo.Visibility = Visibility.Collapsed;
+            }
         }
         else
         {
@@ -69,7 +78,7 @@ public partial class LockWindow : Window
             }
             else
             {
-                WallpaperBlur.Source = WallpaperProvider.GetBlurred((double)screen.Width / screen.Height);
+                WallpaperBlur.Source = WallpaperProvider.GetBlurred((double)screen.Width / Math.Max(1, screen.Height));
                 WallpaperBlur.Opacity = 1;
             }
         }
@@ -118,6 +127,8 @@ public partial class LockWindow : Window
             {
                 try { WallpaperVideo.Stop(); WallpaperVideo.Close(); WallpaperVideo.Source = null; } catch { }
             }
+            WallpaperSharp.Source = null;
+            WallpaperBlur.Source = null;
         };
         PreviewKeyDown += OnKey;
         MouseDown += (_, _) =>
@@ -301,31 +312,40 @@ public partial class LockWindow : Window
     {
         if (_busy || _pin.Length == 0 || DateTime.Now < _cooldownUntil) return;
         _busy = true;
-        var attempt = _pin.ToString();
-        bool ok = await Task.Run(() => Config.VerifyPin(attempt)); // Hash-Berechnung blockiert die Animation nicht
-        _busy = false;
-
-        if (ok)
+        bool ok = false;
+        try
         {
-            _allowClose = true;
-            _backToClock.Stop();
-            var fade = new DoubleAnimation(0, TimeSpan.FromMilliseconds(140)) { EasingFunction = new CubicEase() };
-            fade.Completed += (_, _) => { Unlocked?.Invoke(); Close(); };
-            Root.BeginAnimation(OpacityProperty, fade);
-            return;
-        }
+            var attempt = _pin.ToString();
+            ok = await Task.Run(() => Config.VerifyPin(attempt)); // Hash-Berechnung blockiert die Animation nicht
 
-        _fails++;
-        _pin.Clear();
-        UpdateDots();
-        Shake();
-        if (_fails % 5 == 0)
-        {
-            _cooldownUntil = DateTime.Now.AddSeconds(30 * (_fails / 5));
-            UpdateCooldown();
-            _cooldownTimer.Start();
+            if (ok)
+            {
+                _allowClose = true;
+                _backToClock.Stop();
+                var fade = new DoubleAnimation(0, TimeSpan.FromMilliseconds(140)) { EasingFunction = new CubicEase() };
+                fade.Completed += (_, _) => { Unlocked?.Invoke(); Close(); };
+                Root.BeginAnimation(OpacityProperty, fade);
+                return;
+            }
+
+            _busy = false;
+            _fails++;
+            _pin.Clear();
+            UpdateDots();
+            Shake();
+            if (_fails % 5 == 0)
+            {
+                _cooldownUntil = DateTime.Now.AddSeconds(30 * (_fails / 5));
+                UpdateCooldown();
+                _cooldownTimer.Start();
+            }
+            else Message.Text = "Falsche PIN";
         }
-        else Message.Text = "Falsche PIN";
+        catch (Exception ex)
+        {
+            Config.Log(ex);
+            _busy = false;
+        }
     }
 
     void UpdateCooldown()

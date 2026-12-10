@@ -82,10 +82,17 @@ public static class Launch
                 return;
 
             Native.AllowSetForegroundWindow(Native.ASFW_ANY);
-            var psi = t.StartsWith("shell:", StringComparison.OrdinalIgnoreCase)
-                ? new ProcessStartInfo("explorer.exe", $"\"{t}\"") { UseShellExecute = true }
-                : new ProcessStartInfo(t) { UseShellExecute = true, Arguments = args ?? "" };
-            Process.Start(psi)?.Dispose();
+            if (t.StartsWith("shell:", StringComparison.OrdinalIgnoreCase))
+            {
+                var psi = new ProcessStartInfo("explorer.exe") { UseShellExecute = false };
+                psi.ArgumentList.Add(t);
+                Process.Start(psi)?.Dispose();
+            }
+            else
+            {
+                var psi = new ProcessStartInfo(t) { UseShellExecute = true, Arguments = args ?? "" };
+                Process.Start(psi)?.Dispose();
+            }
         }
         catch (Exception ex)
         {
@@ -386,7 +393,7 @@ public static class IconLoader
                         try
                         {
                             var bytes = await FaviconHttp.GetByteArrayAsync(favUrl);
-                            if (bytes.Length >= 64) { data = bytes; break; }
+                            if (bytes.Length >= 64 && bytes.Length <= 2 * 1024 * 1024) { data = bytes; break; }
                         }
                         catch { }
                     }
@@ -446,18 +453,22 @@ public static class IconLoader
             return null;
 
         IntPtr hbmp = IntPtr.Zero;
+        IShellItemImageFactory? factory = null;
         try
         {
             var iid = typeof(IShellItemImageFactory).GUID;
-            SHCreateItemFromParsingName(path, IntPtr.Zero, ref iid, out var factory);
+            SHCreateItemFromParsingName(path, IntPtr.Zero, ref iid, out factory);
             int hr = factory.GetImage(new SIZE { cx = size, cy = size }, flags, out hbmp);
             if (hr != 0 && (flags & SIIGBF_BIGGERSIZEOK) != 0)
                 hr = factory.GetImage(new SIZE { cx = size, cy = size }, flags & ~SIIGBF_BIGGERSIZEOK, out hbmp);
-            Marshal.ReleaseComObject(factory);
             return hr == 0 && hbmp != IntPtr.Zero ? FromHBitmap(hbmp, isIcon: (flags & SIIGBF_ICONONLY) != 0) : null;
         }
         catch { return null; }
-        finally { if (hbmp != IntPtr.Zero) DeleteObject(hbmp); }
+        finally
+        {
+            if (factory != null) try { Marshal.ReleaseComObject(factory); } catch { }
+            if (hbmp != IntPtr.Zero) DeleteObject(hbmp);
+        }
     }
 
     static BitmapSource? FromHBitmap(IntPtr hbmp, bool isIcon)
@@ -643,25 +654,50 @@ public static class AppIndex
     static List<AppEntry> Scan()
     {
         var list = new List<AppEntry>();
+        object? shellObj = null, folderObj = null, itemsObj = null;
         try
         {
-            dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application")!)!;
-            dynamic folder = shell.NameSpace("shell:::{4234d49b-0245-4df3-b780-3893943456e1}"); // AppsFolder
-            dynamic items = folder.Items();
-            int n = items.Count;
-            for (int i = 0; i < n; i++)
+            shellObj = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application")!)!;
+            dynamic shell = shellObj;
+            folderObj = shell.NameSpace("shell:::{4234d49b-0245-4df3-b780-3893943456e1}"); // AppsFolder
+            if (folderObj != null)
             {
-                dynamic it = items.Item(i);
-                string name = it.Name, path = it.Path;
-                if (string.IsNullOrWhiteSpace(name) || path.StartsWith("http", StringComparison.OrdinalIgnoreCase)) continue;
-                list.Add(new AppEntry(name, @"shell:AppsFolder\" + path));
+                dynamic folder = folderObj;
+                itemsObj = folder.Items();
+                if (itemsObj != null)
+                {
+                    dynamic items = itemsObj;
+                    int n = items.Count;
+                    for (int i = 0; i < n; i++)
+                    {
+                        object? itObj = null;
+                        try
+                        {
+                            itObj = items.Item(i);
+                            if (itObj == null) continue;
+                            dynamic it = itObj;
+                            string name = it.Name, path = it.Path;
+                            if (string.IsNullOrWhiteSpace(name) || path.StartsWith("http", StringComparison.OrdinalIgnoreCase)) continue;
+                            list.Add(new AppEntry(name, @"shell:AppsFolder\" + path));
+                        }
+                        finally
+                        {
+                            if (itObj != null) try { Marshal.FinalReleaseComObject(itObj); } catch { }
+                        }
+                    }
+                }
             }
-            Marshal.FinalReleaseComObject(shell);
         }
         catch (Exception ex)
         {
             Config.Log(ex);
             list = ScanStartMenu();
+        }
+        finally
+        {
+            if (itemsObj != null) try { Marshal.FinalReleaseComObject(itemsObj); } catch { }
+            if (folderObj != null) try { Marshal.FinalReleaseComObject(folderObj); } catch { }
+            if (shellObj != null) try { Marshal.FinalReleaseComObject(shellObj); } catch { }
         }
 
         return list
