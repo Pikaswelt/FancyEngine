@@ -19,10 +19,16 @@ public partial class LockWindow : Window
     readonly DispatcherTimer _clock = new();
     readonly DispatcherTimer _backToClock = new() { Interval = TimeSpan.FromSeconds(30) };
     readonly DispatcherTimer _cooldownTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    readonly DispatcherTimer _videoWatchdog = new() { Interval = TimeSpan.FromMilliseconds(950) };
     bool _pinVisible, _allowClose, _busy;
     readonly bool _previewMode;
     readonly bool _hasVideo;
+    readonly string? _videoPath;
+    readonly System.Drawing.Rectangle _screen;
     readonly System.Windows.Media.Effects.BlurEffect? _videoBlur;
+    WebVideoBackdropWindow? _webBackdrop;
+    bool _usingWebVideo;
+    bool _mediaElementReady;
     int _fails;
     DateTime _cooldownUntil;
 
@@ -35,36 +41,73 @@ public partial class LockWindow : Window
         InitializeComponent();
         _previewMode = previewMode;
         var screen = Native.PrimaryScreenBounds();
+        _screen = screen;
 
         var c = Theme.Accent;
         Fallback.Fill = Theme.Frozen(new LinearGradientBrush(Color.FromRgb((byte)(c.R / 3), (byte)(c.G / 3), (byte)(c.B / 3)), Colors.Black, 60));
 
         var mediaPath = WallpaperProvider.FindLockMediaPath();
-        if (mediaPath != null && WallpaperEngine.IsVideo(mediaPath))
+        if (mediaPath != null && (WallpaperEngine.IsVideo(mediaPath) || mediaPath.EndsWith(".gif", StringComparison.OrdinalIgnoreCase)))
         {
             _hasVideo = true;
-            WallpaperSharp.Source = WallpaperProvider.GetSharp(screen.Width); // Standbild bis das erste Videobild da ist
+            _videoPath = System.IO.Path.GetFullPath(mediaPath);
+            WallpaperSharp.Source = WallpaperProvider.GetSharp(screen.Width) ?? IconLoader.Thumbnail(mediaPath, 1920);
             _videoBlur = new System.Windows.Media.Effects.BlurEffect
             {
                 Radius = 0,
                 KernelType = System.Windows.Media.Effects.KernelType.Gaussian,
                 RenderingBias = System.Windows.Media.Effects.RenderingBias.Performance
             };
-            WallpaperVideo.Effect = _videoBlur;
-            WallpaperVideo.IsMuted = Config.Current.LockVideoMuted;
-            try
+            if (!WallpaperEngine.IsWebVideo(_videoPath))
             {
-                WallpaperVideo.Source = new Uri(System.IO.Path.GetFullPath(mediaPath), UriKind.Absolute);
+                WallpaperVideo.IsMuted = Config.Current.LockVideoMuted;
+                WallpaperVideo.Volume = 1.0;
+                try
+                {
+                    WallpaperVideo.Source = new Uri(_videoPath, UriKind.Absolute);
+                }
+                catch (Exception ex)
+                {
+                    Config.Log(ex);
+                    SwitchToWebVideo();
+                }
                 WallpaperVideo.Visibility = Visibility.Visible;
-                WallpaperVideo.MediaEnded += (_, _) => { WallpaperVideo.Position = TimeSpan.Zero; WallpaperVideo.Play(); };
-                WallpaperVideo.MediaFailed += (_, e) => Config.Log(e.ErrorException);
-                WallpaperVideo.Play();
-            }
-            catch (Exception ex)
-            {
-                Config.Log(ex);
-                _hasVideo = false;
-                WallpaperVideo.Visibility = Visibility.Collapsed;
+                WallpaperVideo.MediaOpened += (_, _) =>
+                {
+                    if (_usingWebVideo) return;
+                    try
+                    {
+                        WallpaperVideo.Play();
+                        if (WallpaperVideo.NaturalVideoWidth > 0)
+                        {
+                            _mediaElementReady = true;
+                            WallpaperVideo.Opacity = 1;
+                        }
+                    }
+                    catch { SwitchToWebVideo(); }
+                };
+                WallpaperVideo.MediaEnded += (_, _) =>
+                {
+                    if (_usingWebVideo) return;
+                    try { WallpaperVideo.Position = TimeSpan.Zero; WallpaperVideo.Play(); } catch { }
+                };
+                WallpaperVideo.MediaFailed += (_, e) =>
+                {
+                    Config.Log(e.ErrorException);
+                    SwitchToWebVideo();
+                };
+                _videoWatchdog.Tick += (_, _) =>
+                {
+                    _videoWatchdog.Stop();
+                    if (_usingWebVideo || _allowClose) return;
+                    bool playing = _mediaElementReady && WallpaperVideo.NaturalVideoWidth > 0 && WallpaperVideo.Position > TimeSpan.Zero;
+                    if (playing)
+                    {
+                        WallpaperVideo.Opacity = 1;
+                        return;
+                    }
+                    SwitchToWebVideo();
+                };
             }
         }
         else
@@ -108,6 +151,16 @@ public partial class LockWindow : Window
         Loaded += (_, _) =>
         {
             Native.PlaceOn(this, screen);
+            if (_hasVideo && _videoPath != null)
+            {
+                if (WallpaperEngine.IsWebVideo(_videoPath))
+                    SwitchToWebVideo();
+                else
+                {
+                    try { WallpaperVideo.Play(); } catch (Exception ex) { Config.Log(ex); SwitchToWebVideo(); }
+                    _videoWatchdog.Start();
+                }
+            }
             Root.BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(400)));
             Zoom(1.0, 1100);
             Keyboard.Focus(this);
@@ -115,7 +168,12 @@ public partial class LockWindow : Window
         Deactivated += (_, _) =>
         {
             if (!_allowClose && !_previewMode)
-                Dispatcher.BeginInvoke(() => { Topmost = true; Native.ForceForeground(this); }, DispatcherPriority.Background);
+                Dispatcher.BeginInvoke(() =>
+                {
+                    Topmost = true;
+                    Native.ForceForeground(this);
+                    SyncWebBackdrop();
+                }, DispatcherPriority.Background);
         };
         Closing += (_, e) => { if (!_allowClose && !_previewMode && !App.Exiting) e.Cancel = true; };
         Closed += (_, _) =>
@@ -123,17 +181,21 @@ public partial class LockWindow : Window
             _clock.Stop();
             _backToClock.Stop();
             _cooldownTimer.Stop();
+            _videoWatchdog.Stop();
             if (_hasVideo)
             {
                 try { WallpaperVideo.Stop(); WallpaperVideo.Close(); WallpaperVideo.Source = null; } catch { }
             }
             WallpaperSharp.Source = null;
             WallpaperBlur.Source = null;
+            _webBackdrop?.CloseBackdrop();
+            _webBackdrop = null;
         };
         PreviewKeyDown += OnKey;
         MouseDown += (_, _) =>
         {
             if (_previewMode) PreviewClose();
+            else if (!Config.HasPin) UnlockWithoutPin();
             else ShowPin();
         };
     }
@@ -170,16 +232,77 @@ public partial class LockWindow : Window
         SetBackdrop(true);
     }
 
+    /// <summary>Nahtloser Wechsel auf GPU-beschleunigtes WebView2-HTML5-Video (für 4K60, HEVC, AV1, VP9, WebM).</summary>
+    void SwitchToWebVideo()
+    {
+        if (_usingWebVideo || _allowClose || string.IsNullOrWhiteSpace(_videoPath)) return;
+        _usingWebVideo = true;
+        _videoWatchdog.Stop();
+        WallpaperEngine.MarkWebVideo(_videoPath);
+        try { WallpaperVideo.Stop(); WallpaperVideo.Close(); WallpaperVideo.Source = null; WallpaperVideo.Visibility = Visibility.Collapsed; } catch { }
+
+        try
+        {
+            _webBackdrop = new WebVideoBackdropWindow();
+            _webBackdrop.FirstFrameReady += () => Dispatcher.BeginInvoke(() =>
+            {
+                if (_allowClose) return;
+                SyncWebBackdrop();
+                var fadeOut = new DoubleAnimation(0, TimeSpan.FromMilliseconds(220));
+                WallpaperLayer.BeginAnimation(OpacityProperty, fadeOut);
+                Fallback.BeginAnimation(OpacityProperty, fadeOut);
+            });
+            _webBackdrop.Load(_videoPath, Config.Current.LockVideoMuted, autoplay: true);
+            SyncWebBackdrop();
+        }
+        catch (Exception ex) { Config.Log(ex); }
+    }
+
+    void SyncWebBackdrop()
+    {
+        if (_webBackdrop == null || _allowClose) return;
+        var hwnd = Native.Handle(this);
+        if (hwnd == IntPtr.Zero) return;
+        _webBackdrop.SyncToRect(_screen.X, _screen.Y, _screen.Width, _screen.Height, hwnd, cornerRadiusPx: 0, show: true);
+    }
+
     /// <summary>Hintergrund weichzeichnen und abdunkeln (PIN) bzw. wieder scharf (Uhr).</summary>
     void SetBackdrop(bool soft)
     {
         var d = TimeSpan.FromMilliseconds(soft ? 350 : 450);
-        if (_hasVideo && _videoBlur != null)
-            _videoBlur.BeginAnimation(System.Windows.Media.Effects.BlurEffect.RadiusProperty, new DoubleAnimation(soft ? 42 : 0, d));
+        if (_usingWebVideo && _webBackdrop != null)
+        {
+            _webBackdrop.SetBlur(soft ? 24 : 0, soft ? 1.04 : 1.0);
+        }
+        else if (_hasVideo && _videoBlur != null)
+        {
+            if (soft)
+            {
+                WallpaperVideo.Effect = _videoBlur;
+                _videoBlur.BeginAnimation(System.Windows.Media.Effects.BlurEffect.RadiusProperty, new DoubleAnimation(42, d));
+            }
+            else
+            {
+                var clear = new DoubleAnimation(0, d);
+                clear.Completed += (_, _) => { if (!_pinVisible) WallpaperVideo.Effect = null; };
+                _videoBlur.BeginAnimation(System.Windows.Media.Effects.BlurEffect.RadiusProperty, clear);
+            }
+        }
         else if (WallpaperSharp.Source != null)
             WallpaperBlur.BeginAnimation(OpacityProperty, new DoubleAnimation(soft ? 1 : 0, d));
         Dim.BeginAnimation(OpacityProperty, new DoubleAnimation(soft ? 0.36 : 0, d));
-        Zoom(soft ? 1.04 : 1.0, soft ? 500 : 600);
+        if (!_usingWebVideo) Zoom(soft ? 1.04 : 1.0, soft ? 500 : 600);
+    }
+
+    void UnlockWithoutPin()
+    {
+        if (_allowClose) return;
+        _allowClose = true;
+        _backToClock.Stop();
+        _webBackdrop?.PauseAndHide();
+        var fade = new DoubleAnimation(0, TimeSpan.FromMilliseconds(160)) { EasingFunction = new CubicEase() };
+        fade.Completed += (_, _) => { Unlocked?.Invoke(); Close(); };
+        Root.BeginAnimation(OpacityProperty, fade);
     }
 
     void Zoom(double to, int ms)
@@ -212,6 +335,11 @@ public partial class LockWindow : Window
         if (_previewMode)
         {
             PreviewClose();
+            return;
+        }
+        if (!Config.HasPin)
+        {
+            UnlockWithoutPin();
             return;
         }
         int digit = e.Key switch
@@ -322,6 +450,7 @@ public partial class LockWindow : Window
             {
                 _allowClose = true;
                 _backToClock.Stop();
+                _webBackdrop?.PauseAndHide();
                 var fade = new DoubleAnimation(0, TimeSpan.FromMilliseconds(140)) { EasingFunction = new CubicEase() };
                 fade.Completed += (_, _) => { Unlocked?.Invoke(); Close(); };
                 Root.BeginAnimation(OpacityProperty, fade);

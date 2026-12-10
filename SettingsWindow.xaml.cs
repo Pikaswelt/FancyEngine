@@ -1084,8 +1084,8 @@ public partial class SettingsWindow : Window
                 Toggle(Config.Current.TaskbarCompletelyHidden, v => { Config.Current.TaskbarCompletelyHidden = v; RefreshPage("desktop"); }), "\uE711"),
             Row("Taskleiste automatisch ausblenden", "Aus = die untere Leiste bleibt immer sichtbar · Ein = klappt auf dem Desktop animiert weg und fährt am unteren Rand wieder hoch",
                 Toggle(Config.Current.TaskbarHideOnDesktop, v => Config.Current.TaskbarHideOnDesktop = v), "\uE73F"),
-            Row("Fest im Desktop verankern (WorkerW / Progman)",
-                $"Verankert Video-, Web- & Szenen-Wallpaper direkt unter den Desktop-Symbolen – funktioniert auf Windows 10, Windows 11 21H2–24H2+ & Multi-Monitor. Status: {DesktopLayer.EmbedStatusText}",
+            Row("Fest im Windows-Desktop verankern (Standard)",
+                $"Ersetzt den Standard-Homescreen: verankert Video-, Web- & Szenen-Wallpaper sowie Widgets direkt im Windows-Desktop (Windows 10/11 & Multi-Monitor). Status: {DesktopLayer.EmbedStatusText}",
                 Toggle(Config.Current.EmbedInDesktop, v => { Config.Current.EmbedInDesktop = v; RefreshPage("desktop"); }), "")));
 
         p.Children.Add(Card(
@@ -1428,7 +1428,8 @@ public partial class SettingsWindow : Window
         var p = Page("Startmenü", "100 % anpassbares Windows-Tasten- & Extra-Menü-Tasten-Startmenü – Layout, Design, Module, angeheftete Apps, Rechner, Websuche und Energie-Buttons.");
 
         // ---- Aktivierung & Auslöse-Tasten ----
-        var testBtn = Btn("Startmenü jetzt testen", () => { SaveNow(); App.Current.ToggleLauncher(); }, accent: true);
+        var editLiveBtn = Btn("Startmenü direkt live bearbeiten", () => { SaveNow(); App.Current.OpenLauncherEditor(); }, accent: true);
+        var testBtn = Btn("Normal öffnen", () => { SaveNow(); App.Current.ToggleLauncher(); });
 
         var recBtn = Btn(_recordingExtraKey ? "Beliebige Taste drücken … (Esc = Abbruch)" : $"Taste aufnehmen ({cfg.ExtraMenuKeyLabel})", () =>
         {
@@ -1502,7 +1503,8 @@ public partial class SettingsWindow : Window
         AddKeyPreset("F12", 0x7B);
 
         p.Children.Add(Card(
-            Row("Vorschau", "Öffnet dein konfiguriertes Custom-Startmenü sofort zum Ausprobieren", testBtn, "\uE71D"),
+            Row("Direkt im Startmenü bearbeiten", "Öffnet dein Custom-Startmenü im Live-Editor: Widgets mit 1 Klick hinzufügen/entfernen, Spalten tauschen, Reihenfolge verschieben, Design & Bild/Video direkt live einstellen",
+                Buttons(editLiveBtn, testBtn), "\uE70F"),
             Row("Windows-Taste abfangen", "Kombinationen wie Win+E, Win+D, Win+R oder Win+Shift+S bleiben immer erhalten",
                 Segmented([("off", "Aus"), ("both", "Beide"), ("left", "Links"), ("right", "Rechts")],
                     cfg.WinKeyMode, v => { cfg.WinKeyMode = v; s.WinKeyOpensLauncher = v != "off"; }, "startmenu"), ""),
@@ -1542,35 +1544,180 @@ public partial class SettingsWindow : Window
                 layoutRows.Add(Row("Höhe", null, SliderBox(380, 900, cfg.Height, v => $"{v:0} px", v => cfg.Height = v, snap: 10)));
             layoutRows.Add(Row("Eckenradius", null, SliderBox(0, 36, cfg.CornerRadius, v => $"{v:0} px", v => cfg.CornerRadius = v, snap: 2)));
         }
+        if (cfg.LayoutMode != "fullscreen")
+        {
+            bool hasCustomPos = (cfg.CustomOffsetX ?? 0) != 0 || (cfg.CustomOffsetY ?? 0) != 0;
+            var resetPosBtn = Btn("Position zurücksetzen", () =>
+            {
+                cfg.CustomOffsetX = null;
+                cfg.CustomOffsetY = null;
+                Changed();
+                RefreshPage("startmenu");
+            });
+            resetPosBtn.IsEnabled = hasCustomPos;
+            layoutRows.Add(Row("Startmenü frei verschieben",
+                "Ziehe das Startmenü einfach an der Kopfzeile oder einer freien Fläche an jede beliebige Stelle (Doppelklick auf Kopfzeile setzt zurück)",
+                Toggle(cfg.AllowDragMove, v => cfg.AllowDragMove = v), "\uE7C2"));
+            layoutRows.Add(Row("Eigene Position",
+                hasCustomPos ? $"Verschoben um X: {cfg.CustomOffsetX ?? 0:+0;-0;0} px · Y: {cfg.CustomOffsetY ?? 0:+0;-0;0} px" : "Standard-Position aktiv",
+                resetPosBtn));
+        }
         p.Children.Add(Card(layoutRows.ToArray()));
 
         // ---- Optik & Hintergrund ----
         p.Children.Add(Section("Design & Hintergrund"));
         var bgColorInput = Input(cfg.BackgroundColor, v => { if (Theme.TryParse(v, out _)) cfg.BackgroundColor = v.Trim(); }, 130);
+        var currentBackdrop = string.Equals(cfg.BackdropMode, "video", StringComparison.OrdinalIgnoreCase) ||
+                              string.Equals(cfg.BackdropMode, "media", StringComparison.OrdinalIgnoreCase)
+            ? "image"
+            : cfg.BackdropMode;
+        var designPresets = new WrapPanel { Margin = new Thickness(0, 6, 0, 4) };
+        void AddDesignPreset(string label, Action apply, bool accent = false)
+        {
+            var b = Btn(label, () => { apply(); Changed(); RefreshPage("startmenu"); }, accent: accent);
+            b.Padding = new Thickness(11, 6, 11, 6);
+            b.FontSize = 12;
+            b.Margin = new Thickness(0, 0, 8, 6);
+            designPresets.Children.Add(b);
+        }
+        AddDesignPreset("Voller Fokus (Video / Bild)", () =>
+        {
+            cfg.BackdropMode = "image";
+            cfg.BackgroundOpacity = 0.0;
+            cfg.BackgroundImageOpacity = 1.0;
+            cfg.BackgroundScrimOpacity = 0.0;
+            cfg.CardOpacity = 0.0;
+            cfg.CardBorderOpacity = 0.0;
+            cfg.SearchOpacity = 0.08;
+            cfg.ShowAccentGlow = false;
+            cfg.OuterBorderVisible = false;
+            cfg.AccentBorder = false;
+            cfg.TextShadowEnabled = true;
+        }, accent: cfg.BackgroundOpacity <= 0.01 && cfg.CardOpacity <= 0.01);
+        AddDesignPreset("Klares Glas über Video / Bild", () =>
+        {
+            cfg.BackdropMode = "image";
+            cfg.BackgroundOpacity = 0.08;
+            cfg.BackgroundImageOpacity = 1.0;
+            cfg.BackgroundScrimOpacity = 0.18;
+            cfg.CardOpacity = 0.08;
+            cfg.CardBorderOpacity = 0.14;
+            cfg.SearchOpacity = 0.14;
+            cfg.ShowAccentGlow = false;
+            cfg.OuterBorderVisible = true;
+            cfg.TextShadowEnabled = true;
+        });
+        AddDesignPreset("Dunkles Acryl (Standard)", () =>
+        {
+            cfg.BackdropMode = "acrylic";
+            cfg.BackgroundOpacity = 0.80;
+            cfg.BackgroundScrimOpacity = 0.38;
+            cfg.CardOpacity = 0.09;
+            cfg.CardBorderOpacity = 0.12;
+            cfg.SearchOpacity = 0.14;
+            cfg.ShowAccentGlow = true;
+            cfg.OuterBorderVisible = true;
+            cfg.TextShadowEnabled = false;
+        });
+
         var designRows = new List<UIElement>
         {
-            Row("Hintergrund-Modus", "Acryl-Unschärfe, dunkles Glas, eigenes Hintergrundbild oder deckende Farbe",
-                Segmented([("acrylic", "Acryl"), ("glass", "Glas"), ("image", "Bild"), ("solid", "Solid")],
-                    cfg.BackdropMode, v => cfg.BackdropMode = v, "startmenu"), "\uE790"),
-            Row("Hintergrundfarbe", "Hex-Farbe (z. B. #140E1E, #0C0E14, #101824)", bgColorInput),
-            Row("Deckkraft", "Transparenz des Menü-Hintergrunds",
-                SliderBox(0.35, 1.0, cfg.BackgroundOpacity, v => $"{v * 100:0} %", v => cfg.BackgroundOpacity = v)),
+            Row("Schnell-Presets (Look)", "Mit 1 Klick Farben/Karten komplett ausblenden für 100 % Fokus auf dein Video oder Bild", null, "\uE790", designPresets),
+            Row("Hintergrund-Modus", "Acryl-Unschärfe, dunkles Glas, eigenes Bild oder Video oder deckende Farbe",
+                Segmented([("acrylic", "Acryl"), ("glass", "Glas"), ("image", "Bild / Video"), ("solid", "Solid")],
+                    currentBackdrop, v => cfg.BackdropMode = v, "startmenu"), "\uE790"),
+            Row("Hintergrundfarbe", "Hex-Farbe (z. B. #140E1E, #0C0E14, #101824) – bei 0 % Deckkraft komplett aus", bgColorInput),
+            Row("Farb-Deckkraft", "0 % = Farbe komplett aus (voller Fokus auf Bild/Video) · 100 % = vollständig deckend",
+                SliderBox(0.0, 1.0, cfg.BackgroundOpacity, v => v <= 0.005 ? "Aus (0 %)" : $"{v * 100:0} %", v => cfg.BackgroundOpacity = Math.Round(v, 2), snap: 0.02)),
+            Row("Karten-Hintergrund", "Deckkraft der App-, Schnellzugriff- & Mitteilungs-Karten (0 % = komplett durchsichtig)",
+                SliderBox(0.0, 0.85, cfg.CardOpacity, v => v <= 0.005 ? "Aus (0 %)" : $"{v * 100:0} %", v => cfg.CardOpacity = Math.Round(v, 2), snap: 0.02)),
+            Row("Karten-Rahmen", "Sichtbarkeit der dünnen Rahmen um die Karten (0 % = keine Rahmen)",
+                SliderBox(0.0, 0.60, cfg.CardBorderOpacity, v => v <= 0.005 ? "Aus (0 %)" : $"{v * 100:0} %", v => cfg.CardBorderOpacity = Math.Round(v, 2), snap: 0.02)),
+            Row("Suchfeld-Deckkraft", "Hintergrund des Suchfelds (0 % = komplett transparent)",
+                SliderBox(0.0, 0.85, cfg.SearchOpacity, v => v <= 0.005 ? "Aus (0 %)" : $"{v * 100:0} %", v => cfg.SearchOpacity = Math.Round(v, 2), snap: 0.02)),
+            Row("Text-Schatten", "Feiner Schatten unter Uhr & Überschriften – perfekt lesbar über hellen Videos/Bildern ohne Abdunklung",
+                Toggle(cfg.TextShadowEnabled, v => cfg.TextShadowEnabled = v)),
+            Row("Äußerer Menü-Rahmen", "Blendet den äußeren Rahmen um das gesamte Startmenü ein oder komplett aus",
+                Toggle(cfg.OuterBorderVisible, v => cfg.OuterBorderVisible = v)),
             Row("Akzent-Leuchten", "Weiche Farb-Glows im Hintergrund des Startmenüs", Toggle(cfg.ShowAccentGlow, v => cfg.ShowAccentGlow = v)),
             Row("Akzent-Rahmen", "Leuchtender Rahmen in deiner Akzentfarbe um das Startmenü", Toggle(cfg.AccentBorder, v => cfg.AccentBorder = v)),
         };
-        if (cfg.BackdropMode == "image")
+
+        void UseLauncherMedia(string? file)
         {
-            designRows.Add(Row("Eigenes Startmenü-Bild",
-                string.IsNullOrWhiteSpace(cfg.BackgroundImage) ? "Kein Bild gewählt" : System.IO.Path.GetFileName(cfg.BackgroundImage),
-                Buttons(
-                    Btn("Bild wählen …", () =>
+            cfg.BackgroundImage = file;
+            if (!string.IsNullOrWhiteSpace(file))
+                cfg.BackdropMode = "image";
+            Changed();
+            RefreshPage("startmenu");
+        }
+
+        bool isMediaMode = currentBackdrop == "image";
+        bool hasMediaFile = !string.IsNullOrWhiteSpace(cfg.BackgroundImage) && System.IO.File.Exists(cfg.BackgroundImage);
+        bool mediaIsVideo = hasMediaFile && (WallpaperEngine.IsVideo(cfg.BackgroundImage!) ||
+            System.IO.Path.GetExtension(cfg.BackgroundImage!).Equals(".webm", StringComparison.OrdinalIgnoreCase));
+
+        designRows.Add(Row("Eigenes Bild oder Video",
+            hasMediaFile
+                ? $"Aktiv ({(mediaIsVideo ? "Video" : "Bild")}): {System.IO.Path.GetFileName(cfg.BackgroundImage)}"
+                : "Wähle ein Bild (.png/.jpg/.webp) oder Video (.mp4/.webm/.mov) für dein Custom-Startmenü",
+            Buttons(
+                Btn("Bild / Video wählen …", () =>
+                {
+                    var d = new OpenFileDialog
                     {
-                        var d = new OpenFileDialog { Filter = "Bilder|*.png;*.jpg;*.jpeg;*.webp;*.bmp" };
-                        if (d.ShowDialog(this) == true) { cfg.BackgroundImage = d.FileName; Changed(); RefreshPage("startmenu"); }
-                    }, accent: true),
-                    Btn("Entfernen", () => { cfg.BackgroundImage = null; Changed(); RefreshPage("startmenu"); }))));
-            designRows.Add(Row("Bild-Helligkeit", null,
+                        Filter = "Bilder & Videos|*.mp4;*.m4v;*.wmv;*.mov;*.avi;*.mkv;*.webm;*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.jfif|Bilder|*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.jfif|Videos|*.mp4;*.m4v;*.wmv;*.mov;*.avi;*.mkv;*.webm|Alle Dateien|*.*"
+                    };
+                    if (d.ShowDialog(this) != true) return;
+                    try { UseLauncherMedia(WallpaperEngine.Import(d.FileName)); }
+                    catch { UseLauncherMedia(d.FileName); }
+                }, accent: true),
+                Btn("Entfernen", () =>
+                {
+                    cfg.BackgroundImage = null;
+                    if (isMediaMode) cfg.BackdropMode = "acrylic";
+                    Changed();
+                    RefreshPage("startmenu");
+                })), "\uEB9F"));
+
+        if (isMediaMode || hasMediaFile)
+        {
+            // Schnellwahl aus der vorhandenen Wallpaper-Bibliothek (Bilder & Videos)
+            var mediaLib = WallpaperEngine.Library()
+                .Where(f => WallpaperEngine.IsImage(f) || WallpaperEngine.IsVideo(f) ||
+                            System.IO.Path.GetExtension(f).Equals(".webm", StringComparison.OrdinalIgnoreCase))
+                .ToArray();
+            if (mediaLib.Length > 0 || hasMediaFile)
+            {
+                var gallery = new WrapPanel { Margin = new Thickness(0, 6, 0, 8) };
+                if (hasMediaFile && !mediaLib.Any(f => string.Equals(f, cfg.BackgroundImage, StringComparison.OrdinalIgnoreCase)))
+                    gallery.Children.Add(MediaTile(cfg.BackgroundImage, System.IO.Path.GetFileNameWithoutExtension(cfg.BackgroundImage!), true, UseLauncherMedia, allowDelete: false));
+                foreach (var f in mediaLib.Take(24))
+                    gallery.Children.Add(MediaTile(f, WallpaperEngine.GetDisplayName(f), string.Equals(f, cfg.BackgroundImage, StringComparison.OrdinalIgnoreCase), UseLauncherMedia, allowDelete: false));
+                designRows.Add(gallery);
+            }
+
+            designRows.Add(Row("Medien-Sichtbarkeit", "Wie stark das Bild oder Video im Startmenü sichtbar ist",
                 SliderBox(0.10, 1.0, cfg.BackgroundImageOpacity, v => $"{v * 100:0} %", v => cfg.BackgroundImageOpacity = v)));
+            designRows.Add(Row("Abdunklung (Lesbarkeit)", "Dunkler Schleier über dem Bild/Video, damit App-Namen gut lesbar bleiben",
+                SliderBox(0.0, 0.85, cfg.BackgroundScrimOpacity, v => $"{v * 100:0} %", v => cfg.BackgroundScrimOpacity = v)));
+            designRows.Add(Row("Ausschnitt-Zoom", "Bild oder Video vergrößern, um den perfekten Ausschnitt zu wählen",
+                SliderBox(1.0, 2.5, cfg.BackgroundMediaScale <= 0 ? 1.0 : cfg.BackgroundMediaScale, v => $"{v * 100:0} %", v => cfg.BackgroundMediaScale = Math.Round(v, 2), snap: 0.05)));
+            designRows.Add(Row("Horizontal verschieben (X)", "Verschiebt das Bild oder Video nach links/rechts",
+                SliderBox(-1.0, 1.0, cfg.BackgroundMediaOffsetX, v => $"{v * 100:+0;-0;0} %", v => cfg.BackgroundMediaOffsetX = Math.Round(v, 2), snap: 0.05)));
+            designRows.Add(Row("Vertikal verschieben (Y)", "Verschiebt das Bild oder Video nach oben/unten",
+                SliderBox(-1.0, 1.0, cfg.BackgroundMediaOffsetY, v => $"{v * 100:+0;-0;0} %", v => cfg.BackgroundMediaOffsetY = Math.Round(v, 2), snap: 0.05)));
+            designRows.Add(Row("Ausschnitt zurücksetzen", "Setzt Zoom und Bild-/Video-Verschiebung auf Standard zurück",
+                Btn("Zurücksetzen", () =>
+                {
+                    cfg.BackgroundMediaScale = 1.0;
+                    cfg.BackgroundMediaOffsetX = 0;
+                    cfg.BackgroundMediaOffsetY = 0;
+                    Changed();
+                    RefreshPage("startmenu");
+                })));
+            if (mediaIsVideo)
+                designRows.Add(Row("Video stummschalten", "Startmenü-Video ohne Ton abspielen", Toggle(cfg.BackgroundVideoMuted, v => cfg.BackgroundVideoMuted = v), ""));
         }
         p.Children.Add(Card(designRows.ToArray()));
 
@@ -1669,8 +1816,10 @@ public partial class SettingsWindow : Window
                 Toggle(s.HideDesktopIcons, v => s.HideDesktopIcons = v), ""),
             Row("Symbolgröße", "Für alle Desktop-Apps (einzelne kannst du im Anordnen-Modus an der Ecke ziehen)",
                 SliderBox(28, 96, s.DesktopIconSize, v => $"{v:0} px", v => s.DesktopIconSize = v, snap: 2), ""),
-            Row("Anordnen", "Ziehen = verschieben · Ecke oder Mausrad = Größe",
-                Btn(App.Current.EditMode ? "Fertig" : "Widgets anordnen", () => { App.Current.SetEditMode(!App.Current.EditMode); RefreshPage("apps"); }, accent: true), "")));
+            Row("Anordnen & Raster", "Apps kannst du jederzeit direkt auf dem Desktop ziehen (rastet sauber im Raster ein · Alt = frei). Oder alle sauber neu anordnen:",
+                Buttons(
+                    Btn(App.Current.EditMode ? "Fertig" : "Widgets anordnen", () => { App.Current.SetEditMode(!App.Current.EditMode); RefreshPage("apps"); }, accent: true),
+                    Btn("Sauber im Raster anordnen", () => { App.Current.ResetDesktopAppPositions(); })), "")));
 
         // ---- Aktuelle Desktop-Apps ----
         var apps = s.DesktopApps;
@@ -4592,24 +4741,65 @@ public partial class SettingsWindow : Window
 
     FrameworkElement TaskbarPage()
     {
-        var p = Page("Taskleiste", "Durchsichtige, unscharfe oder Acryl-Taskleiste – je nach Situation anders. Übernommen aus deiner TranslucentTB-Einstellung.");
+        var p = Page("Taskleiste", "Transparente, unscharfe oder Acryl-Taskleiste direkt in FancyEngine eingebaut – ersetzt TranslucentTB ohne Zusatz-App.");
         var s = Config.Current;
 
-        var import = Btn("TranslucentTB-Einstellung laden", () =>
+        var deskAccent = s.TaskbarStates.TryGetValue("desktop", out var da) ? da.Accent : "clear";
+        string quickCurrent = !s.TaskbarEnabled ? "normal" : deskAccent;
+        var quickButtons = new WrapPanel { Margin = new Thickness(0, 6, 0, 4) };
+        void AddQuickTaskbar(string key, string label)
         {
-            var backup = System.IO.Path.Combine(Config.Dir, "Backup", "translucenttb-settings.json");
-            if (System.IO.File.Exists(backup) && TaskbarEngine.ImportTranslucentTB(backup)) { Changed(); RefreshPage("taskbar"); }
-        });
-        import.IsEnabled = System.IO.File.Exists(System.IO.Path.Combine(Config.Dir, "Backup", "translucenttb-settings.json"));
-        p.Children.Add(Card(
+            var b = Btn(label, () =>
+            {
+                TaskbarEngine.ApplyQuickPreset(key);
+                Changed();
+                RefreshPage("taskbar");
+            }, accent: string.Equals(quickCurrent, key, StringComparison.OrdinalIgnoreCase));
+            b.Margin = new Thickness(0, 0, 8, 6);
+            quickButtons.Children.Add(b);
+        }
+        AddQuickTaskbar("clear", "Transparent (Klar)");
+        AddQuickTaskbar("blur", "Unscharf (Blur)");
+        AddQuickTaskbar("acrylic", "Acryl (Glas)");
+        AddQuickTaskbar("normal", "Windows-Normal");
+
+        var topRows = new List<UIElement>
+        {
+            Row("Transparente Taskleiste (1-Klick-Stil)",
+                "Aktiviert sofort eine durchsichtige, unscharfe oder Acryl-Taskleiste auf allen Monitoren (ersetzt TranslucentTB)",
+                null, "", quickButtons),
+            Row("Transparente Taskleiste aktiv", "Ein = FancyEngine steuert die Taskleisten-Transparenz · Aus = normales Windows-Aussehen",
+                Toggle(s.TaskbarEnabled, v => { s.TaskbarEnabled = v; RefreshPage("taskbar"); }), "\uE790"),
             Row("Taskleiste komplett ausblenden",
                 "Blendet die Windows-Taskleiste dauerhaft komplett aus – sie erscheint auch am unteren Rand nicht mehr (beim Beenden oder Deaktivieren sofort wieder da).",
                 Toggle(s.TaskbarCompletelyHidden, v => { s.TaskbarCompletelyHidden = v; RefreshPage("taskbar"); }), "\uE711"),
             Row("Taskleiste auf dem Desktop automatisch ausblenden",
                 "Aus = die Leiste bleibt immer sichtbar · Ein = klappt auf dem leeren Desktop animiert weg und fährt am unteren Rand wieder hoch.",
                 Toggle(s.TaskbarHideOnDesktop, v => s.TaskbarHideOnDesktop = v), "\uE73F"),
-            Row("Taskleiste anpassen", "Aus = normales Windows-Aussehen", Toggle(s.TaskbarEnabled, v => s.TaskbarEnabled = v), ""),
-            Row("Gesicherte Einstellung", "Deine alte TranslucentTB-Konfiguration erneut übernehmen", import, "")));
+        };
+
+        if (TaskbarEngine.IsTranslucentTbRunning())
+        {
+            topRows.Add(Row("TranslucentTB erkannt",
+                "TranslucentTB läuft aktuell noch im Hintergrund und kann sich mit FancyEngine überschneiden. Beende es hier und deinstalliere es bei Bedarf.",
+                Btn("TranslucentTB beenden", () =>
+                {
+                    TaskbarEngine.StopTranslucentTb();
+                    TaskbarEngine.Apply();
+                    RefreshPage("taskbar");
+                }, accent: true), "\uE7BA"));
+        }
+
+        var backupPath = System.IO.Path.Combine(Config.Dir, "Backup", "translucenttb-settings.json");
+        if (System.IO.File.Exists(backupPath))
+        {
+            topRows.Add(Row("Gesicherte TranslucentTB-Einstellung", "Deine alte TranslucentTB-Konfiguration übernehmen",
+                Btn("Einstellung laden", () =>
+                {
+                    if (TaskbarEngine.ImportTranslucentTB(backupPath)) { Changed(); RefreshPage("taskbar"); }
+                }), ""));
+        }
+        p.Children.Add(Card(topRows.ToArray()));
 
         string[] accents = ["normal", "opaque", "clear", "blur", "acrylic"];
         string[] labels = ["Normal", "Deckend", "Klar", "Unscharf", "Acryl"];
@@ -4841,12 +5031,29 @@ public partial class SettingsWindow : Window
                 SliderBox(0.10, 0.75, s.AppBackdropOpacity, v => $"{v * 100:0} %", v => { s.AppBackdropOpacity = v; ApplyAppBackdrop(); }))));
 
         var barColor = Input(s.TitlebarColor, v => { if (Theme.TryParse(v, out _)) s.TitlebarColor = v.Trim(); }, 140);
+        string[] barSwatches = ["#17171D", "#000000", "#1E1633", "#111C24", "#38C6F4", "#0A84FF", "#7C5CFF", "#BF5AF2", "#FF375F", "#FF7A45", "#30D158"];
+        var barSwatchPanel = new WrapPanel { Margin = new Thickness(0, 4, 0, 10) };
+        foreach (var bc in barSwatches)
+        {
+            Theme.TryParse(bc, out var bcol);
+            bool bsel = string.Equals(bc, s.TitlebarColor, StringComparison.OrdinalIgnoreCase);
+            var dot = new Grid { Width = 34, Height = 34, Margin = new Thickness(0, 0, 8, 8), Cursor = Cursors.Hand, ToolTip = bc };
+            dot.Children.Add(new Ellipse { Stroke = bsel ? Brushes.White : new SolidColorBrush(Color.FromArgb(0x33, 255, 255, 255)), StrokeThickness = bsel ? 2 : 1 });
+            dot.Children.Add(new Ellipse { Margin = new Thickness(4), Fill = new SolidColorBrush(bcol) });
+            var capturedBc = bc;
+            dot.MouseLeftButtonUp += (_, _) => { s.TitlebarColor = capturedBc; Changed(); RefreshPage("look"); };
+            barSwatchPanel.Children.Add(dot);
+        }
         p.Children.Add(Card(
-            Row("Titelleisten einfärben", "Alle Programmfenster bekommen eine dunkle Leiste im FancyEngine-Look statt der Windows-Farbe", Toggle(s.TitlebarEnabled, v => s.TitlebarEnabled = v), ""),
-            Row("Leistenfarbe", null, Segmented(
-                [("#17171D", "Nacht"), ("#000000", "Schwarz"), ("#1A1726", "Violett"), ("#111C24", "Blaugrau")],
-                s.TitlebarColor.ToUpperInvariant(), v => s.TitlebarColor = v, "look")),
-            Row("Eigene Leistenfarbe", "Hex-Wert, z. B. #17171D", barColor),
+            Row("Titelleisten & Tab-Leisten einfärben",
+                "Färbt die obere Leiste aller Programmfenster sowie Browser- und Explorer-Tab-Leisten in deiner Wunschfarbe ein",
+                Toggle(s.TitlebarEnabled, v => s.TitlebarEnabled = v), ""),
+            barSwatchPanel,
+            Row("Eigene Leistenfarbe", "Hex-Wert, z. B. #7C5CFF, #38C6F4 oder #17171D",
+                Buttons(barColor, Btn("Akzentfarbe", () => { s.TitlebarColor = s.Accent; Changed(); RefreshPage("look"); }))),
+            Row("Auch Tab-Leisten färben (Chrome, Edge, Explorer …)",
+                "Übernimmt die Farbe zusätzlich in den Windows-Titelleisten-Akzent, damit Browser- und Explorer-Tabs oben mitgefärbt werden (wird beim Beenden zurückgesetzt)",
+                Toggle(s.TitlebarSyncWindowsAccent, v => s.TitlebarSyncWindowsAccent = v)),
             Row("Akzent-Rand am aktiven Fenster", "Dünner Rand in deiner Akzentfarbe – inaktive Fenster werden gedimmt", Toggle(s.TitlebarAccentBorder, v => s.TitlebarAccentBorder = v))));
 
         // ---- Fenster-Intro-Swipe (Einblend-Animation) ----
@@ -4878,6 +5085,38 @@ public partial class SettingsWindow : Window
                 Toggle(s.WindowSwipeFade, v => s.WindowSwipeFade = v), "\uE706"),
             Row("Vorschau", "Testet die aktuellen Swipe-Einstellungen sofort an diesem Fenster",
                 Btn("Jetzt testen", () => { SaveNow(); PlaySlideIn(centerOnWorkArea: false); }, accent: true), "\uE768")));
+
+        // ---- Linux Wobbly / Smooth Jelly Windows (Compiz / KDE Plasma / Hyprland) ----
+        p.Children.Add(Section("Linux Wobbly & Smooth-Fenster (KDE / Compiz / Hyprland)"));
+        p.Children.Add(Card(
+            Row("Linux Wobbly / Smooth-Effekt beim Fenster-Bewegen",
+                "Zieht jedes Windows-Fenster beim Verschieben (Titelleiste oder Alt+Ziehen) GPU-beschleunigt mit weicher Feder-Physik mit – 0 % CPU im Leerlauf",
+                Toggle(s.WobblyWindowsEnabled, v => s.WobblyWindowsEnabled = v), "\uE790"),
+            Row("Bewegungs-Stil",
+                "Wobbly = klassischer KDE/Compiz-Gummi-Effekt · Smooth = sanftes Hyprland-Mitziehen mit Trägheit · Jelly = extra weich",
+                Segmented([("wobbly", "Wobbly (KDE)"), ("smooth", "Smooth (Hyprland)"), ("jelly", "Extra-Weich (Jelly)")],
+                    (s.WobblyStyle ?? "wobbly").ToLowerInvariant(), v => s.WobblyStyle = v, "look"), "\uEC4A"),
+            Row("Effekt-Stärke", "Wie stark Fenster nachfedern und weich mitziehen",
+                SliderBox(0.3, 2.0, s.WobblyStrength <= 0 ? 1.0 : s.WobblyStrength, v => $"{v * 100:0} %", v => s.WobblyStrength = Math.Round(v, 2), snap: 0.1), "\uE945")));
+
+        // ---- Linux-Fensterziehen (Alt+Ziehen wie KDE / GNOME / Hyprland) ----
+        p.Children.Add(Section("Linux-Fensterziehen (KDE / GNOME / Hyprland)"));
+        p.Children.Add(Card(
+            Row("Linux-Fensterziehen aktivieren",
+                "Greife jedes beliebige Fenster an einer beliebigen Stelle (Taste halten + Linksklick ziehen) zum Verschieben – inkl. automatischem Ent-Maximieren",
+                Toggle(s.LinuxDragEnabled, v => s.LinuxDragEnabled = v), "\uE7C2"),
+            Row("Halte-Taste", "Welche Taste du beim Ziehen gedrückt hältst (Alt = klassisch Linux KDE/Xfce · Strg+Alt = gut für Spiele/Blender · Win = GNOME/Hyprland)",
+                Segmented([("alt", "Alt"), ("ctrl-alt", "Strg + Alt"), ("win", "Win (Super)")],
+                    (s.LinuxDragModifier ?? "alt").ToLowerInvariant(), v => s.LinuxDragModifier = v, "look"), "\uE765"),
+            Row("Größe ändern mit Rechtsklick",
+                "Halte-Taste + Rechtsklick irgendwo im Fenster ziehen ändert sofort die Fenstergröße an der nächsten Ecke/Kante",
+                Toggle(s.LinuxDragRightResize, v => s.LinuxDragRightResize = v), "\uE740"),
+            Row("KDE-Transparenz beim Ziehen",
+                "Macht das Fenster beim Verschieben sanft durchsichtig (100 % = aus)",
+                SliderBox(0.55, 1.0, s.LinuxDragOpacity <= 0 ? 0.85 : s.LinuxDragOpacity, v => v >= 0.99 ? "Aus" : $"{v * 100:0} %", v => s.LinuxDragOpacity = Math.Round(v, 2), snap: 0.05), "\uE706"),
+            Row("Vollbild-Spiele schützen",
+                "Ignoriert rahmenlose Vollbild-Spiele und Vollbild-Videos, damit Alt-Kombis im Spiel nicht stören",
+                Toggle(s.LinuxDragIgnoreFullscreen, v => s.LinuxDragIgnoreFullscreen = v), "\uE7FC")));
 
         var fonts = new WrapPanel { Margin = new Thickness(0, 4, 0, 12) };
         var installed = new HashSet<string>(Fonts.SystemFontFamilies.Select(f => f.Source), StringComparer.OrdinalIgnoreCase);
@@ -5173,7 +5412,7 @@ public partial class SettingsWindow : Window
         };
         var pinRows = new List<UIElement>
         {
-            Row("PIN", Config.HasPin ? $"Eingerichtet ({s.PinLength} Ziffern)" : "Lege eine PIN fest, damit der Sperrbildschirm aktiv wird.", status, "")
+            Row("PIN", Config.HasPin ? $"Eingerichtet ({s.PinLength} Ziffern)" : "Optional – ohne PIN entsperrst du einfach per Klick oder Taste.", status, "")
         };
         if (Config.HasPin) pinRows.Add(Row("Aktuelle PIN", null, current));
         pinRows.Add(Row(Config.HasPin ? "Neue PIN" : "PIN", "4–12 Ziffern", pin1));
@@ -5207,7 +5446,7 @@ public partial class SettingsWindow : Window
         {
             var d = new OpenFileDialog
             {
-                Filter = "Videos & Bilder|*.mp4;*.m4v;*.wmv;*.mov;*.avi;*.mkv;*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.jfif|Alle Dateien|*.*"
+                Filter = "Videos & Bilder|*.mp4;*.m4v;*.wmv;*.mov;*.avi;*.mkv;*.webm;*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.jfif|Videos|*.mp4;*.m4v;*.wmv;*.mov;*.avi;*.mkv;*.webm|Bilder|*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.jfif|Alle Dateien|*.*"
             };
             if (d.ShowDialog(this) != true) return;
             try { UseLockMedia(WallpaperEngine.Import(d.FileName)); }
@@ -5234,27 +5473,34 @@ public partial class SettingsWindow : Window
         p.Children.Add(Card(
             Row("Hintergrund (Bild oder Video)", lockMediaDesc, Buttons(useDesktopWall, pickLockMedia), ""),
             lockGallery,
-            Row("Echten Windows-Sperrbildschirm (Win+L) setzen",
-                "Übernimmt das Bild direkt für den Windows-Sperrbildschirm. Bei Videos wird automatisch ein Standbild für Windows gesetzt (Windows erlaubt dort keine Live-Videos – im FancyEngine-Sperrbildschirm läuft das Video animiert).",
+            Row("Windows-Sperre (Win+L) durch animiertes Live-Video ersetzen",
+                WinLockPolicy.IsEnabled
+                    ? "✓ Aktiv: Drücken von Win+L startet jetzt direkt den animierten FancyEngine-Video-Sperrbildschirm (beim Beenden wird normales Win+L automatisch wiederhergestellt)."
+                    : "Übernimmt Win+L für FancyEngine, damit auch beim normalen Sperren dein animiertes Video läuft statt dem statischen Windows-Bild (fragt bei Bedarf einmalig nach Admin-Rechten).",
+                Toggle(s.ReplaceWinLock, v =>
+                {
+                    s.ReplaceWinLock = v;
+                    WinLockPolicy.SetEnabled(v, allowElevate: true);
+                    SaveNow();
+                    RefreshPage("lock");
+                }), "\uE72E"),
+            Row("Standbild zusätzlich auf Windows-Sperrbildschirm setzen",
+                "Setzt für den Windows-Anmeldebildschirm (nach Kaltstart) automatisch ein HD-Standbild aus deinem Video.",
                 Toggle(s.SyncWindowsLockScreen, v => { s.SyncWindowsLockScreen = v; SaveNow(); if (v) _ = WindowsLockScreen.ApplyAsync(s.WallpaperPath, force: true); }),
                 "", winLockStatus),
-            Row("Windows-Sperrbildschirm", "Direkt jetzt übernehmen oder in den Windows-Einstellungen prüfen",
-                Buttons(
-                    Btn("Jetzt auf Windows anwenden", () => { SaveNow(); _ = WindowsLockScreen.ApplyAsync(s.WallpaperPath, force: true); }, accent: true),
-                    Btn("Windows-Einstellungen öffnen", () => Launch.Start("ms-settings:lockscreen"))), ""),
             Row("Video-Ton aus", "Animierte Sperrbildschirm-Videos stumm abspielen", Toggle(s.LockVideoMuted, v => s.LockVideoMuted = v), "")));
 
         // ---- Verhalten & Vorschau ----
         p.Children.Add(Section("Verhalten"));
-        var lockNowBtn = Btn("Jetzt sperren", () => { SaveNow(); App.Current.Lock(); });
-        lockNowBtn.IsEnabled = Config.HasPin;
+        var lockNowBtn = Btn("Jetzt sperren (Live-Video)", () => { SaveNow(); App.Current.Lock(); }, accent: true);
         p.Children.Add(Card(
-            Row("Beim Start sperren", null, Toggle(s.LockOnStart, v => s.LockOnStart = v), ""),
+            Row("Beim Start sperren", "Startet beim PC-Start den animierten FancyEngine-Sperrbildschirm (auch ohne PIN)", Toggle(s.LockOnStart, v => s.LockOnStart = v), ""),
             Row("Nach dem Standby sperren", null, Toggle(s.LockOnResume, v => s.LockOnResume = v), ""),
             Row("Automatisch sperren", "Nach Inaktivität – nicht, während ein Spiel oder Video im Vollbild läuft",
                 SliderBox(0, 60, s.AutoLockMinutes, v => v < 1 ? "aus" : $"{v:0} min", v => s.AutoLockMinutes = (int)v, snap: 1), ""),
-            Row("Ausprobieren", "Vorschau funktioniert auch ohne PIN (Klick oder Esc zum Schließen)",
-                Buttons(Btn("Vorschau", () => { SaveNow(); App.Current.PreviewLockScreen(); }, accent: true), lockNowBtn), "")));
+            Row("Animierten Video-Sperrbildschirm testen",
+                "Funktioniert ab sofort auch ohne PIN (Strg+Alt+L oder Startmenü → Sperren). Hinweis: Auf dem nativen Windows-Sperrbildschirm (Win+L) erlaubt Windows technisch nur Standbilder.",
+                Buttons(lockNowBtn, Btn("Vorschau", () => { SaveNow(); App.Current.PreviewLockScreen(); })), "")));
         return p;
     }
 

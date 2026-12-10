@@ -23,25 +23,38 @@ public static class WindowSwipeEngine
     const uint EVENT_OBJECT_HIDE = 0x8003;
     const uint EVENT_SYSTEM_MINIMIZEEND = 0x0017;
     const int DWMWA_CLOAKED = 14;
+    const int VK_LBUTTON = 0x01;
     const uint SlideFlags = Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE | Native.SWP_NOOWNERZORDER | Native.SWP_NOSENDCHANGING;
 
     static readonly HashSet<string> ExcludedClasses = new(StringComparer.OrdinalIgnoreCase)
     {
         "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd",
-        "NotifyIconOverflowWindow", "TaskListThumbnailWnd", "MultitaskingViewFrame",
+        "NotifyIconOverflowWindow", "TaskListThumbnailWnd", "TaskListOverlayWnd", "MultitaskingViewFrame",
+        "Xaml_WindowedPopupClass", "TopLevelWindowForOverflowXamlIsland", "XamlExplorerHostIslandWindow",
+        "LivePreview", "ThumbnailDeviceHelperWnd", "Shell_InputSwitchTopLevelWindow", "Shell_Dim",
+        "Windows.UI.Composition.DesktopWindowContentBridge", "NativeHWNDHost", "EdgeUiInputTopWndClass",
         "ForegroundStaging", "SysShadow", "tooltips_class32", "#32768",
-        "ComboLBox", "DropDown", "IME", "MSCTFIME UI", "Windows.UI.Core.CoreWindow"
+        "ComboLBox", "DropDown", "IME", "MSCTFIME UI", "Windows.UI.Core.CoreWindow",
+        "MozillaDropShadowWindowClass"
+    };
+
+    static readonly HashSet<string> TaskbarPreviewClasses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "TaskListThumbnailWnd", "TaskListOverlayWnd",
+        "Xaml_WindowedPopupClass", "TopLevelWindowForOverflowXamlIsland", "LivePreview",
+        "ThumbnailDeviceHelperWnd", "NotifyIconOverflowWindow"
     };
 
     static readonly HashSet<string> ExcludedProcesses = new(StringComparer.OrdinalIgnoreCase)
     {
         "FancyEngine", "SearchHost", "StartMenuExperienceHost", "ShellExperienceHost",
-        "LockApp", "TextInputHost", "ScreenClippingHost", "dwm"
+        "LockApp", "TextInputHost", "ScreenClippingHost", "dwm", "ShellHost"
     };
 
     static readonly string[] CardinalDirections = ["left", "right", "top", "bottom"];
 
     [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr hWnd, uint flags);
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Native.POINT pt);
 
     sealed class ExternalAnim
     {
@@ -244,12 +257,15 @@ public static class WindowSwipeEngine
             if (!isRestore && KnownVisible.Contains(hwnd)) return;
             KnownVisible.Add(hwnd);
 
+            // Niemals beim Überfahren der Taskleisten-Tab-Vorschau / Aero Peek Fenster verschieben oder weg-swipen!
+            if (!isRestore && IsTaskbarHoverOrPreviewActive()) return;
+
             // Cooldown gegen doppelte SHOW+MINIMIZEEND-Events derselben Sekunde
             long now = Stopwatch.GetTimestamp();
             if (RecentAnimTicks.TryGetValue(hwnd, out long lastTicks) && (now - lastTicks) < (long)(Stopwatch.Frequency * 0.65))
                 return;
 
-            if (!IsEligibleExternalWindow(hwnd, out var rect, out var monitorBounds)) return;
+            if (!IsEligibleExternalWindow(hwnd, isRestore, out var rect, out var monitorBounds)) return;
             RecentAnimTicks[hwnd] = now;
             if (RecentAnimTicks.Count > 512) RecentAnimTicks.Clear();
 
@@ -258,7 +274,31 @@ public static class WindowSwipeEngine
         catch (Exception ex) { Config.Log(ex); }
     }
 
-    static bool IsEligibleExternalWindow(IntPtr hwnd, out Native.RECT rect, out System.Drawing.Rectangle monitorBounds)
+    static bool IsTaskbarHoverOrPreviewActive()
+    {
+        // 1) Windows-Taskleisten-Vorschau oder Aero Peek sichtbar?
+        var thumb = Native.FindWindow("TaskListThumbnailWnd", null);
+        if (thumb != IntPtr.Zero && Native.IsWindowVisible(thumb)) return true;
+        var peek = Native.FindWindow("LivePreview", null);
+        if (peek != IntPtr.Zero && Native.IsWindowVisible(peek)) return true;
+
+        // 2) Mauszeiger steht gerade über Taskleiste oder einer Tab-Vorschau (Win10 & Win11 XAML-Popup)
+        if (Native.GetCursorPos(out var pt))
+        {
+            var under = WindowFromPoint(pt);
+            if (under != IntPtr.Zero)
+            {
+                var root = GetAncestor(under, 2 /* GA_ROOT */);
+                if (root != IntPtr.Zero && TaskbarPreviewClasses.Contains(GetClassName(root)))
+                    return true;
+                if (TaskbarPreviewClasses.Contains(GetClassName(under)))
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    static bool IsEligibleExternalWindow(IntPtr hwnd, bool isRestore, out Native.RECT rect, out System.Drawing.Rectangle monitorBounds)
     {
         rect = default;
         monitorBounds = default;
@@ -269,7 +309,8 @@ public static class WindowSwipeEngine
         int style = Native.GetWindowLong(hwnd, Native.GWL_STYLE);
         int exStyle = Native.GetWindowLong(hwnd, Native.GWL_EXSTYLE);
         if ((style & Native.WS_CHILD) != 0) return false;
-        if ((exStyle & Native.WS_EX_TRANSPARENT) != 0 && (exStyle & Native.WS_EX_NOACTIVATE) != 0) return false;
+        if ((exStyle & Native.WS_EX_NOACTIVATE) != 0) return false;
+        if ((exStyle & Native.WS_EX_TRANSPARENT) != 0) return false;
 
         // Unsichtbare/vorgewärmte UWP- oder andere Virtual-Desktop-Fenster ignorieren
         if (Native.DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, out int cloaked, sizeof(int)) == 0 && cloaked != 0)
@@ -279,7 +320,7 @@ public static class WindowSwipeEngine
         if (rect.left <= -16000 || rect.top <= -16000) return false;
         int w = rect.right - rect.left;
         int h = rect.bottom - rect.top;
-        if (w < 140 || h < 90) return false;
+        if (w < 160 || h < 100) return false;
 
         var cls = GetClassName(hwnd);
         if (ExcludedClasses.Contains(cls)) return false;
@@ -287,12 +328,27 @@ public static class WindowSwipeEngine
         RefreshOwnPids();
         Native.GetWindowThreadProcessId(hwnd, out uint pid);
         if (pid == 0 || _ownPids.Contains(pid)) return false;
+        string procName = "";
         try
         {
             using var p = Process.GetProcessById((int)pid);
-            if (ExcludedProcesses.Contains(p.ProcessName)) return false;
+            procName = p.ProcessName;
+            if (ExcludedProcesses.Contains(procName)) return false;
         }
         catch { }
+
+        // Explorer.exe: NUR echte Datei-Explorer-Fenster (CabinetWClass/ExploreWClass) – niemals Taskleisten-Vorschauen/Flyouts!
+        if (string.Equals(procName, "explorer", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(cls, "CabinetWClass", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(cls, "ExploreWClass", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        var title = GetWindowTitle(hwnd);
+        bool isPip = LooksLikePipWindow(title);
+
+        // Besessene Hilfs-/Hover-/Tab-Vorschau-Popups (z. B. Browser-Tab-Vorschaukarten, Tooltips, Menüs) niemals swipen!
+        if (Native.GetWindow(hwnd, Native.GW_OWNER) != IntPtr.Zero && !isPip)
+            return false;
 
         monitorBounds = WF.Screen.FromHandle(hwnd).Bounds;
         bool isMaximized = Native.IsZoomed(hwnd);
@@ -305,30 +361,29 @@ public static class WindowSwipeEngine
         if (isFullscreen)
             return Config.Current.WindowSwipeIncludeFullscreen;
 
-        bool hasFrameOrSys = (style & (Native.WS_CAPTION | Native.WS_SYSMENU | Native.WS_MINIMIZEBOX | Native.WS_MAXIMIZEBOX)) != 0;
-        bool isToolOrPopup = (exStyle & Native.WS_EX_TOOLWINDOW) != 0 || ((style & Native.WS_POPUP) != 0 && !hasFrameOrSys);
-        if (isToolOrPopup)
-        {
-            if (!Config.Current.WindowSwipeIncludePip) return false;
-            bool isTopmostInteractive = (exStyle & Native.WS_EX_TOPMOST) != 0 && (exStyle & Native.WS_EX_NOACTIVATE) == 0;
-            return isTopmostInteractive || LooksLikePipWindow(hwnd, cls, style);
-        }
+        bool hasTitlebarFrame = (style & (Native.WS_CAPTION | Native.WS_SYSMENU)) == (Native.WS_CAPTION | Native.WS_SYSMENU);
+        bool hasMinOrMax = (style & (Native.WS_MINIMIZEBOX | Native.WS_MAXIMIZEBOX)) != 0;
+        bool isToolOrPopup = (exStyle & Native.WS_EX_TOOLWINDOW) != 0 || ((style & Native.WS_POPUP) != 0 && !hasTitlebarFrame);
 
-        return hasFrameOrSys;
+        if (isToolOrPopup)
+            return Config.Current.WindowSwipeIncludePip && isPip;
+
+        // Browser-/Electron-Hover-Vorschaukarten haben keinen Fenstertitel -> ignorieren
+        if (!isRestore && string.IsNullOrWhiteSpace(title) && !hasMinOrMax)
+            return false;
+
+        return hasTitlebarFrame || hasMinOrMax;
     }
 
-    static bool LooksLikePipWindow(IntPtr hwnd, string cls, int style)
+    static bool LooksLikePipWindow(string title)
     {
-        var title = GetWindowTitle(hwnd);
-        if (!string.IsNullOrEmpty(title))
-        {
-            if (title.Contains("picture", StringComparison.OrdinalIgnoreCase) ||
-                title.Contains("bild-in-bild", StringComparison.OrdinalIgnoreCase) ||
-                title.Contains("mini-player", StringComparison.OrdinalIgnoreCase) ||
-                title.Contains("miniplayer", StringComparison.OrdinalIgnoreCase))
-                return true;
-        }
-        return cls.StartsWith("Chrome_WidgetWin", StringComparison.OrdinalIgnoreCase) && (style & Native.WS_THICKFRAME) != 0;
+        if (string.IsNullOrWhiteSpace(title)) return false;
+        return title.Contains("picture-in-picture", StringComparison.OrdinalIgnoreCase) ||
+               title.Contains("picture in picture", StringComparison.OrdinalIgnoreCase) ||
+               title.Contains("bild-in-bild", StringComparison.OrdinalIgnoreCase) ||
+               title.Contains("mini-player", StringComparison.OrdinalIgnoreCase) ||
+               title.Contains("miniplayer", StringComparison.OrdinalIgnoreCase) ||
+               title.Contains("video-popout", StringComparison.OrdinalIgnoreCase);
     }
 
     static void StartExternalSwipe(IntPtr hwnd, Native.RECT rect, System.Drawing.Rectangle mon)
@@ -336,16 +391,32 @@ public static class WindowSwipeEngine
         var s = Config.Current;
         string dir = ResolveDirection(s.WindowSwipeDirection);
         double distPct = Math.Clamp(s.WindowSwipeDistancePercent, 10, 100) / 100.0;
+        int w = Math.Max(1, rect.right - rect.left);
+        int h = Math.Max(1, rect.bottom - rect.top);
+        bool isZoomed = Native.IsZoomed(hwnd);
+
+        // Auf Multi-Monitor-Setups oder bei maximierten Fenstern niemals über den Rand auf einen anderen Monitor schieben
+        // (sonst lösen WM_DPICHANGED / Windows-Snap das Fenster aus und lassen es am anderen Bildschirmrand hängen!)
+        bool hasLeftNeighbor = WF.Screen.AllScreens.Any(sc => sc.Bounds != mon && sc.Bounds.Right <= mon.Left + 8 && sc.Bounds.Bottom > mon.Top && sc.Bounds.Top < mon.Bottom);
+        bool hasRightNeighbor = WF.Screen.AllScreens.Any(sc => sc.Bounds != mon && sc.Bounds.Left >= mon.Right - 8 && sc.Bounds.Bottom > mon.Top && sc.Bounds.Top < mon.Bottom);
+        bool hasTopNeighbor = WF.Screen.AllScreens.Any(sc => sc.Bounds != mon && sc.Bounds.Bottom <= mon.Top + 8 && sc.Bounds.Right > mon.Left && sc.Bounds.Left < mon.Right);
+        bool hasBottomNeighbor = WF.Screen.AllScreens.Any(sc => sc.Bounds != mon && sc.Bounds.Top >= mon.Bottom - 8 && sc.Bounds.Right > mon.Left && sc.Bounds.Left < mon.Right);
+
+        int maxDx = (int)Math.Round(mon.Width * (isZoomed ? 0.30 : 0.45));
+        int maxDy = (int)Math.Round(mon.Height * (isZoomed ? 0.30 : 0.45));
+        int rawDx = (int)Math.Round(Math.Max(120, mon.Width * distPct));
+        int rawDy = (int)Math.Round(Math.Max(100, mon.Height * distPct));
+
         int dx = dir switch
         {
-            "left" => -(int)Math.Round(Math.Max(140, mon.Width * distPct)),
-            "right" => (int)Math.Round(Math.Max(140, mon.Width * distPct)),
+            "left" => -Math.Min(rawDx, hasLeftNeighbor || isZoomed ? maxDx : rawDx),
+            "right" => Math.Min(rawDx, hasRightNeighbor || isZoomed ? maxDx : rawDx),
             _ => 0
         };
         int dy = dir switch
         {
-            "top" => -(int)Math.Round(Math.Max(120, mon.Height * distPct)),
-            "bottom" => (int)Math.Round(Math.Max(120, mon.Height * distPct)),
+            "top" => -Math.Min(rawDy, hasTopNeighbor || isZoomed ? maxDy : rawDy),
+            "bottom" => Math.Min(rawDy, hasBottomNeighbor || isZoomed ? maxDy : rawDy),
             _ => 0
         };
 
@@ -353,6 +424,15 @@ public static class WindowSwipeEngine
         int targetY = rect.top;
         int startX = targetX + dx;
         int startY = targetY + dy;
+
+        // Sicherstellen, dass der Fenstermittelpunkt immer auf demselben Monitor bleibt
+        int minStartX = mon.Left - (hasLeftNeighbor ? 0 : Math.Min(w / 2, mon.Width / 2));
+        int maxStartX = mon.Right - Math.Min(w, mon.Width) + (hasRightNeighbor ? 0 : Math.Min(w / 2, mon.Width / 2));
+        int minStartY = mon.Top - (hasTopNeighbor ? 0 : Math.Min(h / 2, mon.Height / 2));
+        int maxStartY = mon.Bottom - Math.Min(h, mon.Height) + (hasBottomNeighbor ? 0 : Math.Min(h / 2, mon.Height / 2));
+        if (minStartX <= maxStartX) startX = Math.Clamp(startX, minStartX, maxStartX);
+        if (minStartY <= maxStartY) startY = Math.Clamp(startY, minStartY, maxStartY);
+        if (Math.Abs(startX - targetX) < 12 && Math.Abs(startY - targetY) < 12) return;
 
         if (!Native.SetWindowPos(hwnd, IntPtr.Zero, startX, startY, 0, 0, SlideFlags))
             return;
@@ -401,11 +481,15 @@ public static class WindowSwipeEngine
                 continue;
             }
 
-            // Falls Nutzer oder App das Fenster während der Animation selbst verschoben hat: abbrechen
+            // Falls der Nutzer das Fenster aktiv per Maus zieht: Animation abbrechen.
+            // Falls die App/DPI das Fenster dagegen selbst begrenzt hat: sauber auf die Zielposition zurücksetzen (nie am Rand hängen lassen!).
             if (Native.GetWindowRect(hwnd, out var cur) &&
-                (Math.Abs(cur.left - a.LastX) > 28 || Math.Abs(cur.top - a.LastY) > 28))
+                (Math.Abs(cur.left - a.LastX) > 36 || Math.Abs(cur.top - a.LastY) > 36))
             {
+                bool mouseDown = (Native.GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
                 ActiveAnims.Remove(hwnd);
+                if (!mouseDown)
+                    Native.SetWindowPos(hwnd, IntPtr.Zero, a.TargetX, a.TargetY, 0, 0, SlideFlags);
                 continue;
             }
 

@@ -125,14 +125,28 @@ public sealed class LauncherSettings
     public double Width { get; set; } = 860;
     public double Height { get; set; } = 660;
     public double CornerRadius { get; set; } = 22;
+    public bool AllowDragMove { get; set; } = true;
+    public double? CustomOffsetX { get; set; }
+    public double? CustomOffsetY { get; set; }
 
     // Optik & Animation
     /// <summary>acrylic, glass, image, solid</summary>
     public string BackdropMode { get; set; } = "acrylic";
     public string BackgroundColor { get; set; } = "#140E1E";
     public double BackgroundOpacity { get; set; } = 0.80;
+    /// <summary>Pfad zu einem eigenen Hintergrundbild ODER Hintergrundvideo (.mp4, .webm, .mov, .wmv, .png, .jpg …).</summary>
     public string? BackgroundImage { get; set; }
-    public double BackgroundImageOpacity { get; set; } = 0.42;
+    public double BackgroundImageOpacity { get; set; } = 0.65;
+    public double BackgroundScrimOpacity { get; set; } = 0.38;
+    public double BackgroundMediaScale { get; set; } = 1.0;
+    public double BackgroundMediaOffsetX { get; set; }
+    public double BackgroundMediaOffsetY { get; set; }
+    public bool BackgroundVideoMuted { get; set; } = true;
+    public double CardOpacity { get; set; } = 0.09;
+    public double CardBorderOpacity { get; set; } = 0.12;
+    public double SearchOpacity { get; set; } = 0.14;
+    public bool OuterBorderVisible { get; set; } = true;
+    public bool TextShadowEnabled { get; set; }
     public bool ShowAccentGlow { get; set; } = true;
     public bool AccentBorder { get; set; }
     /// <summary>zoom, slide-up, slide-left, fade, none</summary>
@@ -165,6 +179,10 @@ public sealed class LauncherSettings
     public bool ShowPowerShutdown { get; set; } = true;
     public bool ConfirmPowerActions { get; set; } = true;
     public bool CloseOnOutsideClick { get; set; } = true;
+    /// <summary>Vertauscht linke (Apps) und rechte Spalte (Widgets) im Startmenü.</summary>
+    public bool SwapColumns { get; set; }
+    /// <summary>Reihenfolge der rechten Startmenü-Widgets (z. B. ["quick","stats","notes"]).</summary>
+    public List<string>? RightPanelOrder { get; set; }
 
     public List<DockItem>? PinnedApps { get; set; }
     public List<DockItem>? QuickPlaces { get; set; }
@@ -334,6 +352,8 @@ public sealed class ShellSettings
     public bool TitlebarEnabled { get; set; } = true;
     public string TitlebarColor { get; set; } = "#17171D";
     public bool TitlebarAccentBorder { get; set; } = true;
+    /// <summary>Synchronisiert die gewählte Titelleistenfarbe auch mit dem Windows-DWM-Akzent, damit Browser- &amp; Explorer-Tab-Leisten die Farbe übernehmen.</summary>
+    public bool TitlebarSyncWindowsAccent { get; set; } = true;
     public Dictionary<string, TaskbarAppearance> TaskbarStates { get; set; } = TaskbarAppearance.Defaults();
 
     // Fenster-Intro-Swipe (Einblend-Animation beim Öffnen & Wiederherstellen)
@@ -354,6 +374,22 @@ public sealed class ShellSettings
     public string WindowSwipeEasing { get; set; } = "smooth";
     /// <summary>Sanft einblenden (Opacity 0 → 1) bei FancyEngine-Fenstern.</summary>
     public bool WindowSwipeFade { get; set; } = true;
+
+    // Linux-Fensterziehen (wie KDE Plasma / GNOME / Hyprland: Alt+Linksklick = Verschieben, Alt+Rechtsklick = Skalieren)
+    public bool LinuxDragEnabled { get; set; }
+    /// <summary>alt, ctrl-alt, win</summary>
+    public string LinuxDragModifier { get; set; } = "alt";
+    public bool LinuxDragRightResize { get; set; } = true;
+    /// <summary>Deckkraft beim Verschieben (1.0 = keine Transparenz, z. B. 0.84 = sanfte KDE-Transparenz).</summary>
+    public double LinuxDragOpacity { get; set; } = 0.85;
+    public bool LinuxDragIgnoreFullscreen { get; set; } = true;
+
+    // Linux Wobbly / Smooth Jelly Windows (Compiz / KDE Plasma / Hyprland Fenster-Physik beim Bewegen)
+    public bool WobblyWindowsEnabled { get; set; } = true;
+    /// <summary>wobbly (KDE/Compiz), smooth (Hyprland Trägheit), jelly (Extra-Weich)</summary>
+    public string WobblyStyle { get; set; } = "wobbly";
+    /// <summary>0.3 .. 2.0 (Standard 1.0)</summary>
+    public double WobblyStrength { get; set; } = 1.0;
 
     // Start-Animation
     public bool BootAnimation { get; set; } = true;
@@ -394,13 +430,15 @@ public sealed class ShellSettings
     public int AutoLockMinutes { get; set; } = 10;
     public string? WallpaperPath { get; set; }
     public bool LockVideoMuted { get; set; } = true;
+    /// <summary>Ersetzt die Windows-Sperre (Win+L) durch den animierten FancyEngine-Video-Sperrbildschirm.</summary>
+    public bool ReplaceWinLock { get; set; } = true;
     public bool SyncWindowsLockScreen { get; set; } = true;
     public string? PinHash { get; set; }
     public string? PinSalt { get; set; }
     public int PinLength { get; set; }
 
-    // Fest im Desktop verankern (Widgets werden Teil des Windows-Desktops statt eigener Fenster)
-    public bool EmbedInDesktop { get; set; }
+    // Fest im Desktop verankern (Standard: An – ersetzt den normalen Windows-Homescreen)
+    public bool EmbedInDesktop { get; set; } = true;
 
     // Eigene Benachrichtigungen statt der Windows-Banner
     public bool NotificationsEnabled { get; set; } = true;
@@ -505,7 +543,7 @@ public sealed class ShellSettings
 
 public static class Config
 {
-    public const int CurrentVersion = 3;
+    public const int CurrentVersion = 4;
 
     public static string Dir { get; } = DetermineConfigDir();
 
@@ -588,6 +626,8 @@ public static class Config
                 if (Current.Accent == "#7C5CFF") Current.Accent = "#38C6F4";
                 // 0.3: Einbetten in Explorer bremst den ganzen Desktop aus -> standardmäßig aus
                 if (Current.Version < 3) Current.EmbedInDesktop = false;
+                // 0.6.16: Fest im Windows-Desktop verankern ist ab jetzt Standard für alle (ersetzt den Standard-Homescreen)
+                if (Current.Version < 4) Current.EmbedInDesktop = true;
                 Current.Version = CurrentVersion;
                 try { Save(); } catch { }
             }

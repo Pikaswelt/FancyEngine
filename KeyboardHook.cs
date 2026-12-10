@@ -27,6 +27,7 @@ internal sealed class KeyboardHook : IDisposable
     public bool BlockSystemKeys { get; set; }
     /// <summary>"off", "both", "left", "right"</summary>
     public string WinKeyMode { get; set; } = "off";
+    public bool InterceptWinL { get; set; }
     public bool ExtraMenuKeyEnabled { get; set; }
     public uint ExtraMenuKeyVk { get; set; } = VK_APPS;
     public bool ExtraMenuKeyCtrl { get; set; }
@@ -37,6 +38,7 @@ internal sealed class KeyboardHook : IDisposable
 
     public event Action? WinKeyTapped;
     public event Action? TaskManagerRequested;
+    public event Action? WinLTapped;
 
     public KeyboardHook() => _proc = Callback;
 
@@ -44,7 +46,7 @@ internal sealed class KeyboardHook : IDisposable
     {
         bool winActive = !string.Equals(WinKeyMode, "off", StringComparison.OrdinalIgnoreCase);
         bool extraActive = ExtraMenuKeyEnabled && ExtraMenuKeyVk != 0;
-        bool need = BlockSystemKeys || winActive || extraActive || InterceptTaskManagerShortcut;
+        bool need = BlockSystemKeys || winActive || extraActive || InterceptTaskManagerShortcut || InterceptWinL;
 
         if (need && _hook == IntPtr.Zero)
         {
@@ -123,6 +125,17 @@ internal sealed class KeyboardHook : IDisposable
             }
         }
 
+        // 0b) Win + L abfangen -> FancyEngine Video-Sperrbildschirm (wenn DisableLockWorkstation aktiv ist)
+        if (InterceptWinL && k.vkCode == 0x4C /* VK_L */ && (_winDown || IsDown(VK_LWIN) || IsDown(VK_RWIN)))
+        {
+            if (down)
+            {
+                _otherWhileWin = true;
+                WinLTapped?.Invoke();
+            }
+            return true;
+        }
+
         // 1) Extra Menü-Taste / Custom Hotkey (z. B. Menü-Taste VK_APPS, Alt+Space, Strg+Space, F13 …)
         if (ExtraMenuKeyEnabled && ExtraMenuKeyVk != 0 && k.vkCode == ExtraMenuKeyVk)
         {
@@ -171,6 +184,11 @@ internal sealed class KeyboardHook : IDisposable
             {
                 _otherWhileWin = true;
             }
+        }
+        else if (InterceptWinL && isAnyWin)
+        {
+            if (down) { _winDown = true; _otherWhileWin = false; _activeWinVk = k.vkCode; }
+            else if (up) { _winDown = false; }
         }
 
         return false;

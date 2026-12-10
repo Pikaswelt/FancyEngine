@@ -151,10 +151,7 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
         _initializing = true;
         try
         {
-            Directory.CreateDirectory(UserDataDir);
-            var opts = new CoreWebView2EnvironmentOptions(
-                "--autoplay-policy=no-user-gesture-required --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-features=CalculateNativeWinOcclusion --enable-gpu-rasterization --ignore-gpu-blocklist");
-            var env = await CoreWebView2Environment.CreateAsync(null, UserDataDir, opts);
+            var env = await WebViewShared.GetEnvironmentAsync();
             if (_disposed) return;
             await _web.EnsureCoreWebView2Async(env);
             if (_disposed)

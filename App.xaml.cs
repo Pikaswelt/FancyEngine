@@ -95,6 +95,7 @@ public partial class App : Application
         _kb = new KeyboardHook();
         _kb.WinKeyTapped += () => Dispatcher.BeginInvoke(ToggleLauncher);
         _kb.TaskManagerRequested += () => Dispatcher.BeginInvoke(() => OpenTaskManager());
+        _kb.WinLTapped += () => Dispatcher.BeginInvoke(Lock);
         CreateHotkeys();
 
         _idleTimer.Tick += (_, _) => CheckIdle();
@@ -112,10 +113,10 @@ public partial class App : Application
 
         bool launchTaskMgr = e.Args.Contains("--taskmgr");
         _bootPending = Config.Current.BootAnimation && !e.Args.Contains("--no-boot") && !launchTaskMgr;
-        if (Config.Current.LockOnStart && Config.HasPin)
+        if (Config.Current.LockOnStart)
         {
-            // Zuerst sofort die PIN-Abfrage, erst danach den Rest aufbauen.
-            // Das Intro bzw. --taskmgr startet direkt nach der PIN (OnUnlocked) und ist bis dahin schon bereit.
+            // Zuerst sofort den Sperrbildschirm zeigen (mit oder ohne PIN), erst danach den Rest aufbauen.
+            // Das Intro bzw. --taskmgr startet direkt nach dem Entsperren (OnUnlocked) und ist bis dahin schon bereit.
             _taskMgrPending = launchTaskMgr;
             Lock();
             Dispatcher.BeginInvoke(() => { CreateTray(); WarmBoot(); FinishStartup(openLockSetup: !launchTaskMgr); }, DispatcherPriority.Background);
@@ -198,7 +199,7 @@ public partial class App : Application
     void FinishStartup(bool openLockSetup = true)
     {
         ApplySettings();
-        if (openLockSetup && !Config.HasPin && Config.Current.LockOnStart) OpenSettings(page: "lock");
+        if (openLockSetup && !Config.HasPin && Config.Current.LockOnStart) { /* LockScreen funktioniert auch ohne PIN */ }
         Dispatcher.BeginInvoke(() =>
         {
             TraceLabel("Alles bereit");
@@ -221,8 +222,19 @@ public partial class App : Application
         FancyMcpServer.Apply();
         _workStarted = true;
         NotificationCenter.Apply();                         // eigene Benachrichtigungen
+        PrewarmLauncher();                                  // Startmenü + Bild/Video im Hintergrund vorwärmen (0 ms Öffnen)
         AutoUpdater.ScheduleAutoCheck();                    // prüft alle 20 s auf GitHub-Updates (einmaliges Popup pro Sitzung)
         if (!_booting) Native.TrimMemory();
+    }
+
+    void PrewarmLauncher()
+    {
+        try
+        {
+            _launcher ??= new LauncherWindow();
+            _launcher.Prewarm();
+        }
+        catch (Exception ex) { Config.Log(ex); }
     }
 
     /// <summary>Übernimmt geänderte Einstellungen sofort, ohne Neustart.</summary>
@@ -284,8 +296,15 @@ public partial class App : Application
         TaskbarHider.Apply();
         TitlebarEngine.Apply();
         WindowSwipeEngine.Apply();
+        LinuxWindowDragEngine.Apply();
+        WobblyWindowEngine.Apply();
+
+        // Win+L durch FancyEngine-Video-Sperrbildschirm ersetzen (wenn aktiviert)
+        if (s.ReplaceWinLock) WinLockPolicy.SetEnabled(true, allowElevate: false);
+        else WinLockPolicy.Restore();
 
         _kb!.WinKeyMode = s.Launcher.WinKeyMode;
+        _kb.InterceptWinL = s.ReplaceWinLock && WinLockPolicy.IsEnabled;
         _kb.ExtraMenuKeyEnabled = s.Launcher.ExtraMenuKeyEnabled;
         _kb.ExtraMenuKeyVk = s.Launcher.ExtraMenuKeyVk;
         _kb.ExtraMenuKeyCtrl = s.Launcher.ExtraMenuKeyCtrl;
@@ -301,11 +320,12 @@ public partial class App : Application
         FancyMcpServer.Apply();
         CursorEngine.Apply();
 
-        if (s.AutoLockMinutes > 0 && Config.HasPin) _idleTimer.Start();
+        if (s.AutoLockMinutes > 0) _idleTimer.Start();
         else _idleTimer.Stop();
 
         UpdateTrayIcon();
         _settings?.ApplyAppBackdrop();
+        _launcher?.RefreshLiveCustomization();
     }
 
     bool? _embedApplied;
@@ -340,6 +360,20 @@ public partial class App : Application
     public void ResetWidgetPositions()
     {
         foreach (var c in Config.Current.Widgets.Values) c.X = c.Y = null;
+        Config.Save();
+        ApplySettings();
+    }
+
+    /// <summary>Ordnet alle Desktop-Apps sauber ohne Überlappung im Desktop-Raster an (andere Widgets bleiben stehen).</summary>
+    public void ResetDesktopAppPositions()
+    {
+        foreach (var app in Config.Current.DesktopApps)
+        {
+            var c = Config.Current.Widget("icon:" + app.Id);
+            c.X = null;
+            c.Y = null;
+            c.Scale = 1.0;
+        }
         Config.Save();
         ApplySettings();
     }
@@ -387,7 +421,7 @@ public partial class App : Application
     // ---------- Sperren ----------
     public void Lock()
     {
-        if (_lock != null || _booting || !Config.HasPin) return;
+        if (_lock != null || _booting) return;
         _launcher?.HideLauncher();
         SetEditMode(false);
 
@@ -529,6 +563,13 @@ public partial class App : Application
         _launcher ??= new LauncherWindow();
         if (_launcher.IsVisible) _launcher.HideLauncher();
         else _launcher.ShowLauncher();
+    }
+
+    public void OpenLauncherEditor()
+    {
+        if (IsLocked || _booting) return;
+        _launcher ??= new LauncherWindow();
+        _launcher.ShowLauncherInEditMode();
     }
 
     public void PinToDock(string name, string target)
@@ -727,6 +768,9 @@ public partial class App : Application
         TaskbarHider.Stop();          // Taskleiste wieder einblenden
         TitlebarEngine.Stop();        // Titelleisten wieder normal
         WindowSwipeEngine.Stop();     // Fenster-Swipe-Hooks lösen
+        LinuxWindowDragEngine.Stop(); // Linux-Fensterziehen-Hook lösen
+        WobblyWindowEngine.Stop();    // Wobbly-Windows sauber beenden & Fenster wiederherstellen
+        WinLockPolicy.Restore();      // Normales Win+L wiederherstellen
         TaskbarEngine.Stop();         // Taskleiste wieder normal
         WallpaperEngine.Shutdown();
         DesktopLayer.RestoreIcons(); // Windows-Symbole wieder einblenden
