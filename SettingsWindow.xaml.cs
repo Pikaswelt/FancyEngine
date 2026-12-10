@@ -2924,10 +2924,12 @@ public partial class SettingsWindow : Window
                 {
                     try { _weScan = await System.Threading.Tasks.Task.Run(() => WallpaperEngineImporter.Scan(_weCustomFolder)); }
                     catch (Exception ex) { Config.Log(ex); }
-                    if (!IsLoaded) return;
-                    RefreshPage("weimport");
-                    if (finalResult != null)
-                        ShowWeSyncResult(finalResult, nothingFound);
+                    if (IsLoaded)
+                    {
+                        RefreshPage("weimport");
+                        if (finalResult != null)
+                            ShowWeSyncResult(finalResult, nothingFound);
+                    }
                 }
             }
         }
@@ -3106,10 +3108,12 @@ public partial class SettingsWindow : Window
                 {
                     try { _weScan = await System.Threading.Tasks.Task.Run(() => WallpaperEngineImporter.Scan(_weCustomFolder)); }
                     catch (Exception ex) { Config.Log(ex); }
-                    if (!IsLoaded) return;
-                    RefreshPage("weimport");
-                    if (finalResult != null)
-                        ShowWeSyncResult(finalResult, nothingFound: finalResult.ImportedCount == 0 && finalResult.SkippedExistingCount == 0);
+                    if (IsLoaded)
+                    {
+                        RefreshPage("weimport");
+                        if (finalResult != null)
+                            ShowWeSyncResult(finalResult, nothingFound: finalResult.ImportedCount == 0 && finalResult.SkippedExistingCount == 0);
+                    }
                 }
             }
         }, accent: true);

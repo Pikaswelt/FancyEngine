@@ -72,16 +72,16 @@ jobs:
         run: |
           SETUP_EXE="setup-out/FancyEngine-Setup-${VER}.exe"
           cat <<'EOF' > release-notes.md
-          ## FancyEngine v0.6.21
+          ## FancyEngine v0.6.22
 
-          ### Neu in v0.6.21: Lokaler KI & MCP-Server (inkl. Zeitpläne), Tastatur-RGB (FUN68 & OpenRGB), Custom Task-Manager & Sicherheits-/Stabilitäts-Audit
+          ### Neu in v0.6.22: Lokaler KI & MCP-Server (inkl. Zeitpläne), Tastatur-RGB (FUN68 & OpenRGB), Custom Task-Manager & Sicherheits-/Stabilitäts-Audit
           - **Lokaler MCP-Server & Easy KI-Setup (25 Tools, Opt-in):** Streamable-HTTP (`127.0.0.1:47391/mcp`) und Stdio-Bridge (`--mcp`) mit 1-Klick-Integration für Claude Desktop, Claude Code, Antigravity CLI/IDE, Codex, Gemini CLI, OpenCode und Cursor – inkl. Desktop-Screenshots, Fenster-Verteilung, interaktiver Glas-Popups/Formulare (`fancyengine_popup`, `fancyengine_ask`, `fancyengine_form`) sowie vollständiger Verwaltung von Wallpaper-Zeitplänen (`fancyengine_manage_wallpaper_schedules`).
           - **Tastatur-RGB (MonsGeek FUN68 ISO HE nativ + OpenRGB):** Per-Key-Farbeneditor (`iso_de`, `iso_uk`, `ansi`), 24 Hardware-Effekte, Live-Gaming-Sync, Audio-Reaktivität und automatischer OpenRGB-Download/Start.
           - **Minimalistischer FancyEngine Task-Manager (`Strg+Shift+Esc` / optional IFEO):** Prozesse, Live-Leistungsgraphen, App-Verlauf, Autostart-Apps, Benutzer, Details und Windows-Dienste im Homescreen-Glas-Design.
           - **Sicherheit, Stabilität & Performance:** Strikte CSRF-/DNS-Rebinding-/Host-/Origin-/Content-Type-Prüfungen sowie PIN-Sperrbildschirm-Durchsetzung im MCP-Server und beim `--taskmgr`-Start; Schutz kritischer Systemprozesse und Pfad-/URL-Validierung (HTTPS GitHub AutoUpdater, Zip-Slip-Schutz, sichere WebView2-/Discord-/WPE-Import-Pfade); PowerShell `-EncodedCommand` statt String-Interpolation; `QueryFullProcessImageName`-Cache im Task-Manager; Thread-Safety- & Handle-Fixes in AudioMonitor, HID/RGB, Notifications, CursorEngine, KeyboardHook und den 3D-/Shader-/Partikel-Pipelines.
 
           ### Download
-          - **`FancyEngine-Setup-0.6.21.exe`** – Empfohlener 1-Klick-Installer
+          - **`FancyEngine-Setup-0.6.22.exe`** – Empfohlener 1-Klick-Installer
           - **`FancyEngine-win-x64.zip`** – Portable / Auto-Updater-Archiv
           EOF
 
