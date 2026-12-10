@@ -44,16 +44,26 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=$VER" >> "$GITHUB_OUTPUT"
 
-      - name: FancyEngine veröffentlichen (win-x64)
-        run: dotnet publish FancyEngine.csproj -c Release -r win-x64 --self-contained false -p:Version=${{ steps.ver.outputs.version }} -o publish
+      - name: FancyEngine veröffentlichen (win-x64, self-contained – kein .NET / kein Admin nötig)
+        run: dotnet publish FancyEngine.csproj -c Release -r win-x64 --self-contained true -p:Version=${{ steps.ver.outputs.version }} -o publish
 
       - name: ZIP-Archiv erstellen (Auto-Updater & Portable)
         run: Compress-Archive -Path publish\* -DestinationPath FancyEngine-win-x64.zip -Force
 
-      - name: Setup-Installer bauen (FancyEngine-Setup-${{ steps.ver.outputs.version }}.exe)
+      - name: Nativen Setup-Installer bauen (Inno Setup, kein .NET / kein Admin nötig)
+        shell: pwsh
         run: |
-          Copy-Item FancyEngine-win-x64.zip Installer\payload.zip -Force
-          dotnet publish Installer\FancyEngineSetup.csproj -c Release -r win-x64 --self-contained false -p:Version=${{ steps.ver.outputs.version }} -p:AssemblyName=FancyEngine-Setup-${{ steps.ver.outputs.version }} -o setup-out
+          $iscc = (Get-Command iscc.exe -ErrorAction SilentlyContinue)?.Source
+          if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          }
+          $pubDir = (Resolve-Path publish).Path
+          $outDir = Join-Path (Get-Location).Path "setup-out"
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+          & $iscc "/DAppVersion=${{ steps.ver.outputs.version }}" "/DPublishDir=$pubDir" "/O$outDir" "/FFancyEngine-Setup-${{ steps.ver.outputs.version }}" "Installer\FancyEngine.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Artefakte prüfen
         shell: bash
@@ -72,17 +82,16 @@ jobs:
         run: |
           SETUP_EXE="setup-out/FancyEngine-Setup-${VER}.exe"
           cat <<'EOF' > release-notes.md
-          ## FancyEngine v0.6.22
+          ## FancyEngine v0.6.23
 
-          ### Neu in v0.6.22: Lokaler KI & MCP-Server (inkl. Zeitpläne), Tastatur-RGB (FUN68 & OpenRGB), Custom Task-Manager & Sicherheits-/Stabilitäts-Audit
-          - **Lokaler MCP-Server & Easy KI-Setup (25 Tools, Opt-in):** Streamable-HTTP (`127.0.0.1:47391/mcp`) und Stdio-Bridge (`--mcp`) mit 1-Klick-Integration für Claude Desktop, Claude Code, Antigravity CLI/IDE, Codex, Gemini CLI, OpenCode und Cursor – inkl. Desktop-Screenshots, Fenster-Verteilung, interaktiver Glas-Popups/Formulare (`fancyengine_popup`, `fancyengine_ask`, `fancyengine_form`) sowie vollständiger Verwaltung von Wallpaper-Zeitplänen (`fancyengine_manage_wallpaper_schedules`).
-          - **Tastatur-RGB (MonsGeek FUN68 ISO HE nativ + OpenRGB):** Per-Key-Farbeneditor (`iso_de`, `iso_uk`, `ansi`), 24 Hardware-Effekte, Live-Gaming-Sync, Audio-Reaktivität und automatischer OpenRGB-Download/Start.
-          - **Minimalistischer FancyEngine Task-Manager (`Strg+Shift+Esc` / optional IFEO):** Prozesse, Live-Leistungsgraphen, App-Verlauf, Autostart-Apps, Benutzer, Details und Windows-Dienste im Homescreen-Glas-Design.
-          - **Sicherheit, Stabilität & Performance:** Strikte CSRF-/DNS-Rebinding-/Host-/Origin-/Content-Type-Prüfungen sowie PIN-Sperrbildschirm-Durchsetzung im MCP-Server und beim `--taskmgr`-Start; Schutz kritischer Systemprozesse und Pfad-/URL-Validierung (HTTPS GitHub AutoUpdater, Zip-Slip-Schutz, sichere WebView2-/Discord-/WPE-Import-Pfade); PowerShell `-EncodedCommand` statt String-Interpolation; `QueryFullProcessImageName`-Cache im Task-Manager; Thread-Safety- & Handle-Fixes in AudioMonitor, HID/RGB, Notifications, CursorEngine, KeyboardHook und den 3D-/Shader-/Partikel-Pipelines.
+          ### Neu in v0.6.23: No-Admin & Zero-.NET Release (Self-Contained)
+          - **Kein .NET erforderlich (Self-Contained):** Die komplette `.NET 9 Desktop Runtime` ist jetzt direkt in FancyEngine enthalten – läuft auf jedem Windows-10/11-PC ohne vorherige .NET-Installation.
+          - **Keine Adminrechte erforderlich:** Neuer nativer Win32-Setup-Installer (`PrivilegesRequired=lowest`, LZMA2-komprimiert, null .NET-Abhängigkeit) installiert direkt in `%LOCALAPPDATA%\Programs\FancyEngine` ohne UAC-Abfrage.
+          - **Vollständig portabel:** Auch `FancyEngine-win-x64.zip` enthält die Runtime und kann auf PCs ohne Adminrechte direkt entpackt und gestartet werden.
 
           ### Download
-          - **`FancyEngine-Setup-0.6.22.exe`** – Empfohlener 1-Klick-Installer
-          - **`FancyEngine-win-x64.zip`** – Portable / Auto-Updater-Archiv
+          - **`FancyEngine-Setup-0.6.23.exe`** – Empfohlener 1-Klick-Installer (kein Admin, kein .NET nötig)
+          - **`FancyEngine-win-x64.zip`** – Portable / Auto-Updater-Archiv (kein Admin, kein .NET nötig)
           EOF
 
           if gh release view "$TAG" >/dev/null 2>&1; then
