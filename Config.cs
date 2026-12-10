@@ -23,6 +23,41 @@ public sealed class DesktopApp
     public string Id { get; set; } = Guid.NewGuid().ToString("N")[..10];
     public string Name { get; set; } = "";
     public string Path { get; set; } = "";
+    /// <summary>Ziel-Monitor (DeviceName wie "\\.\DISPLAY1"; null/leer = Hauptmonitor).</summary>
+    public string? MonitorId { get; set; }
+}
+
+/// <summary>Individuelle Konfiguration für einen einzelnen Monitor.</summary>
+public sealed class MonitorProfile
+{
+    /// <summary>Windows DeviceName, z. B. "\\.\DISPLAY1".</summary>
+    public string DeviceName { get; set; } = "";
+    /// <summary>
+    /// full = Vollständig (Hintergrund + Widgets/Apps je nach Schaltern)
+    /// wallpaper = Nur animierter Hintergrund (keine Widgets/Apps)
+    /// off = Aus (Windows-Standard, FancyEngine komplett deaktiviert auf diesem Monitor)
+    /// </summary>
+    public string Mode { get; set; } = "full";
+    public bool ShowWidgets { get; set; } = true;
+    public bool ShowDesktopApps { get; set; } = true;
+    /// <summary>
+    /// Quelle für den Hintergrund auf diesem Monitor:
+    /// "custom" = eigener Hintergrund (Datei / Zufall / Zeitplan)
+    /// "clone" = klont den Hintergrund des Hauptmonitors
+    /// "none" = kein Custom-Hintergrund (Windows-Standard)
+    /// </summary>
+    public string WallpaperSource { get; set; } = "custom";
+    public string? WallpaperFile { get; set; }
+    public bool? WallpaperMuted { get; set; }
+    public double? WallpaperVolume { get; set; }
+    public bool WallpaperRandomEnabled { get; set; }
+    public string? WallpaperRandomFolder { get; set; }
+    public int WallpaperRandomIntervalMinutes { get; set; }
+
+    public bool IsOff => string.Equals(Mode, "off", StringComparison.OrdinalIgnoreCase);
+    public bool IsFull => string.Equals(Mode, "full", StringComparison.OrdinalIgnoreCase);
+    public bool AllowsWidgets => IsFull && ShowWidgets;
+    public bool AllowsDesktopApps => IsFull && ShowDesktopApps;
 }
 
 /// <summary>Aussehen der Taskleiste in einem Zustand (Desktop, Fenster maximiert, Start offen …).</summary>
@@ -215,6 +250,8 @@ public sealed class WidgetConfig
     public double? Y { get; set; }
     public double Scale { get; set; } = 1.0;
     public double Opacity { get; set; } = 1.0;
+    /// <summary>Ziel-Monitor (DeviceName wie "\\.\DISPLAY1"; null/leer = Hauptmonitor).</summary>
+    public string? MonitorId { get; set; }
 }
 
 public sealed class ShellSettings
@@ -268,6 +305,12 @@ public sealed class ShellSettings
     public int WallpaperRandomIntervalMinutes { get; set; }
     public bool WallpaperScheduleEnabled { get; set; } = true;
     public List<WallpaperScheduleEntry> WallpaperSchedules { get; set; } = new();
+
+    // Multi-Monitor-Verwaltung
+    /// <summary>"per-monitor" (pro Bildschirm konfigurierbar), "clone" (alle zeigen Hauptmonitor), "span" (ein Hintergrund über alle Bildschirme)</summary>
+    public string MonitorLayoutMode { get; set; } = "per-monitor";
+    /// <summary>Konfiguration pro Bildschirm (Schlüssel = Windows DeviceName, z. B. "\\.\DISPLAY1").</summary>
+    public Dictionary<string, MonitorProfile> Monitors { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     // PC-Beleuchtung (MSI Mystic Light HID)
     public bool RgbEnabled { get; set; }
@@ -518,6 +561,80 @@ public sealed class ShellSettings
         return w;
     }
 
+    /// <summary>Liefert das gespeicherte Profil eines Bildschirms oder legt ein sinnvolles Standardprofil an.</summary>
+    public MonitorProfile Monitor(string deviceName, bool isPrimary = false)
+    {
+        Monitors ??= new(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrWhiteSpace(deviceName))
+            deviceName = MonitorHelper.PrimaryMonitor().DeviceName;
+
+        if (Monitors.TryGetValue(deviceName, out var existing))
+        {
+            existing.DeviceName = deviceName;
+            return existing;
+        }
+
+        // Case-insensitive Fallback, falls JSON-Deserialisierung einen Case-Sensitive-Comparer angelegt hat
+        foreach (var kv in Monitors)
+        {
+            if (string.Equals(kv.Key, deviceName, StringComparison.OrdinalIgnoreCase))
+            {
+                kv.Value.DeviceName = deviceName;
+                return kv.Value;
+            }
+        }
+
+        var created = isPrimary
+            ? new MonitorProfile
+            {
+                DeviceName = deviceName,
+                Mode = "full",
+                ShowWidgets = true,
+                ShowDesktopApps = true,
+                WallpaperSource = WallpaperEnabled ? "custom" : "none",
+                WallpaperFile = WallpaperFile,
+                WallpaperRandomEnabled = WallpaperRandomEnabled,
+                WallpaperRandomFolder = WallpaperRandomFolder,
+                WallpaperRandomIntervalMinutes = WallpaperRandomIntervalMinutes,
+            }
+            : new MonitorProfile
+            {
+                DeviceName = deviceName,
+                Mode = "off",
+                ShowWidgets = false,
+                ShowDesktopApps = false,
+                WallpaperSource = "custom",
+                WallpaperMuted = true,
+            };
+
+        Monitors[deviceName] = created;
+        return created;
+    }
+
+    /// <summary>Hält Hauptmonitor-Profil und klassische Wallpaper-Felder (für MCP/Presets/Alt-Configs) synchron.</summary>
+    public void SyncPrimaryMonitorFromLegacy()
+    {
+        var primary = MonitorHelper.PrimaryMonitor();
+        var prof = Monitor(primary.DeviceName, isPrimary: true);
+        prof.WallpaperFile = WallpaperFile;
+        prof.WallpaperRandomEnabled = WallpaperRandomEnabled;
+        prof.WallpaperRandomFolder = WallpaperRandomFolder;
+        prof.WallpaperRandomIntervalMinutes = WallpaperRandomIntervalMinutes;
+        if (!WallpaperEnabled)
+            prof.WallpaperSource = "none";
+        else if (string.Equals(prof.WallpaperSource, "none", StringComparison.OrdinalIgnoreCase))
+            prof.WallpaperSource = "custom";
+    }
+
+    public void SyncLegacyFromPrimaryMonitor(MonitorProfile primaryProfile)
+    {
+        WallpaperFile = primaryProfile.WallpaperFile;
+        WallpaperRandomEnabled = primaryProfile.WallpaperRandomEnabled;
+        WallpaperRandomFolder = primaryProfile.WallpaperRandomFolder;
+        WallpaperRandomIntervalMinutes = primaryProfile.WallpaperRandomIntervalMinutes;
+        WallpaperEnabled = !primaryProfile.IsOff && !string.Equals(primaryProfile.WallpaperSource, "none", StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>Beim ersten Start: die an die Taskleiste angehefteten Apps übernehmen.</summary>
     public static List<DockItem> DefaultDockItems()
     {
@@ -605,6 +722,11 @@ public static class Config
             Current.Widgets ??= new();
             Current.DesktopApps ??= new();
             Current.WallpaperSchedules ??= new();
+            Current.Monitors = Current.Monitors == null
+                ? new Dictionary<string, MonitorProfile>(StringComparer.OrdinalIgnoreCase)
+                : new Dictionary<string, MonitorProfile>(Current.Monitors, StringComparer.OrdinalIgnoreCase);
+            if (string.IsNullOrWhiteSpace(Current.MonitorLayoutMode))
+                Current.MonitorLayoutMode = "per-monitor";
             Current.DiscordQuickLinks ??= new();
             Current.KeyboardRgbPerKeyColors ??= new();
             Current.Launcher ??= new();

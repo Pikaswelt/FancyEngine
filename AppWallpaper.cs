@@ -43,9 +43,13 @@ public sealed class AppWallpaperWindow : Window, IVideoSurface
     CancellationTokenSource? _launchCts;
     string? _loadedManifest;
     bool _paused;
+    System.Drawing.Rectangle _bounds;
+    readonly bool _isPrimary;
 
-    public AppWallpaperWindow()
+    public AppWallpaperWindow(System.Drawing.Rectangle? targetBounds = null, bool isPrimary = true)
     {
+        _bounds = targetBounds ?? Native.PrimaryScreenBounds();
+        _isPrimary = isPrimary;
         Title = "FancyEngine App Wallpaper";
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
@@ -61,15 +65,15 @@ public sealed class AppWallpaperWindow : Window, IVideoSurface
         {
             Native.AddExStyle(this, Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE);
             Native.ClearOwner(this);
-            Native.PlaceOn(this, Native.PrimaryScreenBounds(), topmost: false);
+            Native.PlaceOn(this, _bounds, topmost: false);
             DesktopLayer.LockZOrder(this, noActivate: true);
-            DesktopLayer.Attach(this, bottom: true, embed: DesktopLayer.CanEmbed);
+            DesktopLayer.Attach(this, bottom: true, embed: DesktopLayer.CanEmbed, bounds: _bounds);
             InstallMouseHook();
         };
         Loaded += (_, _) =>
         {
-            if (!DesktopLayer.IsEmbedded)
-                Native.PlaceOn(this, Native.PrimaryScreenBounds(), topmost: false);
+            if (!DesktopLayer.IsWindowEmbedded(this))
+                Native.PlaceOn(this, _bounds, topmost: false);
             DesktopLayer.Restack();
         };
         DesktopLayer.CoveredChanged += OnCovered;
@@ -103,9 +107,22 @@ public sealed class AppWallpaperWindow : Window, IVideoSurface
         _mouseProc = null;
     }
 
+    public void UpdateBounds(System.Drawing.Rectangle bounds)
+    {
+        if (_bounds == bounds) return;
+        _bounds = bounds;
+        if (!IsLoaded) return;
+        if (DesktopLayer.IsWindowEmbedded(this))
+            DesktopLayer.UpdateEmbeddedBounds(this, _bounds);
+        else
+            Native.PlaceOn(this, _bounds, topmost: false);
+        if (_childHwnd != IntPtr.Zero && Native.IsWindow(_childHwnd))
+            Native.MoveWindow(_childHwnd, 0, 0, _bounds.Width, _bounds.Height, true);
+    }
+
     IntPtr OnLowLevelMouse(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        if (nCode >= 0 && !_paused && _childHwnd != IntPtr.Zero && !DesktopLayer.Covered && Native.IsWindow(_childHwnd))
+        if (nCode >= 0 && !_paused && _childHwnd != IntPtr.Zero && !DesktopLayer.IsBoundsCovered(_bounds) && Native.IsWindow(_childHwnd))
         {
             int msg = wParam.ToInt32();
             if (msg is Native.WM_MOUSEMOVE or Native.WM_LBUTTONDOWN or Native.WM_LBUTTONUP
@@ -116,7 +133,7 @@ public sealed class AppWallpaperWindow : Window, IVideoSurface
                 {
                     var info = Marshal.PtrToStructure<Native.MSLLHOOKSTRUCT>(lParam);
                     var hostHwnd = Native.Handle(this);
-                    if (Native.IsPointOverDesktop(info.pt.x, info.pt.y, hostHwnd))
+                    if (_bounds.Contains(info.pt.x, info.pt.y) && Native.IsPointOverDesktop(info.pt.x, info.pt.y, hostHwnd))
                     {
                         var pt = info.pt;
                         Native.ScreenToClient(_childHwnd, ref pt);
@@ -137,10 +154,12 @@ public sealed class AppWallpaperWindow : Window, IVideoSurface
     {
         Dispatcher.BeginInvoke(() =>
         {
-            var scr = Native.PrimaryScreenBounds();
-            if (!DesktopLayer.IsEmbedded) Native.PlaceOn(this, scr, topmost: false);
+            if (DesktopLayer.IsWindowEmbedded(this))
+                DesktopLayer.UpdateEmbeddedBounds(this, _bounds);
+            else
+                Native.PlaceOn(this, _bounds, topmost: false);
             if (_childHwnd != IntPtr.Zero && Native.IsWindow(_childHwnd))
-                Native.MoveWindow(_childHwnd, 0, 0, scr.Width, scr.Height, true);
+                Native.MoveWindow(_childHwnd, 0, 0, _bounds.Width, _bounds.Height, true);
         });
     }
 
@@ -216,7 +235,7 @@ public sealed class AppWallpaperWindow : Window, IVideoSurface
         {
             if (ct.IsCancellationRequested) return;
             var hostHwnd = Native.Handle(this);
-            var scr = Native.PrimaryScreenBounds();
+            var scr = _bounds;
 
             var psi = new ProcessStartInfo(exePath)
             {
@@ -333,10 +352,10 @@ public sealed class AppWallpaperWindow : Window, IVideoSurface
         catch { }
     }
 
-    static bool ShouldPause()
+    bool ShouldPause()
     {
         var s = Config.Current;
-        return (DesktopLayer.Covered && s.WallpaperPauseWhenCovered) ||
+        return (DesktopLayer.IsBoundsCovered(_bounds) && s.WallpaperPauseWhenCovered) ||
                (s.WallpaperPauseOnBatterySaver && Native.BatterySaverOn());
     }
 

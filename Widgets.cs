@@ -229,14 +229,15 @@ public sealed class VisualizerWidget : WidgetWindow
         base.ApplyConfig();
     }
 
-    // Spart Strom: keine Audio-Aufnahme und kein Watch-Timer, solange ein Fenster den Desktop verdeckt
-    void OnCovered(bool covered)
+    // Spart Strom: keine Audio-Aufnahme und kein Watch-Timer, solange ein Fenster den eigenen Monitor verdeckt
+    void OnCovered(bool _)
     {
+        bool covered = DesktopLayer.IsMonitorCovered(TargetMonitorId);
         if (covered) { _watch.Stop(); AudioMonitor.Instance.Stop(); SetRendering(false); }
         else { AudioMonitor.Instance.Start(); _watch.Start(); UpdateRendering(); }
     }
 
-    void UpdateRendering() => SetRendering((!DesktopLayer.Covered || Preview.Active) &&
+    void UpdateRendering() => SetRendering((!DesktopLayer.IsMonitorCovered(TargetMonitorId) || Preview.Active) &&
         (Config.Current.VisualizerIdleMotion || AudioMonitor.Instance.IsActive || !_wave.Settled));
 
     void SetRendering(bool on)
@@ -827,6 +828,13 @@ public sealed class DesktopAppWidget : WidgetWindow
     }
 
     protected override bool AllowDirectDrag => true;
+    protected override string? TargetMonitorId => _app.MonitorId;
+    protected override void OnMonitorAssigned(string deviceName)
+    {
+        _app.MonitorId = deviceName;
+        Cfg.MonitorId = deviceName;
+    }
+    protected override bool CanPlaceOnMonitor(MonitorProfile profile) => profile.AllowsDesktopApps;
 
     void AnimateScale(double to)
     {
@@ -866,8 +874,11 @@ public sealed class DesktopAppWidget : WidgetWindow
 
     protected override Point DefaultPosition(Rect wa, Size s)
     {
-        // Einheitliches, überlappungsfreies Desktop-Raster (Spalten von oben links – identisch für jede App)
-        int index = Config.Current.DesktopApps.FindIndex(a => string.Equals(a.Id, _app.Id, StringComparison.OrdinalIgnoreCase));
+        // Einheitliches, überlappungsfreies Desktop-Raster pro Monitor (Spalten von oben links)
+        var sameMonApps = Config.Current.DesktopApps
+            .Where(a => MonitorHelper.SameMonitor(a.MonitorId, _app.MonitorId))
+            .ToList();
+        int index = sameMonApps.FindIndex(a => string.Equals(a.Id, _app.Id, StringComparison.OrdinalIgnoreCase));
         if (index < 0) index = 0;
         var (cellW, cellH) = DesktopGridMetrics();
         double startX = wa.Left + 18;
@@ -884,7 +895,10 @@ public sealed class DesktopAppWidget : WidgetWindow
         if ((System.Windows.Input.Keyboard.Modifiers & System.Windows.Input.ModifierKeys.Alt) != 0)
             return pos;
 
-        var wa = SystemParameters.WorkArea;
+        double cx = pos.X + (ActualWidth > 10 ? ActualWidth / 2 : 50);
+        double cy = pos.Y + (ActualHeight > 10 ? ActualHeight / 2 : 55);
+        var targetMon = MonitorHelper.GetMonitorAtDipPoint(cx, cy);
+        var wa = targetMon.WorkAreaDip;
         var (cellW, cellH) = DesktopGridMetrics();
         double startX = wa.Left + 18;
         double startY = wa.Top + 56;
@@ -894,11 +908,15 @@ public sealed class DesktopAppWidget : WidgetWindow
         int col = Math.Clamp((int)Math.Round((pos.X - startX) / cellW), 0, maxCols - 1);
         int row = Math.Clamp((int)Math.Round((pos.Y - startY) / cellH), 0, maxRows - 1);
 
+        var monApps = Config.Current.DesktopApps
+            .Where(a => MonitorHelper.SameMonitor(a.MonitorId, targetMon.DeviceName))
+            .ToList();
+
         bool IsOccupied(int c, int r)
         {
             double tx = startX + c * cellW;
             double ty = startY + r * cellH;
-            foreach (var other in Config.Current.DesktopApps)
+            foreach (var other in monApps)
             {
                 if (string.Equals(other.Id, _app.Id, StringComparison.OrdinalIgnoreCase)) continue;
                 var oc = Config.Current.Widget("icon:" + other.Id);
@@ -909,7 +927,7 @@ public sealed class DesktopAppWidget : WidgetWindow
                 }
                 else
                 {
-                    int oi = Config.Current.DesktopApps.IndexOf(other);
+                    int oi = monApps.IndexOf(other);
                     int perCol = Math.Max(1, (int)Math.Floor((wa.Height - 130) / cellH));
                     ox = startX + (oi / perCol) * cellW;
                     oy = startY + (oi % perCol) * cellH;

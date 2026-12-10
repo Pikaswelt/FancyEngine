@@ -93,8 +93,13 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
         return w;
     }
 
-    public WebWallpaperWindow()
+    System.Drawing.Rectangle _bounds;
+    readonly bool _isPrimary;
+
+    public WebWallpaperWindow(System.Drawing.Rectangle? targetBounds = null, bool isPrimary = true)
     {
+        _bounds = targetBounds ?? Native.PrimaryScreenBounds();
+        _isPrimary = isPrimary;
         Title = "FancyEngine Web Wallpaper";
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
@@ -111,15 +116,15 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
         {
             Native.AddExStyle(this, Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE);
             Native.ClearOwner(this);
-            Native.PlaceOn(this, Native.PrimaryScreenBounds(), topmost: false);
+            Native.PlaceOn(this, _bounds, topmost: false);
             DesktopLayer.LockZOrder(this, noActivate: true);
-            DesktopLayer.Attach(this, bottom: true, embed: DesktopLayer.CanEmbed);
+            DesktopLayer.Attach(this, bottom: true, embed: DesktopLayer.CanEmbed, bounds: _bounds);
             InstallMouseHook();
         };
         Loaded += (_, _) =>
         {
-            if (!DesktopLayer.IsEmbedded)
-                Native.PlaceOn(this, Native.PrimaryScreenBounds(), topmost: false);
+            if (!DesktopLayer.IsWindowEmbedded(this))
+                Native.PlaceOn(this, _bounds, topmost: false);
             DesktopLayer.Restack();
             _ = EnsureInitAsync();
         };
@@ -192,7 +197,7 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
                     if (msg == "fe:audio-register")
                     {
                         _audioSubscribedByPage = true;
-                        if (!DesktopLayer.Covered)
+                        if (!DesktopLayer.IsBoundsCovered(_bounds))
                         {
                             AudioMonitor.Instance.Start();
                             _audioStartedByMe = true;
@@ -623,9 +628,20 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
         _keyProc = null;
     }
 
+    public void UpdateBounds(System.Drawing.Rectangle bounds)
+    {
+        if (_bounds == bounds) return;
+        _bounds = bounds;
+        if (!IsLoaded) return;
+        if (DesktopLayer.IsWindowEmbedded(this))
+            DesktopLayer.UpdateEmbeddedBounds(this, _bounds);
+        else
+            Native.PlaceOn(this, _bounds, topmost: false);
+    }
+
     IntPtr OnLowLevelKey(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        if (nCode >= 0 && _ready && !_suspended && !DesktopLayer.Covered && _web.CoreWebView2 != null)
+        if (nCode >= 0 && _ready && !_suspended && !DesktopLayer.IsBoundsCovered(_bounds) && _web.CoreWebView2 != null)
         {
             int msg = wParam.ToInt32();
             if (msg is Native.WM_KEYDOWN or Native.WM_KEYUP)
@@ -667,7 +683,7 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
 
     IntPtr OnLowLevelMouse(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        if (nCode >= 0 && _ready && !_suspended && !DesktopLayer.Covered && _web.CoreWebView2 != null)
+        if (nCode >= 0 && _ready && !_suspended && !DesktopLayer.IsBoundsCovered(_bounds) && _web.CoreWebView2 != null)
         {
             int msg = wParam.ToInt32();
             if (msg is Native.WM_LBUTTONDOWN or Native.WM_LBUTTONUP or Native.WM_RBUTTONDOWN or Native.WM_RBUTTONUP
@@ -677,9 +693,9 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
                 {
                     var info = Marshal.PtrToStructure<Native.MSLLHOOKSTRUCT>(lParam);
                     var hostHwnd = Native.Handle(this);
-                    if (Native.IsPointOverDesktop(info.pt.x, info.pt.y, hostHwnd))
+                    if (_bounds.Contains(info.pt.x, info.pt.y) && Native.IsPointOverDesktop(info.pt.x, info.pt.y, hostHwnd))
                     {
-                        var scr = Native.PrimaryScreenBounds();
+                        var scr = _bounds;
                         int lx = Math.Clamp(info.pt.x - scr.Left, 0, scr.Width);
                         int ly = Math.Clamp(info.pt.y - scr.Top, 0, scr.Height);
                         string? js = null;
@@ -958,7 +974,7 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
 
     async Task PushLiveBridgeAsync()
     {
-        if (_disposed || _bridgeBusy || !_ready || _suspended || _web.CoreWebView2 == null || DesktopLayer.Covered) return;
+        if (_disposed || _bridgeBusy || !_ready || _suspended || _web.CoreWebView2 == null || DesktopLayer.IsBoundsCovered(_bounds)) return;
         _bridgeBusy = true;
         try
         {
@@ -969,7 +985,7 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
             {
                 _lastCursorX = pt.x;
                 _lastCursorY = pt.y;
-                var scr = Native.PrimaryScreenBounds();
+                var scr = _bounds;
                 double nx = Math.Clamp((pt.x - scr.Left) / (double)Math.Max(1, scr.Width), 0, 1);
                 double ny = Math.Clamp((pt.y - scr.Top) / (double)Math.Max(1, scr.Height), 0, 1);
                 int lx = Math.Clamp(pt.x - scr.Left, 0, scr.Width);
@@ -1290,7 +1306,7 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
         try
         {
             var lang = CultureInfo.CurrentUICulture.Name.ToLowerInvariant();
-            var scr = Native.PrimaryScreenBounds();
+            var scr = _bounds;
             var genJson = JsonSerializer.Serialize(new
             {
                 fps = 60,
@@ -1391,10 +1407,10 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
         catch { }
     }
 
-    static bool ShouldPause()
+    bool ShouldPause()
     {
         var s = Config.Current;
-        return (DesktopLayer.Covered && s.WallpaperPauseWhenCovered) ||
+        return (DesktopLayer.IsBoundsCovered(_bounds) && s.WallpaperPauseWhenCovered) ||
                (s.WallpaperPauseOnBatterySaver && Native.BatterySaverOn());
     }
 

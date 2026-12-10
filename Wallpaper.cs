@@ -27,17 +27,68 @@ public static class WallpaperEngine
 
     static readonly System.Collections.Generic.HashSet<string> WebFallbackVideos = new(StringComparer.OrdinalIgnoreCase);
 
-    static IVideoSurface? _window;
-    static string? _applied;
+    const string SpanSurfaceKey = "__span__";
+
+    sealed class SurfaceSlot
+    {
+        public string Key { get; init; } = "";
+        public IVideoSurface? Window;
+        public string? AppliedFile;
+        public string SourceLabel = "";
+        public System.Drawing.Rectangle Bounds;
+        public bool IsPrimary;
+        public bool Muted = true;
+        public double Volume = 0.65;
+        public string? RandomPick;
+        public DispatcherTimer? RandomTimer;
+        public int RandomTimerMinutes;
+    }
+
+    static readonly System.Collections.Generic.Dictionary<string, SurfaceSlot> Surfaces = new(StringComparer.OrdinalIgnoreCase);
     static string? _originalWindowsWallpaper;
-    static string? _randomPick;
-    static DispatcherTimer? _randomTimer;
+    static string? _primaryRandomPick;
+    static DispatcherTimer? _primaryRandomTimer;
     static DispatcherTimer? _scheduleTimer;
-    static int _randomTimerMinutes = -1;
+    static int _primaryRandomTimerMinutes = -1;
     static bool _eventsHooked;
 
-    public static string? ActiveFile => _applied;
-    public static string ActiveSourceLabel { get; private set; } = "";
+    public static string? ActiveFile
+    {
+        get
+        {
+            if (Surfaces.TryGetValue(SpanSurfaceKey, out var span) && span.AppliedFile != null)
+                return span.AppliedFile;
+            var primary = MonitorHelper.PrimaryMonitor().DeviceName;
+            return Surfaces.TryGetValue(primary, out var slot) ? slot.AppliedFile : null;
+        }
+    }
+
+    public static string ActiveSourceLabel
+    {
+        get
+        {
+            if (Surfaces.TryGetValue(SpanSurfaceKey, out var span) && !string.IsNullOrEmpty(span.SourceLabel))
+                return span.SourceLabel;
+            var primary = MonitorHelper.PrimaryMonitor().DeviceName;
+            return Surfaces.TryGetValue(primary, out var slot) ? slot.SourceLabel : "";
+        }
+    }
+
+    public static string? GetActiveFile(string? monitorId)
+    {
+        if (string.Equals(Config.Current.MonitorLayoutMode, "span", StringComparison.OrdinalIgnoreCase))
+            return Surfaces.TryGetValue(SpanSurfaceKey, out var span) ? span.AppliedFile : null;
+        var mon = MonitorHelper.ResolveMonitor(monitorId);
+        return Surfaces.TryGetValue(mon.DeviceName, out var slot) ? slot.AppliedFile : null;
+    }
+
+    public static string GetActiveSourceLabel(string? monitorId)
+    {
+        if (string.Equals(Config.Current.MonitorLayoutMode, "span", StringComparison.OrdinalIgnoreCase))
+            return Surfaces.TryGetValue(SpanSurfaceKey, out var span) ? span.SourceLabel : "";
+        var mon = MonitorHelper.ResolveMonitor(monitorId);
+        return Surfaces.TryGetValue(mon.DeviceName, out var slot) ? slot.SourceLabel : "";
+    }
 
     public static bool IsVideo(string path) => VideoExt.Contains(Path.GetExtension(path).ToLowerInvariant());
     public static bool IsWebVideo(string path) => WebVideoExt.Contains(Path.GetExtension(path).ToLowerInvariant()) || WebFallbackVideos.Contains(path);
@@ -71,12 +122,17 @@ public static class WallpaperEngine
         if (string.IsNullOrWhiteSpace(file) || !WebFallbackVideos.Add(file)) return;
         Application.Current?.Dispatcher.BeginInvoke(() =>
         {
-            if (string.Equals(_applied, file, StringComparison.OrdinalIgnoreCase))
+            bool any = false;
+            foreach (var slot in Surfaces.Values.ToList())
             {
-                StopVideo();
-                _applied = null;
-                Apply();
+                if (string.Equals(slot.AppliedFile, file, StringComparison.OrdinalIgnoreCase))
+                {
+                    StopSlotWindow(slot);
+                    slot.AppliedFile = null;
+                    any = true;
+                }
             }
+            if (any) Apply();
         });
     }
 
@@ -175,16 +231,16 @@ public static class WallpaperEngine
         return s.WallpaperSchedules.FirstOrDefault(e => e.Matches(today) && File.Exists(e.File));
     }
 
-    public static string RandomFolderPath()
+    public static string RandomFolderPath(string? customFolder = null)
     {
-        var custom = Config.Current.WallpaperRandomFolder;
+        var custom = customFolder ?? Config.Current.WallpaperRandomFolder;
         return !string.IsNullOrWhiteSpace(custom) && Directory.Exists(custom) ? custom : Config.WallpaperDir;
     }
 
-    public static string[] RandomPool()
+    public static string[] RandomPool(string? customFolder = null)
     {
         ExampleWallpapers.EnsureSeeded();
-        var dir = RandomFolderPath();
+        var dir = RandomFolderPath(customFolder);
         if (!Directory.Exists(dir)) return [];
         try
         {
@@ -213,33 +269,63 @@ public static class WallpaperEngine
         return candidates[Random.Shared.Next(candidates.Length)];
     }
 
-    /// <summary>Wählt sofort ein neues zufälliges Hintergrundbild/Video aus dem Ordner.</summary>
-    public static void NextRandom()
+    /// <summary>Wählt sofort ein neues zufälliges Hintergrundbild/Video aus dem Ordner (optional für einen bestimmten Monitor).</summary>
+    public static void NextRandom(string? monitorId = null)
     {
-        var pool = RandomPool();
-        var next = PickRandomFromPool(pool, _randomPick ?? _applied);
-        if (next == null) return;
-        _randomPick = next;
+        var primary = MonitorHelper.PrimaryMonitor();
+        if (string.IsNullOrWhiteSpace(monitorId) || MonitorHelper.SameMonitor(monitorId, primary.DeviceName))
+        {
+            var pool = RandomPool();
+            var next = PickRandomFromPool(pool, _primaryRandomPick ?? ActiveFile);
+            if (next == null) return;
+            _primaryRandomPick = next;
+            Apply();
+            RestartRandomTimer();
+            return;
+        }
+
+        var mon = MonitorHelper.ResolveMonitor(monitorId);
+        var prof = Config.Current.Monitor(mon.DeviceName, mon.IsPrimary);
+        var slot = GetOrCreateSlot(mon.DeviceName, mon.Bounds, mon.IsPrimary);
+        var secPool = RandomPool(prof.WallpaperRandomFolder);
+        var secNext = PickRandomFromPool(secPool, slot.RandomPick ?? slot.AppliedFile);
+        if (secNext == null) return;
+        slot.RandomPick = secNext;
         Apply();
-        RestartRandomTimer();
+        if (slot.RandomTimer != null && slot.RandomTimer.IsEnabled)
+        {
+            slot.RandomTimer.Stop();
+            slot.RandomTimer.Start();
+        }
     }
 
-    static string? ResolveFile()
+    static SurfaceSlot GetOrCreateSlot(string key, System.Drawing.Rectangle bounds, bool isPrimary)
+    {
+        if (!Surfaces.TryGetValue(key, out var slot))
+            Surfaces[key] = slot = new SurfaceSlot { Key = key };
+        slot.Bounds = bounds;
+        slot.IsPrimary = isPrimary;
+        return slot;
+    }
+
+    static (string? File, string Source) ResolvePrimaryFile()
     {
         var s = Config.Current;
-        if (!s.WallpaperEnabled)
+        var primary = MonitorHelper.PrimaryMonitor();
+        var primaryProfile = s.Monitor(primary.DeviceName, isPrimary: true);
+        if (primaryProfile.IsOff || !s.WallpaperEnabled ||
+            string.Equals(primaryProfile.WallpaperSource, "none", StringComparison.OrdinalIgnoreCase))
         {
-            ActiveSourceLabel = "Aus";
-            return null;
+            return (null, "Aus");
         }
 
         var sched = ActiveScheduleEntry();
         if (sched != null)
         {
-            ActiveSourceLabel = string.IsNullOrWhiteSpace(sched.Name)
+            var label = string.IsNullOrWhiteSpace(sched.Name)
                 ? $"Zeitplan ({sched.DateRangeLabel()})"
                 : $"Zeitplan: {sched.Name}";
-            return sched.File;
+            return (sched.File, label);
         }
 
         if (s.WallpaperRandomEnabled)
@@ -247,31 +333,57 @@ public static class WallpaperEngine
             var pool = RandomPool();
             if (pool.Length > 0)
             {
-                if (string.IsNullOrEmpty(_randomPick) ||
-                    !pool.Any(f => string.Equals(f, _randomPick, StringComparison.OrdinalIgnoreCase)))
+                if (string.IsNullOrEmpty(_primaryRandomPick) ||
+                    !pool.Any(f => string.Equals(f, _primaryRandomPick, StringComparison.OrdinalIgnoreCase)))
                 {
-                    _randomPick = PickRandomFromPool(pool, _applied);
+                    _primaryRandomPick = PickRandomFromPool(pool, ActiveFile);
                 }
-                if (_randomPick != null)
-                {
-                    ActiveSourceLabel = "Zufall";
-                    return _randomPick;
-                }
+                if (_primaryRandomPick != null)
+                    return (_primaryRandomPick, "Zufall");
             }
         }
         else
         {
-            _randomPick = null;
+            _primaryRandomPick = null;
         }
 
         if (!string.IsNullOrWhiteSpace(s.WallpaperFile) && EntryExists(s.WallpaperFile))
+            return (s.WallpaperFile, "Manuell");
+
+        return (null, "");
+    }
+
+    static (string? File, string Source) ResolveSecondaryFile(SurfaceSlot slot, MonitorProfile prof, string? primaryFile)
+    {
+        if (prof.IsOff || string.Equals(prof.WallpaperSource, "none", StringComparison.OrdinalIgnoreCase))
+            return (null, "Aus");
+
+        if (string.Equals(prof.WallpaperSource, "clone", StringComparison.OrdinalIgnoreCase))
+            return (primaryFile, string.IsNullOrWhiteSpace(primaryFile) ? "Aus" : "Geklont");
+
+        if (prof.WallpaperRandomEnabled)
         {
-            ActiveSourceLabel = "Manuell";
-            return s.WallpaperFile;
+            var pool = RandomPool(prof.WallpaperRandomFolder);
+            if (pool.Length > 0)
+            {
+                if (string.IsNullOrEmpty(slot.RandomPick) ||
+                    !pool.Any(f => string.Equals(f, slot.RandomPick, StringComparison.OrdinalIgnoreCase)))
+                {
+                    slot.RandomPick = PickRandomFromPool(pool, slot.AppliedFile);
+                }
+                if (slot.RandomPick != null)
+                    return (slot.RandomPick, "Zufall");
+            }
+        }
+        else
+        {
+            slot.RandomPick = null;
         }
 
-        ActiveSourceLabel = "";
-        return null;
+        if (!string.IsNullOrWhiteSpace(prof.WallpaperFile) && EntryExists(prof.WallpaperFile))
+            return (prof.WallpaperFile, "Manuell");
+
+        return (null, "");
     }
 
     static void SyncTimers()
@@ -281,6 +393,7 @@ public static class WallpaperEngine
             _eventsHooked = true;
             Microsoft.Win32.SystemEvents.TimeChanged += OnSystemTimeOrPower;
             Microsoft.Win32.SystemEvents.PowerModeChanged += OnPowerModeChanged;
+            Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
         }
 
         var s = Config.Current;
@@ -293,8 +406,8 @@ public static class WallpaperEngine
                 _scheduleTimer.Tick += (_, _) =>
                 {
                     if (App.Exiting) return;
-                    var resolved = ResolveFile();
-                    if (!string.Equals(resolved, _applied, StringComparison.OrdinalIgnoreCase))
+                    var (resolved, _) = ResolvePrimaryFile();
+                    if (!string.Equals(resolved, ActiveFile, StringComparison.OrdinalIgnoreCase))
                         Apply();
                 };
             }
@@ -308,43 +421,98 @@ public static class WallpaperEngine
         int mins = (s.WallpaperEnabled && s.WallpaperRandomEnabled) ? Math.Max(0, s.WallpaperRandomIntervalMinutes) : 0;
         if (mins > 0)
         {
-            if (_randomTimer == null || _randomTimerMinutes != mins)
+            if (_primaryRandomTimer == null || _primaryRandomTimerMinutes != mins)
             {
-                _randomTimer?.Stop();
-                _randomTimerMinutes = mins;
-                _randomTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMinutes(mins) };
-                _randomTimer.Tick += (_, _) =>
+                _primaryRandomTimer?.Stop();
+                _primaryRandomTimerMinutes = mins;
+                _primaryRandomTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMinutes(mins) };
+                _primaryRandomTimer.Tick += (_, _) =>
                 {
                     if (App.Exiting || App.Current.IsLocked) return;
                     if (ActiveScheduleEntry() != null) return;
                     NextRandom();
                 };
-                _randomTimer.Start();
+                _primaryRandomTimer.Start();
             }
-            else if (!_randomTimer.IsEnabled)
+            else if (!_primaryRandomTimer.IsEnabled)
             {
-                _randomTimer.Start();
+                _primaryRandomTimer.Start();
             }
         }
         else
         {
-            _randomTimer?.Stop();
-            _randomTimerMinutes = 0;
+            _primaryRandomTimer?.Stop();
+            _primaryRandomTimerMinutes = 0;
+        }
+
+        // Pro-Monitor-Zufallstimer für Nebenmonitore im per-monitor Modus
+        bool perMon = string.Equals(s.MonitorLayoutMode, "per-monitor", StringComparison.OrdinalIgnoreCase);
+        foreach (var mon in MonitorHelper.GetMonitors())
+        {
+            if (mon.IsPrimary) continue;
+            var prof = s.Monitor(mon.DeviceName, isPrimary: false);
+            int secMins = perMon && !prof.IsOff &&
+                          string.Equals(prof.WallpaperSource, "custom", StringComparison.OrdinalIgnoreCase) &&
+                          prof.WallpaperRandomEnabled
+                ? Math.Max(0, prof.WallpaperRandomIntervalMinutes)
+                : 0;
+            if (Surfaces.TryGetValue(mon.DeviceName, out var slot))
+                SyncSlotRandomTimer(slot, mon.DeviceName, secMins);
+            else if (secMins > 0)
+                SyncSlotRandomTimer(GetOrCreateSlot(mon.DeviceName, mon.Bounds, false), mon.DeviceName, secMins);
+        }
+    }
+
+    static void SyncSlotRandomTimer(SurfaceSlot slot, string deviceName, int mins)
+    {
+        if (mins > 0)
+        {
+            if (slot.RandomTimer == null || slot.RandomTimerMinutes != mins)
+            {
+                slot.RandomTimer?.Stop();
+                slot.RandomTimerMinutes = mins;
+                slot.RandomTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMinutes(mins) };
+                slot.RandomTimer.Tick += (_, _) =>
+                {
+                    if (App.Exiting || App.Current.IsLocked) return;
+                    NextRandom(deviceName);
+                };
+                slot.RandomTimer.Start();
+            }
+            else if (!slot.RandomTimer.IsEnabled)
+            {
+                slot.RandomTimer.Start();
+            }
+        }
+        else
+        {
+            slot.RandomTimer?.Stop();
+            slot.RandomTimerMinutes = 0;
         }
     }
 
     static void RestartRandomTimer()
     {
-        if (_randomTimer != null && _randomTimer.IsEnabled)
+        if (_primaryRandomTimer != null && _primaryRandomTimer.IsEnabled)
         {
-            _randomTimer.Stop();
-            _randomTimer.Start();
+            _primaryRandomTimer.Stop();
+            _primaryRandomTimer.Start();
         }
     }
 
     static void OnSystemTimeOrPower(object? sender, EventArgs e)
     {
         Application.Current?.Dispatcher.BeginInvoke(Apply);
+    }
+
+    static void OnDisplaySettingsChanged(object? sender, EventArgs e)
+    {
+        Application.Current?.Dispatcher.BeginInvoke(() =>
+        {
+            if (App.Exiting) return;
+            Apply();
+            App.Current.ApplySettings();
+        });
     }
 
     static void OnPowerModeChanged(object? sender, Microsoft.Win32.PowerModeChangedEventArgs e)
@@ -356,53 +524,177 @@ public static class WallpaperEngine
     public static void Apply()
     {
         SyncTimers();
-        var file = ResolveFile();
+        var s = Config.Current;
+        var monitors = MonitorHelper.GetMonitors();
+        var layout = (s.MonitorLayoutMode ?? "per-monitor").ToLowerInvariant();
+        var (primaryFile, primarySource) = ResolvePrimaryFile();
+        var activeKeys = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        if (layout == "span")
+        {
+            activeKeys.Add(SpanSurfaceKey);
+            var vBounds = MonitorHelper.VirtualScreenBounds();
+            var slot = GetOrCreateSlot(SpanSurfaceKey, vBounds, isPrimary: true);
+            ApplyToSlot(slot, primaryFile, primarySource, vBounds, isPrimary: true,
+                EffectiveMuted(), Math.Clamp(s.WallpaperVolume, 0, 1), useImageWindow: monitors.Length > 1);
+        }
+        else
+        {
+            bool useImageWindow = monitors.Length > 1;
+            foreach (var mon in monitors)
+            {
+                activeKeys.Add(mon.DeviceName);
+                var prof = s.Monitor(mon.DeviceName, mon.IsPrimary);
+                var slot = GetOrCreateSlot(mon.DeviceName, mon.Bounds, mon.IsPrimary);
+
+                string? file;
+                string source;
+                bool muted;
+                double volume;
+
+                if (layout == "clone")
+                {
+                    if (prof.IsOff)
+                    {
+                        file = null;
+                        source = "Aus";
+                    }
+                    else
+                    {
+                        file = primaryFile;
+                        source = mon.IsPrimary ? primarySource : (string.IsNullOrWhiteSpace(primaryFile) ? "Aus" : "Geklont");
+                    }
+                    muted = mon.IsPrimary ? EffectiveMuted() : true;
+                    volume = Math.Clamp(s.WallpaperVolume, 0, 1);
+                }
+                else // per-monitor
+                {
+                    if (mon.IsPrimary)
+                    {
+                        file = primaryFile;
+                        source = primarySource;
+                        muted = EffectiveMuted();
+                        volume = Math.Clamp(s.WallpaperVolume, 0, 1);
+                    }
+                    else
+                    {
+                        (file, source) = ResolveSecondaryFile(slot, prof, primaryFile);
+                        muted = EffectiveMutedForMonitor(prof);
+                        volume = Math.Clamp(prof.WallpaperVolume ?? s.WallpaperVolume, 0, 1);
+                    }
+                }
+
+                ApplyToSlot(slot, file, source, mon.Bounds, mon.IsPrimary, muted, volume, useImageWindow);
+            }
+        }
+
+        // Getrennte Monitore / alten Span-Slot sauber schließen
+        foreach (var key in Surfaces.Keys.Where(k => !activeKeys.Contains(k)).ToList())
+        {
+            var old = Surfaces[key];
+            old.RandomTimer?.Stop();
+            StopSlotWindow(old);
+            Surfaces.Remove(key);
+        }
+
+        bool anyUnmutedMedia = Surfaces.Values.Any(sl => sl.Window != null && sl.Window is not ImageWallpaperWindow && !IsSlotConfigMuted(sl));
+        WallpaperAudioDucking.Sync(hasVideo: anyUnmutedMedia);
+    }
+
+    static bool IsSlotConfigMuted(SurfaceSlot slot)
+    {
+        var s = Config.Current;
+        if (slot.IsPrimary || string.Equals(slot.Key, SpanSurfaceKey, StringComparison.OrdinalIgnoreCase))
+            return s.WallpaperMuted;
+        if (string.Equals(s.MonitorLayoutMode, "clone", StringComparison.OrdinalIgnoreCase))
+            return true;
+        var prof = s.Monitor(slot.Key, isPrimary: false);
+        return prof.WallpaperMuted ?? true;
+    }
+
+    static void ApplyToSlot(SurfaceSlot slot, string? file, string sourceLabel, System.Drawing.Rectangle bounds,
+        bool isPrimary, bool muted, double volume, bool useImageWindow)
+    {
+        slot.Bounds = bounds;
+        slot.IsPrimary = isPrimary;
+        slot.SourceLabel = sourceLabel;
+        slot.Muted = muted;
+        slot.Volume = volume;
+
         if (string.IsNullOrWhiteSpace(file) || !EntryExists(file))
         {
-            StopVideo();
-            if (!Config.Current.WallpaperEnabled && _applied != null && IsImage(_applied) &&
+            bool wasSystemImage = slot.Window == null && isPrimary && slot.AppliedFile != null && IsImage(slot.AppliedFile);
+            StopSlotWindow(slot);
+            if (wasSystemImage && !Config.Current.WallpaperEnabled &&
                 !string.IsNullOrWhiteSpace(_originalWindowsWallpaper) && File.Exists(_originalWindowsWallpaper))
             {
                 Native.SystemParametersInfo(0x0014, 0, _originalWindowsWallpaper, 0x01 | 0x02);
             }
-            _applied = null;
+            slot.AppliedFile = null;
             return;
         }
 
         if (IsApplicationWallpaper(file))
         {
-            if (_window is not AppWallpaperWindow)
+            if (slot.Window is not AppWallpaperWindow)
             {
-                StopVideo();
-                _window = new AppWallpaperWindow();
-                _window.Closed += OnWindowClosed;
-                if (_window is Window w) w.Show();
+                StopSlotWindow(slot);
+                slot.Window = new AppWallpaperWindow(bounds, isPrimary);
+                slot.Window.Closed += OnWindowClosed;
+                if (slot.Window is Window w) w.Show();
             }
-            _window.Play(file, EffectiveMuted(), Math.Clamp(Config.Current.WallpaperVolume, 0, 1));
-            _applied = file;
-            WallpaperAudioDucking.Sync(hasVideo: true);
+            else
+            {
+                slot.Window.UpdateBounds(bounds);
+            }
+            slot.Window.Play(file, muted, volume);
+            slot.AppliedFile = file;
             return;
         }
 
         if (IsWebOrScene(file))
         {
-            if (_window is not WebWallpaperWindow)
+            if (slot.Window is not WebWallpaperWindow)
             {
-                StopVideo();
-                _window = new WebWallpaperWindow();
-                _window.Closed += OnWindowClosed;
-                if (_window is Window w) w.Show();
+                StopSlotWindow(slot);
+                slot.Window = new WebWallpaperWindow(bounds, isPrimary);
+                slot.Window.Closed += OnWindowClosed;
+                if (slot.Window is Window w) w.Show();
             }
-            _window.Play(file, EffectiveMuted(), Math.Clamp(Config.Current.WallpaperVolume, 0, 1));
-            _applied = file;
-            WallpaperAudioDucking.Sync(hasVideo: true);
+            else
+            {
+                slot.Window.UpdateBounds(bounds);
+            }
+            slot.Window.Play(file, muted, volume);
+            slot.AppliedFile = file;
             return;
         }
 
         if (IsImage(file))
         {
-            StopVideo();
-            if (!string.Equals(_applied, file, StringComparison.OrdinalIgnoreCase))
+            if (useImageWindow || !isPrimary)
+            {
+                if (slot.Window is not ImageWallpaperWindow)
+                {
+                    StopSlotWindow(slot);
+                    slot.Window = new ImageWallpaperWindow(bounds);
+                    slot.Window.Closed += OnWindowClosed;
+                    if (slot.Window is Window w) w.Show();
+                }
+                else
+                {
+                    slot.Window.UpdateBounds(bounds);
+                }
+                bool changedImg = !string.Equals(slot.AppliedFile, file, StringComparison.OrdinalIgnoreCase);
+                slot.Window.Play(file, true, 0);
+                slot.AppliedFile = file;
+                if (isPrimary && changedImg && Config.Current.SyncWindowsLockScreen && string.IsNullOrWhiteSpace(Config.Current.WallpaperPath))
+                    _ = WindowsLockScreen.ApplyAsync(file);
+                return;
+            }
+
+            StopSlotWindow(slot);
+            if (!string.Equals(slot.AppliedFile, file, StringComparison.OrdinalIgnoreCase))
             {
                 if (_originalWindowsWallpaper == null)
                 {
@@ -415,7 +707,7 @@ public static class WallpaperEngine
                 }
                 // SPI_SETDESKWALLPAPER, dauerhaft speichern + Änderung melden
                 Native.SystemParametersInfo(0x0014, 0, file, 0x01 | 0x02);
-                _applied = file;
+                slot.AppliedFile = file;
                 if (Config.Current.SyncWindowsLockScreen && string.IsNullOrWhiteSpace(Config.Current.WallpaperPath))
                     _ = WindowsLockScreen.ApplyAsync(file);
             }
@@ -424,19 +716,24 @@ public static class WallpaperEngine
 
         if (IsVideo(file))
         {
-            if (_window is WebWallpaperWindow or AppWallpaperWindow) StopVideo();
-            if (_window == null)
+            if (slot.Window is WebWallpaperWindow or AppWallpaperWindow or ImageWallpaperWindow)
+                StopSlotWindow(slot);
+            if (slot.Window == null)
             {
                 // Fest im Desktop: echtes Kindfenster unter den Symbolen, sonst eigenes Fenster ganz unten
-                _window = (DesktopLayer.CanEmbed ? (IVideoSurface?)EmbeddedVideo.TryCreate() : null) ?? new VideoWallpaperWindow();
-                _window.Closed += OnWindowClosed;
-                if (_window is Window w) w.Show();
+                slot.Window = (DesktopLayer.CanEmbed ? (IVideoSurface?)EmbeddedVideo.TryCreate(bounds, isPrimary) : null)
+                              ?? new VideoWallpaperWindow(bounds, isPrimary);
+                slot.Window.Closed += OnWindowClosed;
+                if (slot.Window is Window w) w.Show();
             }
-            bool changed = !string.Equals(_applied, file, StringComparison.OrdinalIgnoreCase);
-            _window.Play(file, EffectiveMuted(), Math.Clamp(Config.Current.WallpaperVolume, 0, 1));
-            _applied = file;
-            WallpaperAudioDucking.Sync(hasVideo: true);
-            if (changed && Config.Current.SyncWindowsLockScreen && string.IsNullOrWhiteSpace(Config.Current.WallpaperPath))
+            else
+            {
+                slot.Window.UpdateBounds(bounds);
+            }
+            bool changed = !string.Equals(slot.AppliedFile, file, StringComparison.OrdinalIgnoreCase);
+            slot.Window.Play(file, muted, volume);
+            slot.AppliedFile = file;
+            if (isPrimary && changed && Config.Current.SyncWindowsLockScreen && string.IsNullOrWhiteSpace(Config.Current.WallpaperPath))
                 _ = WindowsLockScreen.ApplyAsync(file);
         }
     }
@@ -449,12 +746,47 @@ public static class WallpaperEngine
         return false;
     }
 
-    /// <summary>Aktualisiert Lautstärke & Stummschaltung sofort, ohne das Video neu zu starten.</summary>
+    public static bool EffectiveMutedForMonitor(MonitorProfile prof)
+    {
+        var s = Config.Current;
+        bool muted = prof.WallpaperMuted ?? true;
+        if (muted) return true;
+        if (s.WallpaperAutoMuteOnAudio && WallpaperAudioDucking.OtherAudioActive) return true;
+        return false;
+    }
+
+    /// <summary>Aktualisiert Lautstärke &amp; Stummschaltung sofort auf allen aktiven Monitoren, ohne Videos neu zu starten.</summary>
     public static void UpdateAudio()
     {
-        if (_window == null) return;
-        _window.SetAudio(EffectiveMuted(), Math.Clamp(Config.Current.WallpaperVolume, 0, 1));
-        WallpaperAudioDucking.Sync(hasVideo: true);
+        var s = Config.Current;
+        bool anyUnmutedMedia = false;
+        foreach (var slot in Surfaces.Values)
+        {
+            if (slot.Window == null || slot.Window is ImageWallpaperWindow) continue;
+            bool muted;
+            double vol;
+            if (slot.IsPrimary || string.Equals(slot.Key, SpanSurfaceKey, StringComparison.OrdinalIgnoreCase))
+            {
+                muted = EffectiveMuted();
+                vol = Math.Clamp(s.WallpaperVolume, 0, 1);
+            }
+            else if (string.Equals(s.MonitorLayoutMode, "clone", StringComparison.OrdinalIgnoreCase))
+            {
+                muted = true;
+                vol = Math.Clamp(s.WallpaperVolume, 0, 1);
+            }
+            else
+            {
+                var prof = s.Monitor(slot.Key, isPrimary: false);
+                muted = EffectiveMutedForMonitor(prof);
+                vol = Math.Clamp(prof.WallpaperVolume ?? s.WallpaperVolume, 0, 1);
+            }
+            slot.Muted = muted;
+            slot.Volume = vol;
+            slot.Window.SetAudio(muted, vol);
+            if (!IsSlotConfigMuted(slot)) anyUnmutedMedia = true;
+        }
+        WallpaperAudioDucking.Sync(hasVideo: anyUnmutedMedia);
     }
 
     /// <summary>Speichert geänderte Wallpaper-Engine-Benutzereigenschaften in fancy.wallpaper.json und überträgt sie live.</summary>
@@ -466,26 +798,46 @@ public static class WallpaperEngine
             if (m == null) return;
             m.UserPropertiesJson = userPropertiesJson;
             File.WriteAllText(manifestPath, System.Text.Json.JsonSerializer.Serialize(m, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
-            if (_window is WebWallpaperWindow web && string.Equals(_applied, manifestPath, StringComparison.OrdinalIgnoreCase))
-                web.ApplyUserPropertiesOverride(manifestPath);
+            foreach (var slot in Surfaces.Values)
+            {
+                if (slot.Window is WebWallpaperWindow web && string.Equals(slot.AppliedFile, manifestPath, StringComparison.OrdinalIgnoreCase))
+                    web.ApplyUserPropertiesOverride(manifestPath);
+            }
         }
         catch (Exception ex) { Config.Log(ex); }
     }
 
-    static void StopVideo()
+    static void StopSlotWindow(SurfaceSlot slot)
     {
-        WallpaperAudioDucking.Sync(hasVideo: false);
-        if (_window == null) return;
-        var w = _window;
-        _window = null;
+        if (slot.Window == null) return;
+        var w = slot.Window;
+        slot.Window = null;
         w.Closed -= OnWindowClosed;
         w.Close();
+    }
+
+    static void StopAllVideos()
+    {
+        WallpaperAudioDucking.Sync(hasVideo: false);
+        foreach (var slot in Surfaces.Values.ToList())
+        {
+            slot.RandomTimer?.Stop();
+            StopSlotWindow(slot);
+        }
+        Surfaces.Clear();
     }
 
     // Explorer neu gestartet -> unser Fenster wurde mit dem Desktop zerstört -> neu anlegen
     static void OnWindowClosed(object? sender, EventArgs e)
     {
-        _window = null;
+        foreach (var slot in Surfaces.Values)
+        {
+            if (ReferenceEquals(slot.Window, sender))
+            {
+                slot.Window = null;
+                slot.AppliedFile = null;
+            }
+        }
         if (App.Exiting) return;
         var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         t.Tick += (_, _) => { t.Stop(); Apply(); };
@@ -494,31 +846,30 @@ public static class WallpaperEngine
 
     public static void Shutdown()
     {
-        _randomTimer?.Stop();
+        _primaryRandomTimer?.Stop();
         _scheduleTimer?.Stop();
         if (_eventsHooked)
         {
             _eventsHooked = false;
             Microsoft.Win32.SystemEvents.TimeChanged -= OnSystemTimeOrPower;
             Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+            Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         }
-        StopVideo();
+        StopAllVideos();
         WallpaperAudioDucking.Shutdown();
         ParityLog.FlushAll();
     }
 
-    /// <summary>Video-Fenster schließen; das nächste Apply baut es neu (z. B. eingebettet, sobald der Desktop da ist).</summary>
+    /// <summary>Video-Fenster schließen; das nächste Apply baut sie neu (z. B. eingebettet, sobald der Desktop da ist).</summary>
     public static void Reset()
     {
-        StopVideo();
-        _applied = null;
+        StopAllVideos();
     }
 
     /// <summary>Video-Fenster neu aufbauen (z. B. nach Umschalten von "Fest im Desktop verankern").</summary>
     public static void Restart()
     {
-        StopVideo();
-        _applied = null;
+        StopAllVideos();
         Apply();
     }
 
@@ -563,9 +914,13 @@ public sealed class VideoWallpaperWindow : Window, IVideoSurface
     };
     bool _paused;
     string? _currentFile;
+    System.Drawing.Rectangle _bounds;
+    readonly bool _isPrimary;
 
-    public VideoWallpaperWindow()
+    public VideoWallpaperWindow(System.Drawing.Rectangle? targetBounds = null, bool isPrimary = true)
     {
+        _bounds = targetBounds ?? Native.PrimaryScreenBounds();
+        _isPrimary = isPrimary;
         Title = "FancyEngine Wallpaper";
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
@@ -596,11 +951,11 @@ public sealed class VideoWallpaperWindow : Window, IVideoSurface
         {
             Native.AddExStyle(this, Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE);
             Native.ClearOwner(this);
-            Native.PlaceOn(this, WF.Screen.PrimaryScreen!.Bounds, topmost: false);
+            Native.PlaceOn(this, _bounds, topmost: false);
             DesktopLayer.LockZOrder(this, noActivate: true);
             DesktopLayer.Attach(this, bottom: true, embed: false);
         };
-        Loaded += (_, _) => { Native.PlaceOn(this, WF.Screen.PrimaryScreen!.Bounds, topmost: false); DesktopLayer.Restack(); };
+        Loaded += (_, _) => { Native.PlaceOn(this, _bounds, topmost: false); DesktopLayer.Restack(); };
         DesktopLayer.CoveredChanged += OnCovered;
         Microsoft.Win32.SystemEvents.PowerModeChanged += OnPower;
         Closed += (_, _) =>
@@ -645,11 +1000,18 @@ public sealed class VideoWallpaperWindow : Window, IVideoSurface
         var uri = new Uri(Path.GetFullPath(file), UriKind.Absolute);
         if (_video.Source != uri)
         {
-            Background = WallpaperPoster.Brush(file); // Standbild, bis das erste Videobild da ist – nie schwarz
+            Background = WallpaperPoster.Brush(file, applyToDesktop: _isPrimary); // Standbild, bis das erste Videobild da ist – nie schwarz
             _video.Source = uri;
         }
-        if (!ShouldPause()) { _video.Play(); _paused = false; WallpaperPoster.CaptureLater(_video, file); }
+        if (!ShouldPause()) { _video.Play(); _paused = false; WallpaperPoster.CaptureLater(_video, file, applyToDesktop: _isPrimary); }
         else { _video.Pause(); _paused = true; }
+    }
+
+    public void UpdateBounds(System.Drawing.Rectangle bounds)
+    {
+        if (_bounds == bounds) return;
+        _bounds = bounds;
+        if (IsLoaded) Native.PlaceOn(this, _bounds, topmost: false);
     }
 
     public void SetAudio(bool muted, double volume)
@@ -658,10 +1020,10 @@ public sealed class VideoWallpaperWindow : Window, IVideoSurface
         _video.Volume = Math.Clamp(volume, 0, 1);
     }
 
-    static bool ShouldPause()
+    bool ShouldPause()
     {
         var s = Config.Current;
-        return (DesktopLayer.Covered && s.WallpaperPauseWhenCovered) ||
+        return (DesktopLayer.IsBoundsCovered(_bounds) && s.WallpaperPauseWhenCovered) ||
                (s.WallpaperPauseOnBatterySaver && Native.BatterySaverOn());
     }
 
@@ -679,7 +1041,7 @@ public sealed class VideoWallpaperWindow : Window, IVideoSurface
         else if (!pause && _paused)
         {
             _video.Play(); _paused = false;
-            if (_video.Source != null) WallpaperPoster.CaptureLater(_video, _video.Source.LocalPath);
+            if (_video.Source != null) WallpaperPoster.CaptureLater(_video, _video.Source.LocalPath, applyToDesktop: _isPrimary);
         }
     }
 
@@ -825,13 +1187,82 @@ public static class WallpaperPoster
     }
 }
 
-/// <summary>Video-Hintergrund als Fenster (eigenes Fenster oder eingebettet im Desktop).</summary>
+/// <summary>Video-/Bild-Hintergrund als Fenster (eigenes Fenster oder eingebettet im Desktop).</summary>
 public interface IVideoSurface
 {
     void Play(string file, bool muted, double volume);
     void SetAudio(bool muted, double volume);
+    void UpdateBounds(System.Drawing.Rectangle bounds);
     void Close();
     event EventHandler? Closed;
+}
+
+/// <summary>Leichtgewichtiges statisches Bild-Wallpaper pro Bildschirm (0 % CPU, überschreibt keine anderen Monitore).</summary>
+public sealed class ImageWallpaperWindow : Window, IVideoSurface
+{
+    readonly Image _img = new() { Stretch = Stretch.UniformToFill };
+    System.Drawing.Rectangle _bounds;
+    string? _currentFile;
+
+    public ImageWallpaperWindow(System.Drawing.Rectangle bounds)
+    {
+        _bounds = bounds;
+        Title = "FancyEngine Image Wallpaper";
+        WindowStyle = WindowStyle.None;
+        ResizeMode = ResizeMode.NoResize;
+        ShowInTaskbar = false;
+        ShowActivated = false;
+        Background = Brushes.Black;
+        Content = _img;
+        Left = Top = -32000;
+        Width = Height = 10;
+
+        SourceInitialized += (_, _) =>
+        {
+            Native.AddExStyle(this, Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE);
+            Native.ClearOwner(this);
+            Native.PlaceOn(this, _bounds, topmost: false);
+            DesktopLayer.LockZOrder(this, noActivate: true);
+            DesktopLayer.Attach(this, bottom: true, embed: DesktopLayer.CanEmbed, bounds: _bounds);
+        };
+        Loaded += (_, _) =>
+        {
+            if (!DesktopLayer.IsWindowEmbedded(this))
+                Native.PlaceOn(this, _bounds, topmost: false);
+            DesktopLayer.Restack();
+        };
+        Closed += (_, _) => DesktopLayer.Detach(this);
+    }
+
+    public void Play(string file, bool muted, double volume)
+    {
+        if (string.Equals(_currentFile, file, StringComparison.OrdinalIgnoreCase)) return;
+        _currentFile = file;
+        try
+        {
+            var bi = new BitmapImage();
+            bi.BeginInit();
+            bi.CacheOption = BitmapCacheOption.OnLoad;
+            bi.UriSource = new Uri(Path.GetFullPath(file), UriKind.Absolute);
+            bi.EndInit();
+            bi.Freeze();
+            _img.Source = bi;
+        }
+        catch (Exception ex) { Config.Log(ex); }
+    }
+
+    public void SetAudio(bool muted, double volume) { }
+
+    public void UpdateBounds(System.Drawing.Rectangle bounds)
+    {
+        if (_bounds == bounds) return;
+        _bounds = bounds;
+        if (!IsLoaded) return;
+        if (DesktopLayer.IsWindowEmbedded(this))
+            DesktopLayer.UpdateEmbeddedBounds(this, _bounds);
+        else
+            Native.PlaceOn(this, _bounds, topmost: false);
+    }
 }
 
 /// <summary>
@@ -863,7 +1294,7 @@ internal static class WallpaperAudioDucking
     public static void Sync(bool hasVideo)
     {
         var s = Config.Current;
-        bool need = hasVideo && !s.WallpaperMuted && s.WallpaperAutoMuteOnAudio;
+        bool need = hasVideo && s.WallpaperAutoMuteOnAudio;
         if (!need)
         {
             _timer?.Stop();
@@ -960,6 +1391,9 @@ public sealed class EmbeddedVideo : IVideoSurface
     readonly LayeredHost _host;
     readonly HwndSource _src;
     readonly Grid _root;
+    readonly IntPtr _embedParent;
+    readonly bool _isPrimary;
+    System.Drawing.Rectangle _bounds;
     readonly MediaElement _video = new()
     {
         LoadedBehavior = MediaState.Manual, UnloadedBehavior = MediaState.Close,
@@ -969,13 +1403,15 @@ public sealed class EmbeddedVideo : IVideoSurface
     string? _currentFile;
     public event EventHandler? Closed;
 
-    EmbeddedVideo(DesktopLayer.EmbedTarget target)
+    EmbeddedVideo(DesktopLayer.EmbedTarget target, System.Drawing.Rectangle bounds, bool isPrimary)
     {
-        var b = Native.PrimaryScreenBounds();
+        _embedParent = target.Parent;
+        _bounds = bounds;
+        _isPrimary = isPrimary;
         // Multi-Monitor-Koordinaten sauber in Client-Koordinaten des Desktop-Hosts umrechnen!
-        var pt = new Native.POINT { x = b.Left, y = b.Top };
+        var pt = new Native.POINT { x = bounds.Left, y = bounds.Top };
         Native.ScreenToClient(target.Parent, ref pt);
-        var localRect = new System.Drawing.Rectangle(pt.x, pt.y, b.Width, b.Height);
+        var localRect = new System.Drawing.Rectangle(pt.x, pt.y, bounds.Width, bounds.Height);
 
         _host = new LayeredHost(target.Parent, localRect, useLayered: target.Is24H2);
         _host.Destroyed += Finish; // Explorer neu gestartet -> Fenster ist mit dem Desktop verschwunden
@@ -984,7 +1420,7 @@ public sealed class EmbeddedVideo : IVideoSurface
         {
             ParentWindow = _host.Handle,
             WindowStyle = Native.WS_CHILD | 0x10000000 /* WS_VISIBLE */,
-            PositionX = 0, PositionY = 0, Width = b.Width, Height = b.Height,
+            PositionX = 0, PositionY = 0, Width = bounds.Width, Height = bounds.Height,
         };
         _root = new Grid { Background = Brushes.Black, Children = { _video } };
         _src = new HwndSource(p) { RootVisual = _root };
@@ -1004,11 +1440,11 @@ public sealed class EmbeddedVideo : IVideoSurface
         DesktopLayer.KeepBelowIcons(_host.Handle);
     }
 
-    public static EmbeddedVideo? TryCreate()
+    public static EmbeddedVideo? TryCreate(System.Drawing.Rectangle? bounds = null, bool isPrimary = true)
     {
         var target = DesktopLayer.EmbedHostTarget();
         if (target == null) return null;
-        try { return new EmbeddedVideo(target); }
+        try { return new EmbeddedVideo(target, bounds ?? Native.PrimaryScreenBounds(), isPrimary); }
         catch (Exception ex) { Config.Log(ex); return null; }
     }
 
@@ -1020,10 +1456,20 @@ public sealed class EmbeddedVideo : IVideoSurface
         var uri = new Uri(Path.GetFullPath(file), UriKind.Absolute);
         if (_video.Source != uri)
         {
-            _root.Background = WallpaperPoster.Brush(file); // Standbild, bis das erste Videobild da ist – nie schwarz
+            _root.Background = WallpaperPoster.Brush(file, applyToDesktop: _isPrimary); // Standbild, bis das erste Videobild da ist – nie schwarz
             _video.Source = uri;
         }
         UpdatePause(force: true);
+    }
+
+    public void UpdateBounds(System.Drawing.Rectangle bounds)
+    {
+        if (_closed || _bounds == bounds) return;
+        _bounds = bounds;
+        var pt = new Native.POINT { x = bounds.Left, y = bounds.Top };
+        Native.ScreenToClient(_embedParent, ref pt);
+        Native.MoveWindow(_host.Handle, pt.x, pt.y, bounds.Width, bounds.Height, true);
+        Native.MoveWindow(_src.Handle, 0, 0, bounds.Width, bounds.Height, true);
     }
 
     public void SetAudio(bool muted, double volume)
@@ -1032,10 +1478,10 @@ public sealed class EmbeddedVideo : IVideoSurface
         _video.Volume = Math.Clamp(volume, 0, 1);
     }
 
-    static bool ShouldPause()
+    bool ShouldPause()
     {
         var s = Config.Current;
-        return (DesktopLayer.Covered && s.WallpaperPauseWhenCovered) ||
+        return (DesktopLayer.IsBoundsCovered(_bounds) && s.WallpaperPauseWhenCovered) ||
                (s.WallpaperPauseOnBatterySaver && Native.BatterySaverOn());
     }
 
@@ -1053,7 +1499,7 @@ public sealed class EmbeddedVideo : IVideoSurface
         else if (!pause && (_paused || force))
         {
             _video.Play(); _paused = false;
-            if (_video.Source != null) WallpaperPoster.CaptureLater(_video, _video.Source.LocalPath);
+            if (_video.Source != null) WallpaperPoster.CaptureLater(_video, _video.Source.LocalPath, applyToDesktop: _isPrimary);
         }
     }
 

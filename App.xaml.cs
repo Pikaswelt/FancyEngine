@@ -255,7 +255,10 @@ public partial class App : Application
 
         foreach (var (key, _, create) in WidgetTypes)
         {
-            bool on = s.Widget(key).Enabled;
+            var wc = s.Widget(key);
+            var mon = MonitorHelper.ResolveMonitor(wc.MonitorId);
+            var prof = s.Monitor(mon.DeviceName, mon.IsPrimary);
+            bool on = wc.Enabled && prof.AllowsWidgets;
             _widgets.TryGetValue(key, out var w);
             if (on && w == null)
             {
@@ -271,8 +274,14 @@ public partial class App : Application
             else w?.ApplyConfig();
         }
 
-        // Desktop-Apps: ein Symbol-Widget pro App
-        var wanted = s.DesktopApps.ToDictionary(a => "icon:" + a.Id);
+        // Desktop-Apps: ein Symbol-Widget pro App (nur auf Monitoren, die Desktop-Apps erlauben)
+        var wanted = s.DesktopApps
+            .Where(a =>
+            {
+                var mon = MonitorHelper.ResolveMonitor(a.MonitorId);
+                return s.Monitor(mon.DeviceName, mon.IsPrimary).AllowsDesktopApps;
+            })
+            .ToDictionary(a => "icon:" + a.Id);
         foreach (var key in _widgets.Keys.Where(k => k.StartsWith("icon:") && !wanted.ContainsKey(k)).ToList())
         {
             _widgets[key].CloseByApp();
@@ -357,18 +366,44 @@ public partial class App : Application
         _settings?.SyncEditMode();
     }
 
-    public void ResetWidgetPositions()
+    public void ResetWidgetPositions() => ResetWidgetPositions(null);
+
+    public void ResetWidgetPositions(string? monitorId)
     {
-        foreach (var c in Config.Current.Widgets.Values) c.X = c.Y = null;
+        if (string.IsNullOrWhiteSpace(monitorId))
+        {
+            foreach (var c in Config.Current.Widgets.Values) c.X = c.Y = null;
+        }
+        else
+        {
+            foreach (var (key, _, _) in WidgetTypes)
+            {
+                var c = Config.Current.Widget(key);
+                if (MonitorHelper.SameMonitor(c.MonitorId, monitorId))
+                    c.X = c.Y = null;
+            }
+            foreach (var app in Config.Current.DesktopApps)
+            {
+                if (MonitorHelper.SameMonitor(app.MonitorId, monitorId))
+                {
+                    var c = Config.Current.Widget("icon:" + app.Id);
+                    c.X = c.Y = null;
+                }
+            }
+        }
         Config.Save();
         ApplySettings();
     }
 
-    /// <summary>Ordnet alle Desktop-Apps sauber ohne Überlappung im Desktop-Raster an (andere Widgets bleiben stehen).</summary>
-    public void ResetDesktopAppPositions()
+    public void ResetDesktopAppPositions() => ResetDesktopAppPositions(null);
+
+    /// <summary>Ordnet Desktop-Apps sauber ohne Überlappung im Desktop-Raster an (optional nur für einen bestimmten Monitor).</summary>
+    public void ResetDesktopAppPositions(string? monitorId)
     {
         foreach (var app in Config.Current.DesktopApps)
         {
+            if (!string.IsNullOrWhiteSpace(monitorId) && !MonitorHelper.SameMonitor(app.MonitorId, monitorId))
+                continue;
             var c = Config.Current.Widget("icon:" + app.Id);
             c.X = null;
             c.Y = null;
@@ -590,11 +625,30 @@ public partial class App : Application
         _settings?.RefreshDockPage();
     }
 
-    public void AddDesktopApp(string name, string path)
+    public void AddDesktopApp(string name, string path) => AddDesktopApp(name, path, null);
+
+    public void AddDesktopApp(string name, string path, string? monitorId)
     {
         var list = Config.Current.DesktopApps;
-        if (list.Any(a => string.Equals(a.Path, path, StringComparison.OrdinalIgnoreCase))) return;
-        list.Add(new DesktopApp { Name = name, Path = path });
+        var existing = list.FirstOrDefault(a => string.Equals(a.Path, path, StringComparison.OrdinalIgnoreCase));
+        if (existing != null)
+        {
+            if (!string.IsNullOrWhiteSpace(monitorId))
+            {
+                existing.MonitorId = monitorId;
+                var wc = Config.Current.Widget("icon:" + existing.Id);
+                wc.MonitorId = monitorId;
+                wc.X = wc.Y = null;
+                Config.Save();
+                ApplySettings();
+                _settings?.RefreshPage("apps");
+            }
+            return;
+        }
+        var app = new DesktopApp { Name = name, Path = path, MonitorId = monitorId };
+        list.Add(app);
+        if (!string.IsNullOrWhiteSpace(monitorId))
+            Config.Current.Widget("icon:" + app.Id).MonitorId = monitorId;
         Config.Save();
         ApplySettings();
         _settings?.RefreshPage("apps");
@@ -772,6 +826,7 @@ public partial class App : Application
         WobblyWindowEngine.Stop();    // Wobbly-Windows sauber beenden & Fenster wiederherstellen
         WinLockPolicy.Restore();      // Normales Win+L wiederherstellen
         TaskbarEngine.Stop();         // Taskleiste wieder normal
+        MonitorHelper.CloseIdentifyOverlays();
         WallpaperEngine.Shutdown();
         DesktopLayer.RestoreIcons(); // Windows-Symbole wieder einblenden
         DesktopLayer.Shutdown();

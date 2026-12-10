@@ -1996,28 +1996,489 @@ public partial class SettingsWindow : Window
     string? _newScheduleFile;
     System.Threading.CancellationTokenSource? _ytCts;
     string _ytLastUrl = "";
+    string? _selectedMonitorId;
 
     FrameworkElement WallpaperPage()
     {
-        var p = Page("Hintergrund", "Videos, YouTube-Links (mit Sound) oder Bilder als Hintergrund. Optional zufällig aus einem Ordner oder nach Zeitplan.");
+        var p = Page("Hintergrund", "Verwalte jeden Bildschirm einzeln: eigenes animiertes Wallpaper, Widgets & Desktop-Apps pro Monitor – oder nur Hintergrund auf Nebenmonitoren.");
         var s = Config.Current;
 
-        void Use(string? file)
+        var monitors = MonitorHelper.GetMonitors();
+        var selectedMon = monitors.FirstOrDefault(m => string.Equals(m.DeviceName, _selectedMonitorId, StringComparison.OrdinalIgnoreCase))
+                          ?? monitors.FirstOrDefault(m => m.IsPrimary)
+                          ?? monitors[0];
+        _selectedMonitorId = selectedMon.DeviceName;
+        bool isPrimary = selectedMon.IsPrimary;
+        var prof = s.Monitor(selectedMon.DeviceName, isPrimary);
+        string layoutMode = (s.MonitorLayoutMode ?? "per-monitor").ToLowerInvariant();
+        bool editPrimaryWallpaper = isPrimary || layoutMode is "span" or "clone";
+
+        void ApplyAll()
         {
-            s.WallpaperFile = file;
-            s.WallpaperRandomEnabled = false;
-            if (!string.IsNullOrWhiteSpace(file)) s.WallpaperEnabled = true;
             SaveNow();
-            WallpaperEngine.Apply();
+            App.Current.ApplySettings();
             RefreshPage("wallpaper");
         }
 
-        p.Children.Add(Card(
-            Row("Custom Hintergrund aktiv",
-                s.WallpaperEnabled
-                    ? "FancyEngine-Hintergrund ist eingeschaltet (Video, Szene, Web, YouTube oder Bild)."
-                    : "Pausiert – aktuell läuft der Windows-Standard-Hintergrund. Einschalten oder unten einen Hintergrund wählen.",
-                Toggle(s.WallpaperEnabled, v => { s.WallpaperEnabled = v; SaveNow(); WallpaperEngine.Apply(); RefreshPage("wallpaper"); }), "")));
+        void Use(string? file)
+        {
+            if (editPrimaryWallpaper)
+            {
+                s.WallpaperFile = file;
+                s.WallpaperRandomEnabled = false;
+                var prim = MonitorHelper.PrimaryMonitor();
+                var primProf = s.Monitor(prim.DeviceName, isPrimary: true);
+                if (!string.IsNullOrWhiteSpace(file))
+                {
+                    s.WallpaperEnabled = true;
+                    if (primProf.IsOff) primProf.Mode = "wallpaper";
+                    primProf.WallpaperSource = "custom";
+                }
+                primProf.WallpaperFile = file;
+            }
+            else
+            {
+                prof.WallpaperFile = file;
+                prof.WallpaperRandomEnabled = false;
+                if (!string.IsNullOrWhiteSpace(file))
+                {
+                    if (prof.IsOff) prof.Mode = "wallpaper";
+                    prof.WallpaperSource = "custom";
+                }
+                else
+                {
+                    prof.WallpaperSource = "none";
+                }
+            }
+            ApplyAll();
+        }
+
+        // ---- 1. Multi-Monitor-Übersicht ----
+        p.Children.Add(Section("Bildschirme & Multi-Monitor"));
+        var monitorRows = new List<UIElement>
+        {
+            Row("Angeschlossene Bildschirme",
+                monitors.Length > 1
+                    ? $"{monitors.Length} Bildschirme erkannt · Klicke auf einen Bildschirm, um Hintergrund, Widgets und Apps genau für ihn einzustellen."
+                    : $"1 Bildschirm erkannt ({selectedMon.ResolutionLabel}) · Schließe weitere Monitore an, um jeden einzeln zu steuern.",
+                Buttons(
+                    Btn("Identifizieren", MonitorHelper.ShowIdentifyOverlays),
+                    Btn("Neu erkennen", () => RefreshPage("wallpaper"))),
+                "\uE7F4"),
+            BuildMonitorLayoutStage(monitors, selectedMon),
+            Row("Multi-Monitor-Modus",
+                layoutMode switch
+                {
+                    "clone" => "Alle aktiven Bildschirme zeigen denselben Hintergrund wie der Hauptmonitor.",
+                    "span" => "Ein einziger Hintergrund erstreckt sich nahtlos über alle angeschlossenen Bildschirme.",
+                    _ => "Jeder Bildschirm hat eigene Einstellungen für Hintergrund, Widgets und Desktop-Apps."
+                },
+                Segmented(
+                    [("per-monitor", "Pro Bildschirm"), ("clone", "Alle gleich (Klonen)"), ("span", "Über alle spannen")],
+                    layoutMode,
+                    v =>
+                    {
+                        s.MonitorLayoutMode = v;
+                        if (v is "clone" or "span")
+                        {
+                            foreach (var m in monitors)
+                            {
+                                var mp = s.Monitor(m.DeviceName, m.IsPrimary);
+                                if (mp.IsOff && (v == "clone" || m.IsPrimary))
+                                {
+                                    mp.Mode = "wallpaper";
+                                    if (m.IsPrimary) { s.WallpaperEnabled = true; mp.WallpaperSource = "custom"; }
+                                }
+                            }
+                        }
+                        SaveNow();
+                        App.Current.ApplySettings();
+                    },
+                    "wallpaper"),
+                "\uE7F8")
+        };
+
+        if (monitors.Length > 1)
+        {
+            var presetMainOnly = Btn("Nur Hauptmonitor", () =>
+            {
+                s.MonitorLayoutMode = "per-monitor";
+                foreach (var m in monitors)
+                {
+                    var mp = s.Monitor(m.DeviceName, m.IsPrimary);
+                    if (m.IsPrimary)
+                    {
+                        mp.Mode = "full"; mp.ShowWidgets = true; mp.ShowDesktopApps = true;
+                        mp.WallpaperSource = "custom"; s.WallpaperEnabled = true;
+                    }
+                    else
+                    {
+                        mp.Mode = "off"; mp.ShowWidgets = false; mp.ShowDesktopApps = false;
+                    }
+                }
+                ApplyAll();
+            });
+            var presetMainFullSubWall = Btn("Haupt = Voll · Neben = Nur Hintergrund", () =>
+            {
+                s.MonitorLayoutMode = "per-monitor";
+                foreach (var m in monitors)
+                {
+                    var mp = s.Monitor(m.DeviceName, m.IsPrimary);
+                    if (m.IsPrimary)
+                    {
+                        mp.Mode = "full"; mp.ShowWidgets = true; mp.ShowDesktopApps = true;
+                        mp.WallpaperSource = "custom"; s.WallpaperEnabled = true;
+                    }
+                    else
+                    {
+                        mp.Mode = "wallpaper"; mp.ShowWidgets = false; mp.ShowDesktopApps = false;
+                        if (string.Equals(mp.WallpaperSource, "none", StringComparison.OrdinalIgnoreCase))
+                            mp.WallpaperSource = string.IsNullOrWhiteSpace(mp.WallpaperFile) ? "clone" : "custom";
+                    }
+                }
+                ApplyAll();
+            }, accent: true);
+            var presetAllFull = Btn("Alle vollständig", () =>
+            {
+                s.MonitorLayoutMode = "per-monitor";
+                foreach (var m in monitors)
+                {
+                    var mp = s.Monitor(m.DeviceName, m.IsPrimary);
+                    mp.Mode = "full"; mp.ShowWidgets = true; mp.ShowDesktopApps = true;
+                    if (m.IsPrimary) { mp.WallpaperSource = "custom"; s.WallpaperEnabled = true; }
+                    else if (string.Equals(mp.WallpaperSource, "none", StringComparison.OrdinalIgnoreCase))
+                        mp.WallpaperSource = string.IsNullOrWhiteSpace(mp.WallpaperFile) ? "clone" : "custom";
+                }
+                ApplyAll();
+            });
+            var presetWrap = new WrapPanel { Margin = new Thickness(0, 2, 0, 2) };
+            presetMainFullSubWall.Margin = new Thickness(0, 2, 8, 2);
+            presetMainOnly.Margin = new Thickness(0, 2, 8, 2);
+            presetAllFull.Margin = new Thickness(0, 2, 0, 2);
+            presetWrap.Children.Add(presetMainFullSubWall);
+            presetWrap.Children.Add(presetMainOnly);
+            presetWrap.Children.Add(presetAllFull);
+            monitorRows.Add(Row("Schnell-Vorlagen", "Ein Klick für typische Multi-Monitor-Setups", presetWrap, "\uE945"));
+        }
+
+        p.Children.Add(Card(monitorRows.ToArray()));
+
+        // ---- 2. Konfiguration für den ausgewählten Bildschirm ----
+        p.Children.Add(Section($"{selectedMon.ShortName} · {selectedMon.ResolutionLabel}"));
+
+        var monModeRows = new List<UIElement>
+        {
+            Row($"Modus für {selectedMon.ShortName}",
+                prof.Mode.ToLowerInvariant() switch
+                {
+                    "off" => "FancyEngine ist auf diesem Bildschirm aus (Windows-Standard, keine Widgets/Apps).",
+                    "wallpaper" => "Nur animierter Hintergrund auf diesem Bildschirm – keine Widgets und keine Desktop-Apps.",
+                    _ => "Vollständiger FancyEngine-Desktop: Hintergrund, Widgets und Desktop-Apps frei konfigurierbar."
+                },
+                Segmented(
+                    [("full", "Vollständig"), ("wallpaper", "Nur Hintergrund"), ("off", "Aus")],
+                    prof.Mode.ToLowerInvariant(),
+                    v =>
+                    {
+                        prof.Mode = v;
+                        if (v == "full")
+                        {
+                            prof.ShowWidgets = true;
+                            prof.ShowDesktopApps = true;
+                            if (isPrimary) { s.WallpaperEnabled = true; prof.WallpaperSource = "custom"; }
+                            else if (string.Equals(prof.WallpaperSource, "none", StringComparison.OrdinalIgnoreCase))
+                                prof.WallpaperSource = "custom";
+                        }
+                        else if (v == "wallpaper")
+                        {
+                            prof.ShowWidgets = false;
+                            prof.ShowDesktopApps = false;
+                            if (isPrimary) { s.WallpaperEnabled = true; prof.WallpaperSource = "custom"; }
+                            else if (string.Equals(prof.WallpaperSource, "none", StringComparison.OrdinalIgnoreCase))
+                                prof.WallpaperSource = "custom";
+                        }
+                        else
+                        {
+                            prof.ShowWidgets = false;
+                            prof.ShowDesktopApps = false;
+                            if (isPrimary) s.WallpaperEnabled = false;
+                        }
+                        SaveNow();
+                        App.Current.ApplySettings();
+                    },
+                    "wallpaper"),
+                "\uE7F4")
+        };
+
+        if (!prof.IsOff)
+        {
+            if (isPrimary)
+            {
+                monModeRows.Add(Row("Custom Hintergrund aktiv",
+                    s.WallpaperEnabled
+                        ? "FancyEngine-Hintergrund ist auf diesem Bildschirm eingeschaltet (Video, Szene, Web, YouTube oder Bild)."
+                        : "Pausiert – aktuell läuft der Windows-Standard-Hintergrund.",
+                    Toggle(s.WallpaperEnabled, v =>
+                    {
+                        s.WallpaperEnabled = v;
+                        prof.WallpaperSource = v ? "custom" : "none";
+                        ApplyAll();
+                    }), ""));
+            }
+            else if (layoutMode == "per-monitor")
+            {
+                monModeRows.Add(Row("Hintergrund-Quelle",
+                    prof.WallpaperSource.ToLowerInvariant() switch
+                    {
+                        "clone" => "Zeigt automatisch denselben Hintergrund wie der Hauptmonitor.",
+                        "none" => "Kein FancyEngine-Hintergrund (Windows-Standard bleibt sichtbar).",
+                        _ => "Eigener unabhängiger Hintergrund nur für diesen Bildschirm (unten wählen)."
+                    },
+                    Segmented(
+                        [("custom", "Eigener Hintergrund"), ("clone", "Wie Hauptmonitor"), ("none", "Windows-Standard")],
+                        prof.WallpaperSource.ToLowerInvariant(),
+                        v =>
+                        {
+                            prof.WallpaperSource = v;
+                            SaveNow();
+                            WallpaperEngine.Apply();
+                        },
+                        "wallpaper"),
+                    ""));
+            }
+
+            monModeRows.Add(Row("Widgets auf diesem Bildschirm",
+                prof.AllowsWidgets
+                    ? "Widgets können auf diesem Bildschirm angezeigt und platziert werden."
+                    : "Aus – auf diesem Bildschirm werden keine Widgets angezeigt.",
+                Toggle(prof.AllowsWidgets, v =>
+                {
+                    if (v) { prof.Mode = "full"; prof.ShowWidgets = true; }
+                    else { prof.ShowWidgets = false; if (!prof.ShowDesktopApps) prof.Mode = "wallpaper"; }
+                    ApplyAll();
+                }), ""));
+
+            monModeRows.Add(Row("Desktop-Apps auf diesem Bildschirm",
+                prof.AllowsDesktopApps
+                    ? "Desktop-App-Symbole können auf diesem Bildschirm liegen."
+                    : "Aus – auf diesem Bildschirm werden keine Desktop-Apps angezeigt.",
+                Toggle(prof.AllowsDesktopApps, v =>
+                {
+                    if (v) { prof.Mode = "full"; prof.ShowDesktopApps = true; }
+                    else { prof.ShowDesktopApps = false; if (!prof.ShowWidgets) prof.Mode = "wallpaper"; }
+                    ApplyAll();
+                }), ""));
+        }
+
+        p.Children.Add(Card(monModeRows.ToArray()));
+
+        // ---- 2b. Widgets pro Bildschirm ----
+        if (prof.AllowsWidgets)
+        {
+            var moveAllWidgets = Btn("Alle aktiven hierher", () =>
+            {
+                foreach (var (wKey, _, _) in App.WidgetTypes)
+                {
+                    var wc = s.Widget(wKey);
+                    if (!wc.Enabled) continue;
+                    wc.MonitorId = selectedMon.DeviceName;
+                    wc.X = wc.Y = null;
+                }
+                ApplyAll();
+            });
+            var resetMonWidgets = Btn("Positionen zurücksetzen", () =>
+            {
+                App.Current.ResetWidgetPositions(selectedMon.DeviceName);
+                RefreshPage("wallpaper");
+            });
+
+            var widgetChips = new WrapPanel { Margin = new Thickness(0, 6, 0, 10) };
+            foreach (var (wKey, wName, _) in App.WidgetTypes)
+            {
+                var wc = s.Widget(wKey);
+                var wMon = MonitorHelper.ResolveMonitor(wc.MonitorId);
+                bool onThisMon = wc.Enabled && MonitorHelper.SameMonitor(wc.MonitorId, selectedMon.DeviceName);
+                string chipText = onThisMon
+                    ? $"✓ {wName}"
+                    : (wc.Enabled ? $"{wName} (B{wMon.Index})" : wName);
+                var chip = Btn(chipText, () =>
+                {
+                    if (onThisMon)
+                    {
+                        wc.Enabled = false;
+                    }
+                    else
+                    {
+                        wc.Enabled = true;
+                        wc.MonitorId = selectedMon.DeviceName;
+                        wc.X = wc.Y = null;
+                    }
+                    ApplyAll();
+                }, accent: onThisMon);
+                chip.Padding = new Thickness(12, 6, 12, 6);
+                chip.Margin = new Thickness(0, 3, 6, 3);
+                chip.ToolTip = onThisMon
+                    ? $"Aktiv auf {selectedMon.ShortName} · Klicken zum Ausschalten"
+                    : (wc.Enabled
+                        ? $"Aktuell auf {wMon.ShortName} · Klicken zum Verschieben auf {selectedMon.ShortName}"
+                        : $"Aus · Klicken zum Einschalten auf {selectedMon.ShortName}");
+                widgetChips.Children.Add(chip);
+            }
+
+            p.Children.Add(Card(
+                Row($"Widgets auf {selectedMon.ShortName}",
+                    "Klicke ein Widget an, um es auf diesem Bildschirm einzuschalten, hierher zu holen oder auszuschalten.",
+                    Buttons(moveAllWidgets, resetMonWidgets), ""),
+                widgetChips));
+        }
+
+        // ---- 2c. Desktop-Apps pro Bildschirm ----
+        if (prof.AllowsDesktopApps)
+        {
+            var addAppOnMon = Btn("App hier hinzufügen …", () =>
+            {
+                var d = new OpenFileDialog
+                {
+                    Title = $"Desktop-App für {selectedMon.ShortName} wählen",
+                    Filter = "Programme & Verknüpfungen|*.exe;*.lnk;*.url;*.bat;*.cmd|Alle Dateien|*.*"
+                };
+                if (d.ShowDialog(this) != true) return;
+                var name = System.IO.Path.GetFileNameWithoutExtension(d.FileName);
+                App.Current.AddDesktopApp(name, d.FileName, selectedMon.DeviceName);
+                RefreshPage("wallpaper");
+            }, accent: true);
+            var moveAllApps = Btn("Alle Apps hierher", () =>
+            {
+                foreach (var a in s.DesktopApps)
+                {
+                    a.MonitorId = selectedMon.DeviceName;
+                    var wc = s.Widget("icon:" + a.Id);
+                    wc.MonitorId = selectedMon.DeviceName;
+                    wc.X = wc.Y = null;
+                }
+                ApplyAll();
+            });
+            var manageApps = Btn("Alle Apps →", () => ShowPage("apps"));
+
+            var appChips = new WrapPanel { Margin = new Thickness(0, 6, 0, 10) };
+            if (s.DesktopApps.Count == 0)
+            {
+                appChips.Children.Add(new TextBlock
+                {
+                    Text = "Noch keine Desktop-Apps angelegt. Klicke auf „App hier hinzufügen …“ oder importiere sie im Tab „Desktop-Apps“.",
+                    FontSize = 12.5, Foreground = Subtle, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 2, 2, 4)
+                });
+            }
+            else
+            {
+                foreach (var app in s.DesktopApps.ToList())
+                {
+                    var aMon = MonitorHelper.ResolveMonitor(app.MonitorId);
+                    bool onThisMon = MonitorHelper.SameMonitor(app.MonitorId, selectedMon.DeviceName);
+                    string chipText = onThisMon ? $"✓ {app.Name}" : $"{app.Name} (B{aMon.Index})";
+                    var chip = Btn(chipText, () =>
+                    {
+                        if (!onThisMon)
+                        {
+                            app.MonitorId = selectedMon.DeviceName;
+                            var wc = s.Widget("icon:" + app.Id);
+                            wc.MonitorId = selectedMon.DeviceName;
+                            wc.X = wc.Y = null;
+                            ApplyAll();
+                        }
+                        else if (monitors.Length > 1)
+                        {
+                            var other = monitors.FirstOrDefault(m => !MonitorHelper.SameMonitor(m.DeviceName, selectedMon.DeviceName)
+                                                                     && s.Monitor(m.DeviceName, m.IsPrimary).AllowsDesktopApps);
+                            if (other != null)
+                            {
+                                app.MonitorId = other.DeviceName;
+                                var wc = s.Widget("icon:" + app.Id);
+                                wc.MonitorId = other.DeviceName;
+                                wc.X = wc.Y = null;
+                                ApplyAll();
+                            }
+                        }
+                    }, accent: onThisMon);
+                    chip.Padding = new Thickness(12, 6, 12, 6);
+                    chip.Margin = new Thickness(0, 3, 6, 3);
+                    chip.ToolTip = onThisMon
+                        ? $"Liegt auf {selectedMon.ShortName} · Klicken zum Wechseln auf einen anderen aktiven Monitor"
+                        : $"Aktuell auf {aMon.ShortName} · Klicken zum Verschieben auf {selectedMon.ShortName}";
+                    appChips.Children.Add(chip);
+                }
+            }
+
+            p.Children.Add(Card(
+                Row($"Desktop-Apps auf {selectedMon.ShortName}",
+                    "Klicke eine App an, um sie diesem Bildschirm zuzuweisen, oder füge eine neue App direkt hier hinzu.",
+                    Buttons(addAppOnMon, moveAllApps, manageApps), ""),
+                appChips));
+        }
+
+        // ---- 3. Hintergrund-Steuerung für den gewählten Bildschirm ----
+        if (prof.IsOff)
+        {
+            p.Children.Add(Card(Row("Bildschirm ist ausgeschaltet",
+                $"FancyEngine verwaltet {selectedMon.ShortName} aktuell nicht. Wähle oben „Nur Hintergrund“ für ein reines animiertes Wallpaper oder „Vollständig“ für Wallpaper + Widgets & Apps.",
+                Btn("Nur Hintergrund aktivieren", () =>
+                {
+                    prof.Mode = "wallpaper";
+                    prof.ShowWidgets = false;
+                    prof.ShowDesktopApps = false;
+                    if (isPrimary) s.WallpaperEnabled = true;
+                    prof.WallpaperSource = "custom";
+                    ApplyAll();
+                }, accent: true), "\uE7F4")));
+            return p;
+        }
+
+        if (!isPrimary && layoutMode == "clone")
+        {
+            var prim = MonitorHelper.PrimaryMonitor();
+            p.Children.Add(Card(Row("Klon-Modus aktiv",
+                $"{selectedMon.ShortName} übernimmt automatisch den Hintergrund von {prim.ShortName}. Schalte oben auf „Pro Bildschirm“, um hier ein eigenes Wallpaper zu wählen.",
+                Btn($"Zu {prim.ShortName}", () => { _selectedMonitorId = prim.DeviceName; RefreshPage("wallpaper"); }, accent: true), "\uE7F8")));
+            return p;
+        }
+
+        if (!isPrimary && layoutMode == "per-monitor" && string.Equals(prof.WallpaperSource, "clone", StringComparison.OrdinalIgnoreCase))
+        {
+            p.Children.Add(Card(Row("Klont Hauptmonitor",
+                $"{selectedMon.ShortName} zeigt aktuell dasselbe Wallpaper wie Bildschirm 1.",
+                Btn("Eigenen Hintergrund wählen", () =>
+                {
+                    prof.WallpaperSource = "custom";
+                    ApplyAll();
+                }, accent: true), "")));
+            return p;
+        }
+
+        if (!isPrimary && layoutMode == "per-monitor" && string.Equals(prof.WallpaperSource, "none", StringComparison.OrdinalIgnoreCase))
+        {
+            p.Children.Add(Card(Row("Windows-Standard auf diesem Bildschirm",
+                $"Auf {selectedMon.ShortName} ist kein Custom-Hintergrund aktiv.",
+                Btn("Eigenen Hintergrund aktivieren", () =>
+                {
+                    prof.WallpaperSource = "custom";
+                    ApplyAll();
+                }, accent: true), "")));
+            return p;
+        }
+
+        if (layoutMode == "span" && monitors.Length > 1)
+        {
+            p.Children.Add(Card(Row("Span-Modus aktiv",
+                $"Der gewählte Hintergrund erstreckt sich nahtlos über alle {monitors.Length} Bildschirme.",
+                null, "\uE7F8")));
+        }
+
+        string? curSelectedFile = editPrimaryWallpaper ? s.WallpaperFile : prof.WallpaperFile;
+        bool curRandomEnabled = editPrimaryWallpaper ? s.WallpaperRandomEnabled : prof.WallpaperRandomEnabled;
+        string? curRandomFolder = editPrimaryWallpaper ? s.WallpaperRandomFolder : prof.WallpaperRandomFolder;
+        int curRandomMins = editPrimaryWallpaper ? s.WallpaperRandomIntervalMinutes : prof.WallpaperRandomIntervalMinutes;
+        string? curActiveFile = WallpaperEngine.GetActiveFile(selectedMon.DeviceName);
+        string curActiveSource = WallpaperEngine.GetActiveSourceLabel(selectedMon.DeviceName);
 
         // ---- YouTube-Link direkt als Hintergrund (sauberes, vollbreites Layout) ----
         var ytUrl = new TextBox { Text = _ytLastUrl, VerticalAlignment = VerticalAlignment.Center };
@@ -2110,8 +2571,16 @@ public partial class SettingsWindow : Window
                 ytStatus.Foreground = new SolidColorBrush(Color.FromRgb(0x63, 0xE6, 0x8C));
                 ytStatus.Text = "✓ " + res.Message;
                 _ytLastUrl = "";
-                s.WallpaperMuted = false;
-                if (s.WallpaperVolume < 0.1) s.WallpaperVolume = 0.65;
+                if (editPrimaryWallpaper)
+                {
+                    s.WallpaperMuted = false;
+                    if (s.WallpaperVolume < 0.1) s.WallpaperVolume = 0.65;
+                }
+                else
+                {
+                    prof.WallpaperMuted = false;
+                    if ((prof.WallpaperVolume ?? s.WallpaperVolume) < 0.1) prof.WallpaperVolume = 0.65;
+                }
                 Use(res.FilePath);
             }
             else
@@ -2197,8 +2666,16 @@ public partial class SettingsWindow : Window
             var manifest = SceneWallpaper.CreateWebUrlEntry(webUri.ToString());
             webWallUrl.Text = "";
             webWallMsg.Visibility = Visibility.Collapsed;
-            s.WallpaperMuted = false;
-            if (s.WallpaperVolume < 0.1) s.WallpaperVolume = 0.65;
+            if (editPrimaryWallpaper)
+            {
+                s.WallpaperMuted = false;
+                if (s.WallpaperVolume < 0.1) s.WallpaperVolume = 0.65;
+            }
+            else
+            {
+                prof.WallpaperMuted = false;
+                if ((prof.WallpaperVolume ?? s.WallpaperVolume) < 0.1) prof.WallpaperVolume = 0.65;
+            }
             Use(manifest);
         }
 
@@ -2286,7 +2763,7 @@ public partial class SettingsWindow : Window
             if (!IsLoaded) return;
             if (last != null)
             {
-                if (s.WallpaperRandomEnabled)
+                if (curRandomEnabled)
                 {
                     WallpaperEngine.Apply();
                     RefreshPage("wallpaper");
@@ -2307,31 +2784,31 @@ public partial class SettingsWindow : Window
         });
 
         // ---- Aktiver Status ----
-        var activeDesc = WallpaperEngine.ActiveFile != null
-            ? $"Gerade aktiv ({WallpaperEngine.ActiveSourceLabel}): {WallpaperEngine.GetDisplayName(WallpaperEngine.ActiveFile)} · Rechtsklick auf Kachel = log.txt speichern oder entfernen."
-            : "Klicke auf ein Video, Bild, Web- oder Szenen-Wallpaper, um es zu verwenden. Rechtsklick = log.txt speichern oder entfernen.";
+        var activeDesc = curActiveFile != null
+            ? $"Aktiv auf {selectedMon.ShortName} ({curActiveSource}): {WallpaperEngine.GetDisplayName(curActiveFile)} · Rechtsklick auf Kachel = log.txt speichern oder entfernen."
+            : $"Klicke auf ein Video, Bild, Web- oder Szenen-Wallpaper für {selectedMon.ShortName}. Rechtsklick = log.txt speichern oder entfernen.";
 
         var exportActiveLog = Btn("Log (log.txt)", () =>
         {
-            if (WallpaperEngine.ActiveFile != null)
-                ExportWallpaperParityLog(WallpaperEngine.ActiveFile);
+            if (curActiveFile != null)
+                ExportWallpaperParityLog(curActiveFile);
         });
-        exportActiveLog.IsEnabled = WallpaperEngine.ActiveFile != null;
+        exportActiveLog.IsEnabled = curActiveFile != null;
         exportActiveLog.ToolTip = "Speichert das genaue 1:1 Wallpaper-Engine-Diagnose-Log (log.txt) für das aktive Wallpaper.";
 
         // ---- Galerie ----
         var gallery = new WrapPanel { Margin = new Thickness(0, 6, 0, 10) };
-        gallery.Children.Add(MediaTile(null, "Windows-Standard", !s.WallpaperRandomEnabled && s.WallpaperFile == null, Use, allowDelete: false));
+        gallery.Children.Add(MediaTile(null, "Windows-Standard", !curRandomEnabled && curSelectedFile == null, Use, allowDelete: false));
         foreach (var f in WallpaperEngine.Library())
         {
-            bool sel = !s.WallpaperRandomEnabled && string.Equals(f, s.WallpaperFile, StringComparison.OrdinalIgnoreCase);
+            bool sel = !curRandomEnabled && string.Equals(f, curSelectedFile, StringComparison.OrdinalIgnoreCase);
             gallery.Children.Add(MediaTile(f, WallpaperEngine.GetDisplayName(f), sel, Use, allowDelete: true));
         }
 
-        p.Children.Add(Card(Row("Deine Hintergründe", activeDesc, Buttons(exportActiveLog, restoreExamples, folder, add), ""), gallery));
+        p.Children.Add(Card(Row($"Hintergründe für {selectedMon.ShortName}", activeDesc, Buttons(exportActiveLog, restoreExamples, folder, add), ""), gallery));
 
         // ---- Live Wallpaper-Engine-Eigenschaften (Slider, Farben, Optionen, Toggles) ----
-        var propsCard = BuildWallpaperPropertiesCard(WallpaperEngine.ActiveFile);
+        var propsCard = BuildWallpaperPropertiesCard(curActiveFile);
         if (propsCard != null)
         {
             p.Children.Add(Section("Wallpaper-Eigenschaften (Live)"));
@@ -2339,30 +2816,32 @@ public partial class SettingsWindow : Window
         }
 
         // ---- Zufälliger Hintergrund ----
-        p.Children.Add(Section("Zufälliger Hintergrund"));
-        var pool = WallpaperEngine.RandomPool();
-        bool customFolder = !string.IsNullOrWhiteSpace(s.WallpaperRandomFolder);
+        p.Children.Add(Section($"Zufälliger Hintergrund ({selectedMon.ShortName})"));
+        var pool = WallpaperEngine.RandomPool(curRandomFolder);
+        bool customFolder = !string.IsNullOrWhiteSpace(curRandomFolder);
         string folderDesc = customFolder
-            ? $"{s.WallpaperRandomFolder} ({pool.Length} Dateien)"
+            ? $"{curRandomFolder} ({pool.Length} Dateien)"
             : $"FancyEngine-Bibliothek ({pool.Length} Dateien)";
 
         var pickFolder = Btn("Ordner wählen …", () =>
         {
-            var initDir = WallpaperEngine.RandomFolderPath();
+            var initDir = WallpaperEngine.RandomFolderPath(curRandomFolder);
             var d = new OpenFolderDialog
             {
                 Title = "Ordner für zufällige Hintergründe wählen",
                 InitialDirectory = System.IO.Directory.Exists(initDir) ? initDir : Environment.GetFolderPath(Environment.SpecialFolder.MyPictures)
             };
             if (d.ShowDialog(this) != true) return;
-            s.WallpaperRandomFolder = d.FolderName;
+            if (editPrimaryWallpaper) s.WallpaperRandomFolder = d.FolderName;
+            else prof.WallpaperRandomFolder = d.FolderName;
             SaveNow();
             WallpaperEngine.Apply();
             RefreshPage("wallpaper");
         });
         var resetFolder = Btn("Bibliothek", () =>
         {
-            s.WallpaperRandomFolder = null;
+            if (editPrimaryWallpaper) s.WallpaperRandomFolder = null;
+            else prof.WallpaperRandomFolder = null;
             SaveNow();
             WallpaperEngine.Apply();
             RefreshPage("wallpaper");
@@ -2371,192 +2850,390 @@ public partial class SettingsWindow : Window
 
         var nextRandom = Btn("Jetzt wechseln", () =>
         {
-            if (!s.WallpaperRandomEnabled)
+            if (!curRandomEnabled)
             {
-                s.WallpaperRandomEnabled = true;
-                s.WallpaperEnabled = true;
+                if (editPrimaryWallpaper)
+                {
+                    s.WallpaperRandomEnabled = true;
+                    s.WallpaperEnabled = true;
+                }
+                else
+                {
+                    prof.WallpaperRandomEnabled = true;
+                    if (prof.IsOff) prof.Mode = "wallpaper";
+                    prof.WallpaperSource = "custom";
+                }
                 SaveNow();
             }
-            WallpaperEngine.NextRandom();
+            WallpaperEngine.NextRandom(editPrimaryWallpaper ? null : selectedMon.DeviceName);
             RefreshPage("wallpaper");
         }, accent: true);
         nextRandom.IsEnabled = pool.Length > 0;
 
         p.Children.Add(Card(
-            Row("Zufälliges Hintergrundbild", "Wählt automatisch ein zufälliges Bild oder Video aus dem Ordner",
-                Toggle(s.WallpaperRandomEnabled, v => { s.WallpaperRandomEnabled = v; if (v) s.WallpaperEnabled = true; SaveNow(); WallpaperEngine.Apply(); RefreshPage("wallpaper"); }), ""),
+            Row("Zufälliges Hintergrundbild", $"Wählt automatisch ein zufälliges Bild oder Video für {selectedMon.ShortName}",
+                Toggle(curRandomEnabled, v =>
+                {
+                    if (editPrimaryWallpaper)
+                    {
+                        s.WallpaperRandomEnabled = v;
+                        if (v) s.WallpaperEnabled = true;
+                    }
+                    else
+                    {
+                        prof.WallpaperRandomEnabled = v;
+                        if (v)
+                        {
+                            if (prof.IsOff) prof.Mode = "wallpaper";
+                            prof.WallpaperSource = "custom";
+                        }
+                    }
+                    SaveNow();
+                    WallpaperEngine.Apply();
+                    RefreshPage("wallpaper");
+                }), ""),
             Row("Ordner", folderDesc, Buttons(pickFolder, resetFolder, nextRandom), ""),
             Row("Automatisch wechseln", "Wie oft automatisch ein neues zufälliges Bild gewählt wird",
                 Segmented(
                     [("0", "Beim Start"), ("15", "15 min"), ("30", "30 min"), ("60", "1 Std."), ("180", "3 Std."), ("1440", "Täglich")],
-                    s.WallpaperRandomIntervalMinutes.ToString(),
-                    v => { if (int.TryParse(v, out int m)) s.WallpaperRandomIntervalMinutes = m; },
+                    curRandomMins.ToString(),
+                    v =>
+                    {
+                        if (int.TryParse(v, out int m))
+                        {
+                            if (editPrimaryWallpaper) s.WallpaperRandomIntervalMinutes = m;
+                            else prof.WallpaperRandomIntervalMinutes = m;
+                        }
+                    },
                     "wallpaper"), "")));
 
-        // ---- Zeitplan ----
-        p.Children.Add(Section("Zeitplan"));
-        var schedRows = new List<UIElement>
+        // ---- Zeitplan (gilt für Hauptmonitor / Span / Klon) ----
+        if (editPrimaryWallpaper)
         {
-            Row("Zeitplan aktivieren", "Zeigt in festgelegten Zeiträumen ein bestimmtes Hintergrundbild oder Video (z. B. 01.12. – 03.12.). Hat Vorrang vor Zufall und Standard.",
-                Toggle(s.WallpaperScheduleEnabled, v => { s.WallpaperScheduleEnabled = v; if (v) s.WallpaperEnabled = true; SaveNow(); WallpaperEngine.Apply(); RefreshPage("wallpaper"); }), "")
-        };
-
-        s.WallpaperSchedules ??= new List<WallpaperScheduleEntry>();
-        if (s.WallpaperSchedules.Count == 0)
-        {
-            schedRows.Add(Row("Noch keine Zeiträume", "Füge unten einen Zeitraum hinzu – z. B. vom 01.12. bis 03.12. ein Winter-Wallpaper.", null));
-        }
-        else
-        {
-            foreach (var entry in s.WallpaperSchedules.ToList())
+            p.Children.Add(Section("Zeitplan"));
+            var schedRows = new List<UIElement>
             {
-                bool activeNow = s.WallpaperEnabled && s.WallpaperScheduleEnabled && entry.Matches(DateTime.Today) && WallpaperEngine.EntryExists(entry.File);
-                var prevPath = string.IsNullOrWhiteSpace(entry.File) ? null : WallpaperEngine.GetPreviewPath(entry.File);
-                var thumb = !string.IsNullOrEmpty(prevPath) && System.IO.File.Exists(prevPath) ? IconLoader.Thumbnail(prevPath, 128) : null;
-                var preview = new Border
-                {
-                    Width = 56, Height = 36, CornerRadius = new CornerRadius(6), Margin = new Thickness(0, 0, 12, 0),
-                    Background = thumb != null
-                        ? new ImageBrush(thumb) { Stretch = Stretch.UniformToFill }
-                        : new SolidColorBrush(Color.FromArgb(0x18, 255, 255, 255))
-                };
-
-                var titleLine = new StackPanel { Orientation = Orientation.Horizontal };
-                string label = string.IsNullOrWhiteSpace(entry.Name)
-                    ? (string.IsNullOrWhiteSpace(entry.File) ? "Unbenannter Zeitraum" : WallpaperEngine.GetDisplayName(entry.File))
-                    : entry.Name.Trim();
-                titleLine.Children.Add(new TextBlock { Text = label, FontSize = 14, Foreground = Brushes.White, FontWeight = FontWeights.Medium, VerticalAlignment = VerticalAlignment.Center });
-                if (activeNow)
-                {
-                    titleLine.Children.Add(new Border
-                    {
-                        CornerRadius = new CornerRadius(6), Padding = new Thickness(7, 2, 7, 2), Margin = new Thickness(8, 0, 0, 0),
-                        Background = new SolidColorBrush(Color.FromArgb(0x38, 0x30, 0xD1, 0x58)),
-                        Child = new TextBlock { Text = "AKTIV", FontSize = 10, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(Color.FromRgb(0x63, 0xE6, 0x8C)) }
-                    });
-                }
-
-                string fileLabel = string.IsNullOrWhiteSpace(entry.File) ? "Keine Datei" : System.IO.Path.GetFileName(entry.File);
-                var sub = new TextBlock
-                {
-                    Text = $"{entry.DateRangeLabel()}  ·  {fileLabel}",
-                    FontSize = 12, Foreground = Subtle, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 2, 0, 0)
-                };
-
-                var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { titleLine, sub } };
-                var toggle = Toggle(entry.Enabled, v => { entry.Enabled = v; SaveNow(); WallpaperEngine.Apply(); RefreshPage("wallpaper"); });
-                var del = IconBtn("", "Zeitraum entfernen", () =>
-                {
-                    s.WallpaperSchedules.Remove(entry);
-                    SaveNow();
-                    WallpaperEngine.Apply();
-                    RefreshPage("wallpaper");
-                });
-                del.Margin = new Thickness(10, 0, 0, 0);
-
-                var rowGrid = new Grid { Margin = new Thickness(0, 8, 0, 8) };
-                rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                rowGrid.ColumnDefinitions.Add(new ColumnDefinition());
-                rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                rowGrid.Children.Add(preview);
-                Grid.SetColumn(info, 1);
-                rowGrid.Children.Add(info);
-                var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0), Children = { toggle, del } };
-                Grid.SetColumn(right, 2);
-                rowGrid.Children.Add(right);
-                schedRows.Add(rowGrid);
-            }
-        }
-        p.Children.Add(Card(schedRows.ToArray()));
-
-        // ---- Neuen Zeitraum hinzufügen ----
-        var startBox = new TextBox { Text = "01.12.", Width = 105, ToolTip = "z. B. 01.12. oder 01.12.2026" };
-        var endBox = new TextBox { Text = "03.12.", Width = 105, ToolTip = "z. B. 03.12. oder 03.12.2026" };
-        var nameBox = new TextBox { Width = 180, ToolTip = "Optionaler Name, z. B. Weihnachten" };
-        var yearlyBox = new CheckBox { IsChecked = true, Content = "Jedes Jahr wiederholen", Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center };
-        var chosenFileLabel = new TextBlock
-        {
-            Text = string.IsNullOrWhiteSpace(_newScheduleFile) ? "Noch kein Bild/Video gewählt" : System.IO.Path.GetFileName(_newScheduleFile),
-            Foreground = Subtle, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0)
-        };
-        var schedMsg = new TextBlock { FontSize = 12, Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x6B)), Margin = new Thickness(0, 4, 0, 0) };
-
-        var pickSchedFile = Btn("Bild / Video wählen …", () =>
-        {
-            var d = new OpenFileDialog
-            {
-                Filter = "Videos & Bilder|*.mp4;*.m4v;*.wmv;*.mov;*.avi;*.mkv;*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.jfif|Alle Dateien|*.*"
+                Row("Zeitplan aktivieren", "Zeigt in festgelegten Zeiträumen ein bestimmtes Hintergrundbild oder Video (z. B. 01.12. – 03.12.). Hat Vorrang vor Zufall und Standard.",
+                    Toggle(s.WallpaperScheduleEnabled, v => { s.WallpaperScheduleEnabled = v; if (v) s.WallpaperEnabled = true; SaveNow(); WallpaperEngine.Apply(); RefreshPage("wallpaper"); }), "")
             };
-            if (d.ShowDialog(this) != true) return;
-            try { _newScheduleFile = WallpaperEngine.Import(d.FileName); }
-            catch { _newScheduleFile = d.FileName; }
-            chosenFileLabel.Text = System.IO.Path.GetFileName(_newScheduleFile);
-            schedMsg.Text = "";
-        });
-
-        var addSched = Btn("Hinzufügen", () =>
-        {
-            if (!TryParseScheduleDate(startBox.Text, out var startDate))
-            {
-                schedMsg.Text = "Bitte gültiges Startdatum eingeben (z. B. 01.12. oder 01.12.2026).";
-                return;
-            }
-            if (!TryParseScheduleDate(endBox.Text, out var endDate))
-            {
-                schedMsg.Text = "Bitte gültiges Enddatum eingeben (z. B. 03.12. oder 03.12.2026).";
-                return;
-            }
-            if (string.IsNullOrWhiteSpace(_newScheduleFile) || !System.IO.File.Exists(_newScheduleFile))
-            {
-                schedMsg.Text = "Bitte zuerst ein Bild oder Video für diesen Zeitraum wählen.";
-                return;
-            }
-            bool repeatYearly = yearlyBox.IsChecked == true;
-            if (!repeatYearly && endDate < startDate)
-                (startDate, endDate) = (endDate, startDate);
 
             s.WallpaperSchedules ??= new List<WallpaperScheduleEntry>();
-            s.WallpaperSchedules.Add(new WallpaperScheduleEntry
+            if (s.WallpaperSchedules.Count == 0)
             {
-                Name = (nameBox.Text ?? "").Trim(),
-                StartDate = startDate,
-                EndDate = endDate,
-                RepeatYearly = repeatYearly,
-                File = _newScheduleFile,
-                Enabled = true
+                schedRows.Add(Row("Noch keine Zeiträume", "Füge unten einen Zeitraum hinzu – z. B. vom 01.12. bis 03.12. ein Winter-Wallpaper.", null));
+            }
+            else
+            {
+                foreach (var entry in s.WallpaperSchedules.ToList())
+                {
+                    bool activeNow = s.WallpaperEnabled && s.WallpaperScheduleEnabled && entry.Matches(DateTime.Today) && WallpaperEngine.EntryExists(entry.File);
+                    var prevPath = string.IsNullOrWhiteSpace(entry.File) ? null : WallpaperEngine.GetPreviewPath(entry.File);
+                    var thumb = !string.IsNullOrEmpty(prevPath) && System.IO.File.Exists(prevPath) ? IconLoader.Thumbnail(prevPath, 128) : null;
+                    var preview = new Border
+                    {
+                        Width = 56, Height = 36, CornerRadius = new CornerRadius(6), Margin = new Thickness(0, 0, 12, 0),
+                        Background = thumb != null
+                            ? new ImageBrush(thumb) { Stretch = Stretch.UniformToFill }
+                            : new SolidColorBrush(Color.FromArgb(0x18, 255, 255, 255))
+                    };
+
+                    var titleLine = new StackPanel { Orientation = Orientation.Horizontal };
+                    string label = string.IsNullOrWhiteSpace(entry.Name)
+                        ? (string.IsNullOrWhiteSpace(entry.File) ? "Unbenannter Zeitraum" : WallpaperEngine.GetDisplayName(entry.File))
+                        : entry.Name.Trim();
+                    titleLine.Children.Add(new TextBlock { Text = label, FontSize = 14, Foreground = Brushes.White, FontWeight = FontWeights.Medium, VerticalAlignment = VerticalAlignment.Center });
+                    if (activeNow)
+                    {
+                        titleLine.Children.Add(new Border
+                        {
+                            CornerRadius = new CornerRadius(6), Padding = new Thickness(7, 2, 7, 2), Margin = new Thickness(8, 0, 0, 0),
+                            Background = new SolidColorBrush(Color.FromArgb(0x38, 0x30, 0xD1, 0x58)),
+                            Child = new TextBlock { Text = "AKTIV", FontSize = 10, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(Color.FromRgb(0x63, 0xE6, 0x8C)) }
+                        });
+                    }
+
+                    string fileLabel = string.IsNullOrWhiteSpace(entry.File) ? "Keine Datei" : System.IO.Path.GetFileName(entry.File);
+                    var sub = new TextBlock
+                    {
+                        Text = $"{entry.DateRangeLabel()}  ·  {fileLabel}",
+                        FontSize = 12, Foreground = Subtle, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 2, 0, 0)
+                    };
+
+                    var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { titleLine, sub } };
+                    var toggle = Toggle(entry.Enabled, v => { entry.Enabled = v; SaveNow(); WallpaperEngine.Apply(); RefreshPage("wallpaper"); });
+                    var del = IconBtn("", "Zeitraum entfernen", () =>
+                    {
+                        s.WallpaperSchedules.Remove(entry);
+                        SaveNow();
+                        WallpaperEngine.Apply();
+                        RefreshPage("wallpaper");
+                    });
+                    del.Margin = new Thickness(10, 0, 0, 0);
+
+                    var rowGrid = new Grid { Margin = new Thickness(0, 8, 0, 8) };
+                    rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    rowGrid.ColumnDefinitions.Add(new ColumnDefinition());
+                    rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    rowGrid.Children.Add(preview);
+                    Grid.SetColumn(info, 1);
+                    rowGrid.Children.Add(info);
+                    var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0), Children = { toggle, del } };
+                    Grid.SetColumn(right, 2);
+                    rowGrid.Children.Add(right);
+                    schedRows.Add(rowGrid);
+                }
+            }
+            p.Children.Add(Card(schedRows.ToArray()));
+
+            // ---- Neuen Zeitraum hinzufügen ----
+            var startBox = new TextBox { Text = "01.12.", Width = 105, ToolTip = "z. B. 01.12. oder 01.12.2026" };
+            var endBox = new TextBox { Text = "03.12.", Width = 105, ToolTip = "z. B. 03.12. oder 03.12.2026" };
+            var nameBox = new TextBox { Width = 180, ToolTip = "Optionaler Name, z. B. Weihnachten" };
+            var yearlyBox = new CheckBox { IsChecked = true, Content = "Jedes Jahr wiederholen", Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center };
+            var chosenFileLabel = new TextBlock
+            {
+                Text = string.IsNullOrWhiteSpace(_newScheduleFile) ? "Noch kein Bild/Video gewählt" : System.IO.Path.GetFileName(_newScheduleFile),
+                Foreground = Subtle, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0)
+            };
+            var schedMsg = new TextBlock { FontSize = 12, Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0x6B, 0x6B)), Margin = new Thickness(0, 4, 0, 0) };
+
+            var pickSchedFile = Btn("Bild / Video wählen …", () =>
+            {
+                var d = new OpenFileDialog
+                {
+                    Filter = "Videos & Bilder|*.mp4;*.m4v;*.wmv;*.mov;*.avi;*.mkv;*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.jfif|Alle Dateien|*.*"
+                };
+                if (d.ShowDialog(this) != true) return;
+                try { _newScheduleFile = WallpaperEngine.Import(d.FileName); }
+                catch { _newScheduleFile = d.FileName; }
+                chosenFileLabel.Text = System.IO.Path.GetFileName(_newScheduleFile);
+                schedMsg.Text = "";
             });
-            s.WallpaperScheduleEnabled = true;
-            s.WallpaperEnabled = true;
-            _newScheduleFile = null;
-            SaveNow();
-            WallpaperEngine.Apply();
-            RefreshPage("wallpaper");
-        }, accent: true);
 
-        var dateInputs = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        dateInputs.Children.Add(new TextBlock { Text = "Von", Foreground = Subtle, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
-        dateInputs.Children.Add(startBox);
-        dateInputs.Children.Add(new TextBlock { Text = "Bis", Foreground = Subtle, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14, 0, 8, 0) });
-        dateInputs.Children.Add(endBox);
+            var addSched = Btn("Hinzufügen", () =>
+            {
+                if (!TryParseScheduleDate(startBox.Text, out var startDate))
+                {
+                    schedMsg.Text = "Bitte gültiges Startdatum eingeben (z. B. 01.12. oder 01.12.2026).";
+                    return;
+                }
+                if (!TryParseScheduleDate(endBox.Text, out var endDate))
+                {
+                    schedMsg.Text = "Bitte gültiges Enddatum eingeben (z. B. 03.12. oder 03.12.2026).";
+                    return;
+                }
+                if (string.IsNullOrWhiteSpace(_newScheduleFile) || !System.IO.File.Exists(_newScheduleFile))
+                {
+                    schedMsg.Text = "Bitte zuerst ein Bild oder Video für diesen Zeitraum wählen.";
+                    return;
+                }
+                bool repeatYearly = yearlyBox.IsChecked == true;
+                if (!repeatYearly && endDate < startDate)
+                    (startDate, endDate) = (endDate, startDate);
 
-        p.Children.Add(Card(
-            Row("Neuen Zeitraum anlegen", "Datumsformat: TT.MM. (z. B. 01.12.) oder TT.MM.JJJJ", dateInputs, ""),
-            Row("Bezeichnung (optional)", "z. B. Winter, Geburtstag, Weihnachten", Buttons(nameBox, yearlyBox)),
-            Row("Bild oder Video", null, Buttons(chosenFileLabel, pickSchedFile, addSched), content: schedMsg)));
+                s.WallpaperSchedules ??= new List<WallpaperScheduleEntry>();
+                s.WallpaperSchedules.Add(new WallpaperScheduleEntry
+                {
+                    Name = (nameBox.Text ?? "").Trim(),
+                    StartDate = startDate,
+                    EndDate = endDate,
+                    RepeatYearly = repeatYearly,
+                    File = _newScheduleFile,
+                    Enabled = true
+                });
+                s.WallpaperScheduleEnabled = true;
+                s.WallpaperEnabled = true;
+                _newScheduleFile = null;
+                SaveNow();
+                WallpaperEngine.Apply();
+                RefreshPage("wallpaper");
+            }, accent: true);
+
+            var dateInputs = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            dateInputs.Children.Add(new TextBlock { Text = "Von", Foreground = Subtle, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
+            dateInputs.Children.Add(startBox);
+            dateInputs.Children.Add(new TextBlock { Text = "Bis", Foreground = Subtle, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14, 0, 8, 0) });
+            dateInputs.Children.Add(endBox);
+
+            p.Children.Add(Card(
+                Row("Neuen Zeitraum anlegen", "Datumsformat: TT.MM. (z. B. 01.12.) oder TT.MM.JJJJ", dateInputs, ""),
+                Row("Bezeichnung (optional)", "z. B. Winter, Geburtstag, Weihnachten", Buttons(nameBox, yearlyBox)),
+                Row("Bild oder Video", null, Buttons(chosenFileLabel, pickSchedFile, addSched), content: schedMsg)));
+        }
 
         // ---- Wiedergabe ----
-        p.Children.Add(Section("Video-Wiedergabe & Ton"));
+        bool curMuted = editPrimaryWallpaper ? s.WallpaperMuted : (prof.WallpaperMuted ?? true);
+        double curVol = editPrimaryWallpaper ? s.WallpaperVolume : (prof.WallpaperVolume ?? s.WallpaperVolume);
+
+        p.Children.Add(Section($"Video-Wiedergabe & Ton ({selectedMon.ShortName})"));
         p.Children.Add(Card(
-            Row("Ton aus", "Videos, Web- & Szenen-Hintergründe laufen komplett stumm",
-                Toggle(s.WallpaperMuted, v => { s.WallpaperMuted = v; WallpaperEngine.UpdateAudio(); }), ""),
-            Row("Video-Lautstärke", "Lautstärke für Videos & YouTube-Hintergründe mit Sound",
-                SliderBox(0, 1, s.WallpaperVolume, v => $"{v * 100:0} %", v => { s.WallpaperVolume = v; WallpaperEngine.UpdateAudio(); }), ""),
+            Row("Ton aus", $"Videos, Web- & Szenen-Hintergründe auf {selectedMon.ShortName} komplett stumm schalten",
+                Toggle(curMuted, v =>
+                {
+                    if (editPrimaryWallpaper) s.WallpaperMuted = v;
+                    else prof.WallpaperMuted = v;
+                    WallpaperEngine.UpdateAudio();
+                }), ""),
+            Row("Video-Lautstärke", $"Lautstärke für Videos & YouTube-Hintergründe auf {selectedMon.ShortName}",
+                SliderBox(0, 1, curVol, v => $"{v * 100:0} %", v =>
+                {
+                    if (editPrimaryWallpaper) s.WallpaperVolume = v;
+                    else prof.WallpaperVolume = v;
+                    WallpaperEngine.UpdateAudio();
+                }), ""),
             Row("Automatisch stumm bei Musik / Spielen",
                 "Schaltet den Video-Ton automatisch aus, sobald Spotify, ein Spiel oder Browser Ton abspielt – und danach wieder an",
                 Toggle(s.WallpaperAutoMuteOnAudio, v => { s.WallpaperAutoMuteOnAudio = v; WallpaperEngine.UpdateAudio(); }), "\uE8D6"),
-            Row("Pausieren, wenn verdeckt", "Spart Leistung: Video stoppt, sobald ein maximiertes Fenster oder Spiel den Desktop verdeckt",
+            Row("Pausieren, wenn verdeckt", "Spart Leistung: Hintergrund pausiert pro Bildschirm, sobald dort ein maximiertes Fenster oder Spiel liegt",
                 Toggle(s.WallpaperPauseWhenCovered, v => s.WallpaperPauseWhenCovered = v), "")));
         return p;
+    }
+
+    /// <summary>Visuelle, interaktive Multi-Monitor-Karte im echten Bildschirm-Layout (klickbar zum Auswählen).</summary>
+    FrameworkElement BuildMonitorLayoutStage(MonitorInfo[] monitors, MonitorInfo selectedMon)
+    {
+        var s = Config.Current;
+        const double stageW = 660;
+        const double stageH = 152;
+        const double pad = 14;
+
+        int minX = monitors.Min(m => m.Bounds.Left);
+        int minY = monitors.Min(m => m.Bounds.Top);
+        int maxX = monitors.Max(m => m.Bounds.Right);
+        int maxY = monitors.Max(m => m.Bounds.Bottom);
+        double totalW = Math.Max(1, maxX - minX);
+        double totalH = Math.Max(1, maxY - minY);
+
+        double scale = Math.Min((stageW - pad * 2) / totalW, (stageH - pad * 2) / totalH);
+        double drawW = totalW * scale;
+        double drawH = totalH * scale;
+        double offsetX = (stageW - drawW) / 2.0;
+        double offsetY = (stageH - drawH) / 2.0;
+
+        var canvas = new Canvas { Width = stageW, Height = stageH };
+
+        foreach (var mon in monitors)
+        {
+            bool isSel = string.Equals(mon.DeviceName, selectedMon.DeviceName, StringComparison.OrdinalIgnoreCase);
+            var mp = s.Monitor(mon.DeviceName, mon.IsPrimary);
+
+            double x = offsetX + (mon.Bounds.Left - minX) * scale;
+            double y = offsetY + (mon.Bounds.Top - minY) * scale;
+            double w = Math.Max(68, mon.Bounds.Width * scale - 6);
+            double h = Math.Max(54, mon.Bounds.Height * scale - 6);
+
+            // Vorschau-Thumbnail des aktiven Wallpapers auf diesem Monitor
+            Brush tileBg = new SolidColorBrush(Color.FromArgb(0xCC, 0x16, 0x18, 0x22));
+            var activePath = WallpaperEngine.GetActiveFile(mon.DeviceName)
+                             ?? (mon.IsPrimary ? s.WallpaperFile : mp.WallpaperFile);
+            if (!mp.IsOff && !string.IsNullOrWhiteSpace(activePath))
+            {
+                var prev = WallpaperEngine.GetPreviewPath(activePath);
+                if (!string.IsNullOrEmpty(prev) && System.IO.File.Exists(prev))
+                {
+                    var bmp = IconLoader.Thumbnail(prev, 240);
+                    if (bmp != null)
+                        tileBg = new ImageBrush(bmp) { Stretch = Stretch.UniformToFill, Opacity = 0.42 };
+                }
+            }
+
+            string modeLabel = mp.Mode.ToLowerInvariant() switch
+            {
+                "off" => "Aus",
+                "wallpaper" => "Nur Hintergrund",
+                _ => (mp.AllowsWidgets && mp.AllowsDesktopApps ? "Voll"
+                     : mp.AllowsWidgets ? "BG + Widgets"
+                     : mp.AllowsDesktopApps ? "BG + Apps" : "Nur Hintergrund")
+            };
+            Color pillBg = mp.IsOff
+                ? Color.FromArgb(0x55, 0x7A, 0x7E, 0x8E)
+                : (mp.IsFull ? Color.FromArgb(0x55, 0x30, 0xD1, 0x58) : Color.FromArgb(0x55, 0x38, 0xC6, 0xF4));
+            Color pillFg = mp.IsOff
+                ? Color.FromRgb(0xC8, 0xCC, 0xD8)
+                : (mp.IsFull ? Color.FromRgb(0x7C, 0xF2, 0x9B) : Color.FromRgb(0x88, 0xE2, 0xFF));
+
+            var modeBadge = new Border
+            {
+                CornerRadius = new CornerRadius(5),
+                Padding = new Thickness(6, 1.5, 6, 1.5),
+                Margin = new Thickness(0, 4, 0, 0),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Background = new SolidColorBrush(pillBg),
+                Child = new TextBlock { Text = modeLabel, FontSize = 10, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(pillFg) }
+            };
+
+            var info = new StackPanel
+            {
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Children =
+                {
+                    new TextBlock
+                    {
+                        Text = mon.IsPrimary ? $"{mon.Index} · Haupt" : mon.Index.ToString(),
+                        FontSize = 16, FontWeight = FontWeights.Bold, Foreground = Brushes.White,
+                        HorizontalAlignment = HorizontalAlignment.Center
+                    },
+                    new TextBlock
+                    {
+                        Text = mon.ResolutionLabel,
+                        FontSize = 10.5, Foreground = new SolidColorBrush(Color.FromRgb(0xD4, 0xD8, 0xE6)),
+                        HorizontalAlignment = HorizontalAlignment.Center
+                    },
+                    modeBadge
+                }
+            };
+
+            var contentGrid = new Grid
+            {
+                Background = new SolidColorBrush(Color.FromArgb(0x88, 0x0E, 0x10, 0x18)),
+                Children = { info }
+            };
+
+            var card = new Border
+            {
+                Width = w,
+                Height = h,
+                CornerRadius = new CornerRadius(10),
+                Background = tileBg,
+                BorderThickness = new Thickness(isSel ? 2.2 : 1),
+                ClipToBounds = true,
+                Cursor = Cursors.Hand,
+                ToolTip = $"{mon.ShortName} ({mon.ResolutionLabel}) · Modus: {modeLabel} · Klicken zum Konfigurieren",
+                Child = contentGrid
+            };
+            if (isSel)
+                card.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
+            else
+                card.BorderBrush = new SolidColorBrush(Color.FromArgb(0x3A, 255, 255, 255));
+
+            var capturedDevice = mon.DeviceName;
+            card.MouseLeftButtonUp += (_, _) =>
+            {
+                _selectedMonitorId = capturedDevice;
+                RefreshPage("wallpaper");
+            };
+
+            Canvas.SetLeft(card, x + 3);
+            Canvas.SetTop(card, y + 3);
+            canvas.Children.Add(card);
+        }
+
+        return new Border
+        {
+            CornerRadius = new CornerRadius(12),
+            Background = new SolidColorBrush(Color.FromArgb(0x55, 0x0A, 0x0B, 0x12)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x1E, 255, 255, 255)),
+            BorderThickness = new Thickness(1),
+            Margin = new Thickness(0, 6, 0, 10),
+            Padding = new Thickness(6),
+            Child = new Viewbox
+            {
+                Stretch = Stretch.Uniform,
+                StretchDirection = StretchDirection.DownOnly,
+                Child = canvas
+            }
+        };
     }
 
     // =====================================================================
