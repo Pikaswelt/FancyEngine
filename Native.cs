@@ -88,6 +88,11 @@ internal static class Native
             AttachThreadInput(me, fgThread, false);
         }
         else SetForegroundWindow(hwnd);
+        if (GetForegroundWindow() != hwnd)
+        {
+            SwitchToThisWindow(hwnd, true);
+            SetForegroundWindow(hwnd);
+        }
         w.Activate();
     }
 
@@ -132,8 +137,12 @@ internal static class Native
             BringWindowToTop(hwnd);
             SetForegroundWindow(hwnd);
         }
+        if (GetForegroundWindow() != hwnd)
+            SwitchToThisWindow(hwnd, true);
         return true;
     }
+
+    [DllImport("user32.dll")] static extern void SwitchToThisWindow(IntPtr hWnd, bool fAltTab);
 
     public static void UseDarkTitleBar(Window w)
     {

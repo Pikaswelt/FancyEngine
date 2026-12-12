@@ -110,6 +110,8 @@ public sealed class LauncherSettings
 {
     /// <summary>off, both, left, right</summary>
     public string WinKeyMode { get; set; } = "off";
+    /// <summary>Öffnet beim Klick auf das Windows-Start-Symbol in der Taskleiste das Custom-Startmenü.</summary>
+    public bool InterceptStartButton { get; set; } = true;
 
     // Extra Menü-Taste (z. B. Windows-Kontextmenü-Taste VK_APPS 0x5D oder eigene Taste/Kombi)
     public bool ExtraMenuKeyEnabled { get; set; }
@@ -205,6 +207,62 @@ public sealed class LauncherSettings
         list.Add(new DockItem { Name = "Task-Manager", Path = "taskmgr.exe" });
         return list;
     }
+}
+
+/// <summary>Ein Eintrag in den „Aktuellen Suchen“ der Custom Windows-Suche.</summary>
+public sealed class SearchRecentItem
+{
+    public string Title { get; set; } = "";
+    public string Subtitle { get; set; } = "App";
+    public string Target { get; set; } = "";
+    /// <summary>app, web, setting, folder</summary>
+    public string Kind { get; set; } = "app";
+    public DateTime LastUsedUtc { get; set; } = DateTime.UtcNow;
+    public bool Pinned { get; set; }
+}
+
+/// <summary>Anpassbare Windows-Suche (1:1 Windows-11-Such-Overlay mit eigenem Hintergrundbild, Größe &amp; Optik).</summary>
+public sealed class SearchSettings
+{
+    public bool Enabled { get; set; } = true;
+    /// <summary>Öffnet die Custom Windows-Suche auch über Win+S.</summary>
+    public bool InterceptWinS { get; set; } = true;
+
+    // Größe & Position
+    public double Width { get; set; } = 780;
+    public double Height { get; set; } = 680;
+    public double CornerRadius { get; set; } = 12;
+    /// <summary>auto (über dem Suchfeld), center (mittig über Taskleiste), left (unten links)</summary>
+    public string AlignMode { get; set; } = "auto";
+    public bool AllowDragMove { get; set; } = true;
+    public double? CustomOffsetX { get; set; }
+    public double? CustomOffsetY { get; set; }
+
+    // Optik & Hintergrund (1:1 Windows-11-Look als Standard + Bild/Video & Transparenz anpassbar)
+    /// <summary>acrylic, glass, image, solid</summary>
+    public string BackdropMode { get; set; } = "acrylic";
+    public string BackgroundColor { get; set; } = "#202024";
+    public double BackgroundOpacity { get; set; } = 0.92;
+    public string? BackgroundImage { get; set; }
+    public double BackgroundImageOpacity { get; set; } = 0.72;
+    public double BackgroundScrimOpacity { get; set; } = 0.42;
+    public double BackgroundMediaScale { get; set; } = 1.0;
+    public double BackgroundMediaOffsetX { get; set; }
+    public double BackgroundMediaOffsetY { get; set; }
+    public bool BackgroundVideoMuted { get; set; } = true;
+    public bool OuterBorderVisible { get; set; } = true;
+    public bool AccentBorder { get; set; }
+    public bool TextShadowEnabled { get; set; }
+
+    // Inhalt & Verhalten
+    /// <summary>bing, google, duckduckgo</summary>
+    public string SearchEngine { get; set; } = "bing";
+    public bool ShowRecentTimestamps { get; set; } = true;
+    public bool ShowWebSuggestions { get; set; } = true;
+    public bool EnableCalculator { get; set; } = true;
+    public bool CloseOnOutsideClick { get; set; } = true;
+    public int MaxRecentItems { get; set; } = 14;
+    public List<SearchRecentItem> RecentItems { get; set; } = new();
 }
 
 /// <summary>Gemeinsame Einstellungen jedes Desktop-Widgets.</summary>
@@ -412,6 +470,9 @@ public sealed class ShellSettings
     // 100 % konfigurierbares Custom-Startmenü (Windows-Taste & Extra-Menü-Taste)
     public LauncherSettings Launcher { get; set; } = new();
 
+    // Anpassbare Windows-Suche (Klick ins Taskleisten-Suchfeld & Win+S)
+    public SearchSettings Search { get; set; } = new();
+
     // Custom Mauszeiger (systemweit per Win32, beim Deaktivieren/Beenden wieder Windows-Standard)
     public bool CustomCursorEnabled { get; set; }
     /// <summary>neon-arrow, cyber-blade, minimal-dot, precision-cross, sakura, custom</summary>
@@ -554,6 +615,8 @@ public static class Config
         Current.DiscordQuickLinks ??= new();
         Current.Launcher ??= new();
         Current.Launcher.QuickPlaces ??= LauncherSettings.DefaultQuickPlaces();
+        Current.Search ??= new();
+        Current.Search.RecentItems ??= new();
         // Abwärtskompatibilität: altes WinKeyOpensLauncher mit Launcher.WinKeyMode synchron halten
         if (Current.WinKeyOpensLauncher && string.Equals(Current.Launcher.WinKeyMode, "off", StringComparison.OrdinalIgnoreCase))
             Current.Launcher.WinKeyMode = "both";

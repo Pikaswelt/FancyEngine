@@ -23,16 +23,24 @@ public static class LinuxWindowDragEngine
     const uint MoveFlags = Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE | Native.SWP_ASYNCWINDOWPOS;
     const uint ResizeFlags = Native.SWP_NOZORDER | Native.SWP_NOACTIVATE | Native.SWP_ASYNCWINDOWPOS;
 
+    const uint RDW_INVALIDATE = 0x0001;
+    const uint RDW_ALLCHILDREN = 0x0080;
+    const uint RDW_UPDATENOW = 0x0100;
+    const uint RDW_FRAME = 0x0400;
+
     static readonly HashSet<string> ExcludedClasses = new(StringComparer.OrdinalIgnoreCase)
     {
         "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd",
         "NotifyIconOverflowWindow", "TaskListThumbnailWnd", "Xaml_WindowedPopupClass",
         "TopLevelWindowForOverflowXamlIsland", "MultitaskingViewFrame", "LivePreview",
-        "Windows.UI.Core.CoreWindow", "ForegroundStaging"
+        "Windows.UI.Core.CoreWindow", "ForegroundStaging",
+        "UnitySplashWindow", "UnitySplashBack", "SplashScreen"
     };
 
     [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Native.POINT pt);
     [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr hWnd, uint flags);
+    [DllImport("user32.dll")] static extern bool RedrawWindow(IntPtr hwnd, IntPtr lprcUpdate, IntPtr hrgnUpdate, uint flags);
+    [DllImport("user32.dll")] static extern bool IsHungAppWindow(IntPtr hwnd);
 
     enum DragMode { None, Move, Resize }
 
@@ -202,10 +210,15 @@ public static class LinuxWindowDragEngine
     {
         rect = default;
         var cls = GetClassName(hwnd);
-        if (ExcludedClasses.Contains(cls)) return false;
+        if (ExcludedClasses.Contains(cls) ||
+            cls.Contains("Splash", StringComparison.OrdinalIgnoreCase) ||
+            cls.Contains("Loading", StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (IsHungAppWindow(hwnd)) return false;
 
         int style = Native.GetWindowLong(hwnd, Native.GWL_STYLE);
         if ((style & Native.WS_CHILD) != 0) return false;
+        if ((style & Native.WS_POPUP) != 0 && (style & Native.WS_CAPTION) == 0) return false;
         if (needResizable && (style & Native.WS_THICKFRAME) == 0) return false;
 
         // Eigene Desktop-Widgets / Wallpaper niemals per Linux-Drag verschieben (dafür gibt es den Anordnen-Modus)
@@ -248,6 +261,9 @@ public static class LinuxWindowDragEngine
         double op = Math.Clamp(Config.Current.LinuxDragOpacity, 0.45, 1.0);
         if (op >= 0.99 || !Native.IsWindow(hwnd)) return;
 
+        // Unity-/GPU-/Lade-/Splash-Fenster niemals per WS_EX_LAYERED halbtransparent schalten (führt zu schwarzem Fenster!)
+        if (!WobblyWindowEngine.IsLayeredSafe(hwnd)) return;
+
         int ex = Native.GetWindowLong(hwnd, Native.GWL_EXSTYLE);
         // Bereits transparente/layered Fenster nicht anfassen (z. B. WPF AllowsTransparency)
         if ((ex & Native.WS_EX_LAYERED) != 0) return;
@@ -272,6 +288,9 @@ public static class LinuxWindowDragEngine
             {
                 int ex = Native.GetWindowLong(h, Native.GWL_EXSTYLE);
                 Native.SetWindowLong(h, Native.GWL_EXSTYLE, ex & ~Native.WS_EX_LAYERED);
+                Native.SetWindowPos(h, IntPtr.Zero, 0, 0, 0, 0,
+                    Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE | Native.SWP_FRAMECHANGED);
+                RedrawWindow(h, IntPtr.Zero, IntPtr.Zero, RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW);
             }
         }
         catch { }

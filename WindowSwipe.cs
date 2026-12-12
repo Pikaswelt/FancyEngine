@@ -35,7 +35,10 @@ public static class WindowSwipeEngine
         "Windows.UI.Composition.DesktopWindowContentBridge", "NativeHWNDHost", "EdgeUiInputTopWndClass",
         "ForegroundStaging", "SysShadow", "tooltips_class32", "#32768",
         "ComboLBox", "DropDown", "IME", "MSCTFIME UI", "Windows.UI.Core.CoreWindow",
-        "MozillaDropShadowWindowClass"
+        "MozillaDropShadowWindowClass", "#32770",
+        "UnitySplashWindow", "UnitySplashBack", "UnityContainerWndClass",
+        "UnityGUIViewWndClass", "UnityWndClass", "UnrealWindow",
+        "GHOST_WindowClass", "SplashScreen"
     };
 
     static readonly HashSet<string> TaskbarPreviewClasses = new(StringComparer.OrdinalIgnoreCase)
@@ -48,13 +51,16 @@ public static class WindowSwipeEngine
     static readonly HashSet<string> ExcludedProcesses = new(StringComparer.OrdinalIgnoreCase)
     {
         "FancyEngine", "SearchHost", "StartMenuExperienceHost", "ShellExperienceHost",
-        "LockApp", "TextInputHost", "ScreenClippingHost", "dwm", "ShellHost"
+        "LockApp", "TextInputHost", "ScreenClippingHost", "dwm", "ShellHost",
+        "Unity", "Unity Hub", "UnityBugReporter", "UnityCrashHandler64",
+        "UnrealEditor", "UE4Editor", "UE5Editor", "blender", "godot"
     };
 
     static readonly string[] CardinalDirections = ["left", "right", "top", "bottom"];
 
     [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr hWnd, uint flags);
     [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Native.POINT pt);
+    [DllImport("user32.dll")] static extern bool IsHungAppWindow(IntPtr hwnd);
 
     sealed class ExternalAnim
     {
@@ -319,7 +325,12 @@ public static class WindowSwipeEngine
         if (w < 160 || h < 100) return false;
 
         var cls = GetClassName(hwnd);
-        if (ExcludedClasses.Contains(cls)) return false;
+        if (ExcludedClasses.Contains(cls) ||
+            cls.StartsWith("Unity", StringComparison.OrdinalIgnoreCase) ||
+            cls.Contains("Splash", StringComparison.OrdinalIgnoreCase) ||
+            cls.Contains("Loading", StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (IsHungAppWindow(hwnd)) return false;
 
         RefreshOwnPids();
         Native.GetWindowThreadProcessId(hwnd, out uint pid);

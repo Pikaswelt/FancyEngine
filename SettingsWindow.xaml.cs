@@ -16,25 +16,31 @@ namespace FancyEngine;
 /// <summary>Einstellungen: Seitenleiste + Karten. Jede Änderung wird sofort angewendet und gespeichert.</summary>
 public partial class SettingsWindow : Window
 {
-    static readonly (string Key, string Glyph, string Title, string? Group)[] Pages =
+    static readonly (string Key, string Glyph, string Title, string? Group, string Keywords)[] Pages =
     [
-        ("home",      "\uE80F", "Home",             "ÜBERSICHT"),
-        ("desktop",   "",      "Desktop",          "DESKTOP"),
-        ("presets",   "",      "Homescreens",      null),
-        ("apps",      "",      "Desktop-Apps",     null),
-        ("dock",      "",      "Dock",             null),
-        ("startmenu", "\uE71D", "Startmenü",        null),
-        ("wallpaper", "",      "Hintergrund",      "MEDIEN & OPTIK"),
-        ("weimport",  "\uE896", "Wallpaper Engine", null),
-        ("look",      "",      "Aussehen",         null),
-        ("cursor",    "\uE962", "Mauszeiger",       null),
-        ("rgb",       "\uE790", "PC-Beleuchtung",   null),
-        ("taskbar",   "",      "Taskleiste",       "SYSTEM & AUDIO"),
-        ("volume",    "",      "Lautstärke",       null),
-        ("notify",    "",      "Benachrichtigungen", null),
-        ("lock",      "",      "Sperrbildschirm",  null),
-        ("boot",      "",      "Start-Animation",  null),
-        ("system",    "",      "System",           null),
+        ("home",      "\uE80F", "Home",               "ÜBERSICHT",          "übersicht dashboard start schnellstart status"),
+        ("presets",   "",      "Vorlagen",           null,                 "presets homescreens layouts themes designs"),
+
+        ("desktop",   "",      "Desktop & Widgets",  "DESKTOP & MENÜS",    "widgets uhr kalender wetter spotify musik discord countdown visualizer banner anordnen"),
+        ("apps",      "",      "Desktop-Apps",       null,                 "symbole icons verknüpfungen website shortcuts"),
+        ("dock",      "",      "Dock",               null,                 "leiste angeheftet programme schnellstart"),
+        ("startmenu", "\uE71D", "Startmenü",          null,                 "windows taste start button symbol launcher angeheftet menü"),
+        ("search",    "\uE721", "Windows-Suche",      null,                 "suchfeld suchleiste aktuelle suchen bing google hintergrundbild win+s"),
+        ("taskbar",   "",      "Taskleiste",         null,                 "transparent translucenttb blur acryl klar ausblenden"),
+
+        ("wallpaper", "",      "Hintergründe",       "HINTERGRUND & OPTIK","wallpaper video youtube web szene zufall zeitplan bibliothek"),
+        ("weimport",  "\uE896", "Wallpaper Engine",   null,                 "steam workshop import sync konvertieren pkg"),
+        ("look",      "",      "Design & Farben",    null,                 "akzentfarbe schrift font app hintergrund name theme"),
+        ("windows",   "\uE737", "Fenster & Effekte",  null,                 "wobbly wackeln jelly smooth titelleiste tab animation swipe einblenden alt ziehen verschieben skalieren linux"),
+        ("cursor",    "\uE962", "Mauszeiger",         null,                 "cursor zeiger pfeil hand cur ani"),
+
+        ("volume",    "",      "Lautstärke & Audio", "AUDIO & HARDWARE",   "sound booster equalizer apo bass mikrofon lautsprecher 600% sound ultimate"),
+        ("rgb",       "\uE790", "PC-Beleuchtung",     null,                 "rgb led mystic light msi gaming mode verlauf farben"),
+
+        ("notify",    "",      "Benachrichtigungen", "SYSTEM & SICHERHEIT","mitteilungen toast banner nicht stören dnd"),
+        ("lock",      "",      "Sperrbildschirm",    null,                 "pin sperren win+l lockscreen video passwort"),
+        ("boot",      "",      "Start-Intro",        null,                 "boot animation startanimation video balken wipe streifen"),
+        ("system",    "",      "System & Updates",   null,                 "autostart github update tastenkürzel hotkeys zurücksetzen ordner beenden"),
     ];
 
     static readonly string[] Swatches =
@@ -47,6 +53,7 @@ public partial class SettingsWindow : Window
     readonly DispatcherTimer _save = new() { Interval = TimeSpan.FromMilliseconds(500) };
     readonly Dictionary<string, RadioButton> _nav = new();
     string _page = "home";
+    bool _showInactiveWidgets;
 
     public SettingsWindow()
     {
@@ -63,28 +70,98 @@ public partial class SettingsWindow : Window
             if (_save.IsEnabled) { _save.Stop(); SaveNow(); }
         };
 
-        foreach (var (key, glyph, title, group) in Pages)
+        BuildNav("");
+        ShowPage("home");
+        SyncEditMode();
+        ApplyAppBackdrop();
+        Loaded += (_, _) => PlaySlideIn(centerOnWorkArea: true);
+    }
+
+    void BuildNav(string query)
+    {
+        Nav.Children.Clear();
+        _nav.Clear();
+        var q = (query ?? "").Trim();
+        bool filtering = q.Length > 0;
+        string? pendingGroup = null;
+        int matchCount = 0;
+
+        foreach (var (key, glyph, title, group, keywords) in Pages)
         {
-            if (!string.IsNullOrEmpty(group))
+            if (!string.IsNullOrEmpty(group)) pendingGroup = group;
+
+            if (filtering &&
+                !title.Contains(q, StringComparison.CurrentCultureIgnoreCase) &&
+                !keywords.Contains(q, StringComparison.CurrentCultureIgnoreCase) &&
+                !(pendingGroup?.Contains(q, StringComparison.CurrentCultureIgnoreCase) ?? false))
+                continue;
+
+            if (pendingGroup != null)
             {
                 Nav.Children.Add(new TextBlock
                 {
-                    Text = group,
+                    Text = pendingGroup,
                     FontSize = 10,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = new SolidColorBrush(Color.FromArgb(0x66, 255, 255, 255)),
                     Margin = new Thickness(12, Nav.Children.Count == 0 ? 0 : 14, 0, 5)
                 });
+                pendingGroup = null;
             }
-            var rb = new RadioButton { Content = title, Tag = glyph, GroupName = "nav", Style = (Style)FindResource("NavItem") };
+
+            var rb = new RadioButton
+            {
+                Content = title,
+                Tag = glyph,
+                GroupName = "nav",
+                Style = (Style)FindResource("NavItem"),
+                IsChecked = key == _page
+            };
             rb.Checked += (_, _) => { if (_page != key || PageHost.Content == null) ShowPage(key); };
             _nav[key] = rb;
             Nav.Children.Add(rb);
+            matchCount++;
         }
-        ShowPage("home");
-        SyncEditMode();
-        ApplyAppBackdrop();
-        Loaded += (_, _) => PlaySlideIn(centerOnWorkArea: true);
+
+        if (matchCount == 0)
+        {
+            Nav.Children.Add(new TextBlock
+            {
+                Text = "Keine passende Funktion gefunden.",
+                FontSize = 12,
+                Foreground = Subtle,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(12, 10, 12, 0)
+            });
+        }
+    }
+
+    void NavSearchBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        var q = NavSearchBox.Text ?? "";
+        NavSearchPlaceholder.Visibility = string.IsNullOrEmpty(q) ? Visibility.Visible : Visibility.Collapsed;
+        NavSearchClear.Visibility = string.IsNullOrEmpty(q) ? Visibility.Collapsed : Visibility.Visible;
+        BuildNav(q);
+    }
+
+    void NavSearchBox_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape)
+        {
+            NavSearchBox.Text = "";
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Enter && _nav.Count > 0)
+        {
+            ShowPage(_nav.Keys.First());
+            e.Handled = true;
+        }
+    }
+
+    void NavSearchClear_Click(object sender, RoutedEventArgs e)
+    {
+        NavSearchBox.Text = "";
+        NavSearchBox.Focus();
     }
 
     /// <summary>Slidet das Einstellungsfenster entsprechend den Intro-Swipe-Einstellungen ein.</summary>
@@ -111,6 +188,7 @@ public partial class SettingsWindow : Window
             "presets" => PresetsPage(),
             "dock" => DockPage(),
             "startmenu" => StartMenuPage(),
+            "search" => SearchPage(),
             "apps" => AppsPage(),
             "wallpaper" => WallpaperPage(),
             "weimport" => WallpaperEngineImportPage(),
@@ -119,6 +197,7 @@ public partial class SettingsWindow : Window
             "notify" => NotifyPage(),
             "volume" => VolumePage(),
             "look" => LookPage(),
+            "windows" => WindowsPage(),
             "cursor" => CursorPage(),
             "lock" => LockPage(),
             "boot" => BootPage(),
@@ -319,13 +398,14 @@ public partial class SettingsWindow : Window
             b.Margin = new Thickness(0, 0, 8, 8);
             heroBtns.Children.Add(b);
         }
-        AddQuickBtn("Wallpaper Engine 1-Klick-Sync", () => ShowPage("weimport"), accent: true);
-        AddQuickBtn("Startmenü anpassen", () => ShowPage("startmenu"));
+        AddQuickBtn("Wallpaper Engine Sync", () => ShowPage("weimport"), accent: true);
+        AddQuickBtn("Startmenü", () => ShowPage("startmenu"));
+        AddQuickBtn("Windows-Suche", () => ShowPage("search"));
+        AddQuickBtn("Fenster & Effekte", () => ShowPage("windows"));
         AddQuickBtn("Mauszeiger", () => ShowPage("cursor"));
-        AddQuickBtn("Discord-Widget", () => { s.Widget("discord").Enabled = !s.Widget("discord").Enabled; Changed(); RefreshPage("home"); });
         AddQuickBtn(App.Current.EditMode ? "Anordnen beenden" : "Widgets anordnen", () => { App.Current.SetEditMode(!App.Current.EditMode); RefreshPage("home"); });
-        AddQuickBtn("Homescreens", () => ShowPage("presets"));
-        AddQuickBtn("Intro testen", () => { SaveNow(); App.Current.PlayBoot(null); });
+        AddQuickBtn("Vorlagen", () => ShowPage("presets"));
+        AddQuickBtn("Start-Intro testen", () => { SaveNow(); App.Current.PlayBoot(null); });
 
         p.Children.Add(Card(
             Row("Schnellstart", "Die wichtigsten Aktionen direkt mit einem Klick", null, "\uE945", heroBtns)));
@@ -419,7 +499,23 @@ public partial class SettingsWindow : Window
             $"{s.DockItems.Count} Apps im Dock · {s.DesktopApps.Count} Desktop-Apps · Spotify-Spulen {(s.MediaAllowSeek ? "an" : "aus")}",
             "Widgets anpassen", () => ShowPage("desktop")));
 
-        // 3) Taskleiste & Optik
+        // 3) Startmenü & Windows-Suche
+        string startMode = s.Launcher.WinKeyMode == "off" ? "Windows-Standard" : $"Aktiv ({s.Launcher.LayoutMode})";
+        string searchMode = s.Search.Enabled ? "Custom-Suche aktiv" : "Windows-Standard";
+        grid.Children.Add(OverviewTile(
+            "\uE71D", "Startmenü & Suche", $"{startMode} · {searchMode}",
+            $"Start-Symbol abfangen {(s.Launcher.InterceptStartButton ? "an" : "aus")} · Suchfeld-Overlay {(s.Search.Enabled ? "an" : "aus")}",
+            "Startmenü & Suche öffnen", () => ShowPage("search")));
+
+        // 4) Fenster & Effekte
+        string wobblyStatus = s.WobblyWindowsEnabled ? $"Wobbly ({s.WobblyStyle})" : "Wobbly aus";
+        string dragStatus = s.LinuxDragEnabled ? "Alt+Ziehen an" : "Alt+Ziehen aus";
+        grid.Children.Add(OverviewTile(
+            "\uE737", "Fenster & Effekte", wobblyStatus,
+            $"{dragStatus} · Titelleisten {(s.TitlebarEnabled ? "gefärbt" : "Standard")} · Animationen {(s.WindowSwipeExternalEnabled ? "alle Fenster" : (s.WindowSwipeOwnEnabled ? "FancyEngine" : "aus"))}",
+            "Fenster-Effekte anpassen", () => ShowPage("windows")));
+
+        // 5) Taskleiste & Design
         Theme.TryParse(s.Accent, out var accCol);
         var accentRow = new StackPanel
         {
@@ -431,14 +527,14 @@ public partial class SettingsWindow : Window
             }
         };
         grid.Children.Add(OverviewTile(
-            "", "Taskleiste & Optik", taskbarMode,
+            "", "Taskleiste & Design", taskbarMode,
             $"Schrift: {s.Font} · Akzent: {s.Accent}",
-            "Taskleiste & Aussehen", () => ShowPage("taskbar"), accentRow));
+            "Design & Farben", () => ShowPage("look"), accentRow));
 
-        // 4) Sound & PC-Beleuchtung
+        // 6) Lautstärke & PC-Beleuchtung
         grid.Children.Add(OverviewTile(
-            "", "Sound & PC-Beleuchtung", boostStatus,
-            $"PC-RGB: {rgbStatus} · Ausgabegerät: {VolumeEngine.OutputName()}",
+            "", "Audio & PC-Beleuchtung", boostStatus,
+            $"PC-RGB: {rgbStatus} · Ausgabe: {VolumeEngine.OutputName()}",
             "Lautstärke & Booster", () => ShowPage("volume")));
 
         p.Children.Add(grid);
@@ -456,103 +552,178 @@ public partial class SettingsWindow : Window
 
     FrameworkElement DesktopPage()
     {
-        var p = Page("Desktop", "Widgets liegen direkt auf deinem Desktop – immer hinter deinen Fenstern. Apps bleiben ganz normal im Vollbild.");
-
-        p.Children.Add(Card(
-            Row("Vorgefertigte Homescreens", "Komplette Designs (Widgets, Farbe, Schrift & Layout) mit einem Klick wechseln",
-                Btn("Homescreens öffnen", () => ShowPage("presets"), accent: true), ""),
-            Row("Taskleiste komplett ausblenden", "Blendet die Windows-Taskleiste dauerhaft komplett aus – fährt auch am unteren Rand nicht wieder auf",
-                Toggle(Config.Current.TaskbarCompletelyHidden, v => { Config.Current.TaskbarCompletelyHidden = v; RefreshPage("desktop"); }), "\uE711"),
-            Row("Taskleiste automatisch ausblenden", "Aus = die untere Leiste bleibt immer sichtbar · Ein = klappt auf dem Desktop animiert weg und fährt am unteren Rand wieder hoch",
-                Toggle(Config.Current.TaskbarHideOnDesktop, v => Config.Current.TaskbarHideOnDesktop = v), "\uE73F"),
-            Row("Fest im Windows-Desktop verankern (Standard)",
-                $"Ersetzt den Standard-Homescreen: verankert Video-, Web- & Szenen-Wallpaper sowie Widgets direkt im Windows-Desktop (Windows 10/11 & Multi-Monitor). Status: {DesktopLayer.EmbedStatusText}",
-                Toggle(Config.Current.EmbedInDesktop, v => { Config.Current.EmbedInDesktop = v; RefreshPage("desktop"); }), "")));
-
-        p.Children.Add(Card(
-            Row("Widgets anordnen", "Ziehen = verschieben · Ecke ziehen oder Mausrad = Größe ändern",
-                Buttons(Btn(App.Current.EditMode ? "Fertig" : "Anordnen", () => { App.Current.SetEditMode(!App.Current.EditMode); ShowPage("desktop"); }, accent: true),
-                        Btn("Positionen zurücksetzen", App.Current.ResetWidgetPositions)), "")));
-
+        var p = Page("Desktop & Widgets", "Verwalte deine Desktop-Widgets auf einen Blick. Aktive Widgets kannst du unten direkt konfigurieren oder im Anordnen-Modus frei platzieren.");
         var s = Config.Current;
+
+        p.Children.Add(Card(
+            Row("Widgets frei anordnen", "Ziehen = verschieben · Ecke ziehen oder Mausrad = Größe ändern",
+                Buttons(Btn(App.Current.EditMode ? "Fertig" : "Anordnen", () => { App.Current.SetEditMode(!App.Current.EditMode); ShowPage("desktop"); }, accent: true),
+                        Btn("Positionen zurücksetzen", App.Current.ResetWidgetPositions)), ""),
+            Row("Desktop-Vorlagen (Presets)", "Komplette Designs aus Widgets, Farbe, Schrift & Layout mit einem Klick wechseln",
+                Btn("Vorlagen öffnen", () => ShowPage("presets")), ""),
+            Row("Im Windows-Desktop verankern",
+                $"Verankert Wallpaper & Widgets direkt auf der Windows-Desktop-Ebene. Status: {DesktopLayer.EmbedStatusText}",
+                Toggle(s.EmbedInDesktop, v => { s.EmbedInDesktop = v; RefreshPage("desktop"); }), ""),
+            Row("Taskleiste & Ausblenden", "Transparenz, Acryl und automatisches Ausblenden findest du gebündelt unter „Taskleiste“",
+                Btn("Zur Taskleiste →", () => ShowPage("taskbar")), "")));
+
+        // ---- Kompakte Schnell-Übersicht aller 10 Widgets (sofort erkennbar, was an/aus ist) ----
+        p.Children.Add(Section("Widgets ein- & ausschalten"));
+        var quickGrid = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2, Margin = new Thickness(0, 6, 0, 8) };
         foreach (var (key, name, _) in App.WidgetTypes)
         {
             var c = s.Widget(key);
-            var (glyph, desc) = key switch
+            var glyph = WidgetGlyph(key);
+            var pill = new Border
             {
-                "label" => ("", "Kleiner Schriftzug oben links"),
-                "clock" => ("", "Wochentag, Uhrzeit und Datum"),
-                "calendar" => ("", "Monatsübersicht mit dem heutigen Tag"),
-                "visualizer" => ("", "Reagiert live auf den Sound deines PCs"),
-                "media" => ("", "Song, Cover, Künstler und Steuerung"),
-                "weather" => ("\uE753", "Aktuelles Wetter und die nächsten Tage"),
-                "system" => ("\uE7F4", "CPU, Arbeitsspeicher und Akku"),
-                "countdown" => ("\uE916", "Countdown bis zum Release \u2013 mit deinem Wallpaper"),
-                "discord" => ("\uE8F2", "Direkter Zugriff auf Discord-Calls, DMs & Server-Kanäle"),
-                _ => ("", "Deine Lieblings-Apps zum Starten"),
+                Margin = new Thickness(0, 0, 8, 8),
+                Padding = new Thickness(12, 9, 12, 9),
+                CornerRadius = new CornerRadius(11),
+                Background = new SolidColorBrush(Color.FromArgb(c.Enabled ? (byte)0x20 : (byte)0x0E, 255, 255, 255)),
+                BorderBrush = c.Enabled ? (Brush)Application.Current.Resources["AccentSoftBrush"] : new SolidColorBrush(Color.FromArgb(0x18, 255, 255, 255)),
+                BorderThickness = new Thickness(1)
             };
+            var row = new DockPanel();
+            var toggle = Toggle(c.Enabled, v => { c.Enabled = v; RefreshPage("desktop"); });
+            DockPanel.SetDock(toggle, Dock.Right);
+            row.Children.Add(toggle);
+            var ic = new TextBlock
+            {
+                Text = glyph, FontFamily = (FontFamily)FindResource("IconFont"), FontSize = 15,
+                Foreground = c.Enabled ? (Brush)Application.Current.Resources["AccentBrush"] : Subtle,
+                VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0)
+            };
+            DockPanel.SetDock(ic, Dock.Left);
+            row.Children.Add(ic);
+            row.Children.Add(new TextBlock
+            {
+                Text = name, FontSize = 13.5, FontWeight = c.Enabled ? FontWeights.SemiBold : FontWeights.Normal,
+                Foreground = c.Enabled ? Brushes.White : Subtle, VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+            pill.Child = row;
+            quickGrid.Children.Add(pill);
+        }
+        p.Children.Add(Card(quickGrid));
 
-            var rows = new List<UIElement>
+        // ---- Detail-Einstellungen: Aktive Widgets direkt sichtbar, inaktive optional aufklappbar ----
+        var activeWidgets = App.WidgetTypes.Where(w => s.Widget(w.Key).Enabled).ToList();
+        var inactiveWidgets = App.WidgetTypes.Where(w => !s.Widget(w.Key).Enabled).ToList();
+
+        if (activeWidgets.Count > 0)
+        {
+            p.Children.Add(Section($"Aktive Widgets konfigurieren ({activeWidgets.Count})"));
+            foreach (var (key, name, _) in activeWidgets)
+                p.Children.Add(BuildWidgetDetailCard(key, name));
+        }
+
+        if (inactiveWidgets.Count > 0)
+        {
+            p.Children.Add(Card(Row(
+                $"Deaktivierte Widgets ({inactiveWidgets.Count})",
+                _showInactiveWidgets ? "Alle deaktivierten Widgets werden unten angezeigt" : "Aufklappen, um deaktivierte Widgets vorzukonfigurieren",
+                Btn(_showInactiveWidgets ? "Ausblenden" : "Anzeigen", () => { _showInactiveWidgets = !_showInactiveWidgets; RefreshPage("desktop"); }))));
+            if (_showInactiveWidgets)
             {
-                Row(name, desc, Toggle(c.Enabled, v => { c.Enabled = v; }), glyph),
-                Row("Größe", null, SliderBox(0.5, 2.5, c.Scale, v => $"{v * 100:0} %", v => c.Scale = v)),
-                Row("Deckkraft", null, SliderBox(0.2, 1, c.Opacity, v => $"{v * 100:0} %", v => c.Opacity = v)),
-            };
-            switch (key)
-            {
-                case "label":
-                    rows.Add(Row("Text", null, Input(s.LabelText, v => s.LabelText = v)));
-                    break;
-                case "clock":
-                    rows.Add(Row("24-Stunden-Format", null, Toggle(s.Clock24h, v => s.Clock24h = v)));
-                    rows.Add(Row("Sekunden anzeigen", null, Toggle(s.ClockShowSeconds, v => s.ClockShowSeconds = v)));
-                    break;
-                case "visualizer":
-                    rows.Add(Row("Bewegen, wenn keine Musik läuft", "Ruhige, gleichmäßige Welle statt Stillstand", Toggle(s.VisualizerIdleMotion, v => s.VisualizerIdleMotion = v)));
-                    rows.Add(Row("Empfindlichkeit", "Leise Musik wird automatisch verstärkt – hier zusätzlich anpassen", SliderBox(0.3, 3, s.VisualizerSensitivity, v => $"{v:0.0}×", v => s.VisualizerSensitivity = v)));
-                    rows.Add(Row("Breite", null, SliderBox(150, 900, s.VisualizerWidth, v => $"{v:0} px", v => s.VisualizerWidth = v, snap: 10)));
-                    rows.Add(Row("Stil", "Fließend = weiche Wellen, ruhiger fürs Auge · Zacken = wie früher", Segmented(
-                        [("flow", "Fließend"), ("zigzag", "Zacken")], s.VisualizerStyle, v => s.VisualizerStyle = v, "desktop")));
-                    if (s.VisualizerStyle == "zigzag")
-                        rows.Add(Row("Detail", "Anzahl der Zacken", SliderBox(30, 240, s.VisualizerPoints, v => $"{v:0}", v => s.VisualizerPoints = (int)v, snap: 2)));
-                    break;
-                case "media":
-                    rows.Add(Row("Nur Spotify", "Aus = auch andere Player (Browser, YouTube, …)", Toggle(s.MediaSpotifyOnly, v => s.MediaSpotifyOnly = v)));
-                    rows.Add(Row("In Song-Leiste spulen", "Per Klicken oder Ziehen auf der Fortschrittsleiste direkt im Song vor- und zurückspulen", Toggle(s.MediaAllowSeek, v => s.MediaAllowSeek = v)));
-                    rows.Add(Row("Lautstärke-Leiste im Widget", "Zeigt einen direkten Lautstärkeregler (inkl. Stumm & Mausrad) direkt im Spotify-Widget", Toggle(s.MediaShowVolumeBar, v => s.MediaShowVolumeBar = v)));
-                    rows.Add(Row("Ausblenden, wenn nichts läuft", null, Toggle(s.MediaHideWhenIdle, v => s.MediaHideWhenIdle = v)));
-                    break;
-                case "countdown":
-                    rows.Add(Row("Titel", null, Input(s.CountdownTitle, v => s.CountdownTitle = v)));
-                    rows.Add(Row("Release", "Datum und Uhrzeit, z. B. 05.03.2027 18:00 (Uhrzeit optional)", CountdownDateInput()));
-                    rows.Add(Row("Wallpaper", string.IsNullOrEmpty(s.CountdownImage) ? "Noch kein Bild – Hintergrund in deiner Akzentfarbe" : System.IO.Path.GetFileName(s.CountdownImage),
-                        Buttons(Btn("Bild wählen …", PickCountdownImage, accent: true),
-                                Btn("Entfernen", () => { s.CountdownImage = null; Changed(); RefreshPage("desktop"); }))));
-                    break;
-                case "weather":
-                    rows.Add(Row("Ort", s.WeatherPlace.Length > 0 ? $"Gefunden: {s.WeatherPlace}" : "Stadt eingeben und suchen – Wetterdaten von Open-Meteo", WeatherSearch()));
-                    break;
-                case "discord":
-                    rows.Add(Row("Breite", null, SliderBox(320, 960, s.DiscordWidth, v => $"{v:0} px", v => s.DiscordWidth = v, snap: 10)));
-                    rows.Add(Row("Höhe", null, SliderBox(340, 960, s.DiscordHeight, v => $"{v:0} px", v => s.DiscordHeight = v, snap: 10)));
-                    rows.Add(Row("Kompakt-Modus", "Fokus auf Nachrichten & Calls – blendet überflüssige Seitenleisten aus", Toggle(s.DiscordCompactMode, v => s.DiscordCompactMode = v)));
-                    rows.Add(Row("Immer im Vordergrund", "Hält Discord über anderen Fenstern (praktisch bei Calls)", Toggle(s.DiscordAlwaysOnTop, v => s.DiscordAlwaysOnTop = v)));
-                    rows.Add(Row("Start-Kanal / URL", "Standard: https://discord.com/channels/@me (DMs)", Input(s.DiscordStartUrl, v => s.DiscordStartUrl = v.Trim(), 300)));
-                    rows.Add(DiscordQuickLinksEditor());
-                    break;
-                case "dock":
-                    rows.Add(Row("Start-Knopf anzeigen", "Öffnet das FancyEngine-Startmenü", Toggle(s.DockShowStart, v => s.DockShowStart = v)));
-                    rows.Add(Row("Apps im Dock", $"{s.DockItems.Count} Apps", Btn("Bearbeiten", () => ShowPage("dock"))));
-                    break;
+                foreach (var (key, name, _) in inactiveWidgets)
+                    p.Children.Add(BuildWidgetDetailCard(key, name));
             }
-            p.Children.Add(Card(rows.ToArray()));
         }
         return p;
     }
 
+    static string WidgetGlyph(string key) => key switch
+    {
+        "label" => "",
+        "clock" => "",
+        "calendar" => "",
+        "visualizer" => "",
+        "media" => "",
+        "weather" => "\uE753",
+        "system" => "\uE7F4",
+        "countdown" => "\uE916",
+        "discord" => "\uE8F2",
+        _ => "",
+    };
+
+    Border BuildWidgetDetailCard(string key, string name)
+    {
+        var s = Config.Current;
+        var c = s.Widget(key);
+        var glyph = WidgetGlyph(key);
+        var desc = key switch
+        {
+            "label" => "Eigener Textzug auf dem Desktop",
+            "clock" => "Wochentag, Uhrzeit und Datum",
+            "calendar" => "Monatsübersicht mit dem heutigen Tag",
+            "visualizer" => "Reagiert live auf den Sound deines PCs",
+            "media" => "Song, Cover, Künstler und Steuerung",
+            "weather" => "Aktuelles Wetter und Vorhersage",
+            "system" => "CPU, Arbeitsspeicher und Akku",
+            "countdown" => "Countdown bis zu einem Release-Datum",
+            "discord" => "Direkter Zugriff auf Discord-Calls, DMs & Kanäle",
+            _ => "Deine wichtigsten Apps als Dock",
+        };
+
+        var rows = new List<UIElement>
+        {
+            Row(name, desc, Toggle(c.Enabled, v => { c.Enabled = v; RefreshPage("desktop"); }), glyph),
+            Row("Größe", null, SliderBox(0.5, 2.5, c.Scale, v => $"{v * 100:0} %", v => c.Scale = v)),
+            Row("Deckkraft", null, SliderBox(0.2, 1, c.Opacity, v => $"{v * 100:0} %", v => c.Opacity = v)),
+        };
+        switch (key)
+        {
+            case "label":
+                rows.Add(Row("Text", null, Input(s.LabelText, v => s.LabelText = v)));
+                break;
+            case "clock":
+                rows.Add(Row("24-Stunden-Format", null, Toggle(s.Clock24h, v => s.Clock24h = v)));
+                rows.Add(Row("Sekunden anzeigen", null, Toggle(s.ClockShowSeconds, v => s.ClockShowSeconds = v)));
+                break;
+            case "visualizer":
+                rows.Add(Row("Bewegung im Leerlauf", "Sanfte Welle statt Stillstand, wenn keine Musik läuft", Toggle(s.VisualizerIdleMotion, v => s.VisualizerIdleMotion = v)));
+                rows.Add(Row("Empfindlichkeit", "Leise Musik wird automatisch verstärkt – hier zusätzlich anpassen", SliderBox(0.3, 3, s.VisualizerSensitivity, v => $"{v:0.0}×", v => s.VisualizerSensitivity = v)));
+                rows.Add(Row("Breite", null, SliderBox(150, 900, s.VisualizerWidth, v => $"{v:0} px", v => s.VisualizerWidth = v, snap: 10)));
+                rows.Add(Row("Stil", "Fließend = weiche Wellen · Balken/Zacken = klassischer Spektrum-Stil", Segmented(
+                    [("flow", "Fließend"), ("zigzag", "Zacken")], s.VisualizerStyle, v => s.VisualizerStyle = v, "desktop")));
+                if (s.VisualizerStyle == "zigzag")
+                    rows.Add(Row("Detailgrad", "Anzahl der Segmente", SliderBox(30, 240, s.VisualizerPoints, v => $"{v:0}", v => s.VisualizerPoints = (int)v, snap: 2)));
+                break;
+            case "media":
+                rows.Add(Row("Nur Spotify", "Aus = auch andere Player (Browser, YouTube, …)", Toggle(s.MediaSpotifyOnly, v => s.MediaSpotifyOnly = v)));
+                rows.Add(Row("In Song-Leiste spulen", "Per Klicken oder Ziehen auf der Fortschrittsleiste direkt im Song spulen", Toggle(s.MediaAllowSeek, v => s.MediaAllowSeek = v)));
+                rows.Add(Row("Lautstärke-Regler im Widget", "Zeigt eine direkte Lautstärke-Leiste (inkl. Stumm & Mausrad) im Musik-Widget", Toggle(s.MediaShowVolumeBar, v => s.MediaShowVolumeBar = v)));
+                rows.Add(Row("Ausblenden, wenn nichts läuft", null, Toggle(s.MediaHideWhenIdle, v => s.MediaHideWhenIdle = v)));
+                break;
+            case "countdown":
+                rows.Add(Row("Titel", null, Input(s.CountdownTitle, v => s.CountdownTitle = v)));
+                rows.Add(Row("Zieldatum", "Datum und Uhrzeit, z. B. 05.03.2027 18:00 (Uhrzeit optional)", CountdownDateInput()));
+                rows.Add(Row("Hintergrundbild", string.IsNullOrEmpty(s.CountdownImage) ? "Kein Bild – nutzt deine Akzentfarbe" : System.IO.Path.GetFileName(s.CountdownImage),
+                    Buttons(Btn("Bild wählen …", PickCountdownImage, accent: true),
+                            Btn("Entfernen", () => { s.CountdownImage = null; Changed(); RefreshPage("desktop"); }))));
+                break;
+            case "weather":
+                rows.Add(Row("Ort", s.WeatherPlace.Length > 0 ? $"Gefunden: {s.WeatherPlace}" : "Stadt eingeben und suchen (Open-Meteo)", WeatherSearch()));
+                break;
+            case "discord":
+                rows.Add(Row("Breite", null, SliderBox(320, 960, s.DiscordWidth, v => $"{v:0} px", v => s.DiscordWidth = v, snap: 10)));
+                rows.Add(Row("Höhe", null, SliderBox(340, 960, s.DiscordHeight, v => $"{v:0} px", v => s.DiscordHeight = v, snap: 10)));
+                rows.Add(Row("Kompakt-Modus", "Fokus auf Nachrichten & Calls – blendet Seitenleisten aus", Toggle(s.DiscordCompactMode, v => s.DiscordCompactMode = v)));
+                rows.Add(Row("Immer im Vordergrund", "Hält Discord über anderen Fenstern (praktisch bei Calls)", Toggle(s.DiscordAlwaysOnTop, v => s.DiscordAlwaysOnTop = v)));
+                rows.Add(Row("Start-Kanal / URL", "Standard: https://discord.com/channels/@me (DMs)", Input(s.DiscordStartUrl, v => s.DiscordStartUrl = v.Trim(), 300)));
+                rows.Add(DiscordQuickLinksEditor());
+                break;
+            case "dock":
+                rows.Add(Row("Start-Knopf anzeigen", "Öffnet das FancyEngine-Startmenü", Toggle(s.DockShowStart, v => s.DockShowStart = v)));
+                rows.Add(Row("Apps im Dock", $"{s.DockItems.Count} Apps", Btn("Bearbeiten", () => ShowPage("dock"))));
+                break;
+        }
+        return Card(rows.ToArray());
+    }
+
     FrameworkElement PresetsPage()
     {
-        var p = Page("Homescreens", "Wähle ein vorgefertigtes Design – Widgets, Positionen, Akzentfarbe, Schrift und Taskleiste werden sofort angepasst. Deine Apps, Wallpaper und PIN bleiben erhalten.");
+        var p = Page("Vorlagen & Presets", "Wechsle komplette Desktop-Designs (Widgets, Positionen, Akzentfarbe, Schrift & Taskleiste) mit einem Klick. Deine Apps, Wallpaper und PIN bleiben erhalten.");
         var s = Config.Current;
 
         var restoreBtn = Btn("Vorherigen Stand wiederherstellen", () =>
@@ -889,6 +1060,9 @@ public partial class SettingsWindow : Window
             Row("Windows-Taste abfangen", "Kombinationen wie Win+E, Win+D, Win+R oder Win+Shift+S bleiben immer erhalten",
                 Segmented([("off", "Aus"), ("both", "Beide"), ("left", "Links"), ("right", "Rechts")],
                     cfg.WinKeyMode, v => { cfg.WinKeyMode = v; s.WinKeyOpensLauncher = v != "off"; }, "startmenu"), ""),
+            Row("Windows-Symbol in der Taskleiste abfangen",
+                "Linksklick auf das Windows-Logo in der Taskleiste öffnet ebenfalls dein Custom-Startmenü (Rechtsklick für Win+X bleibt erhalten)",
+                Toggle(cfg.InterceptStartButton, v => cfg.InterceptStartButton = v), "\uE71D"),
             Row("Extra Menü-Taste aktivieren", "Öffnet das Custom-Startmenü zusätzlich per Menü-Taste (Apps) oder eigener Taste/Kombi",
                 Toggle(cfg.ExtraMenuKeyEnabled, v => { cfg.ExtraMenuKeyEnabled = v; RefreshPage("startmenu"); }), "\uE765"),
             Row("Schnellwahl Extra-Taste", $"Aktuell: {(cfg.ExtraMenuKeyEnabled ? cfg.ExtraMenuKeyLabel : "Aus")}", recBtn, null, extraPresets)));
@@ -1183,6 +1357,164 @@ public partial class SettingsWindow : Window
                     Changed();
                     RefreshPage("startmenu");
                 }), "")));
+
+        return p;
+    }
+
+    // =====================================================================
+    //  Anpassbare Windows-Suche (1:1 Windows-11-Such-Overlay mit eigenem Bild & Größe)
+    // =====================================================================
+    FrameworkElement SearchPage()
+    {
+        var s = Config.Current;
+        var cfg = s.Search;
+        var p = Page("Windows-Suche", "Ersetzt das Such-Overlay beim Klick ins Windows-Suchfeld der Taskleiste (und optional Win+S) – im vertrauten Windows-11-Aufbau mit eigenem Hintergrundbild, freier Größe und anpassbaren Details.");
+
+        // ---- Aktivierung & Schnellstart ----
+        p.Children.Add(Card(
+            Row("Custom Windows-Suche aktivieren",
+                "Öffnet beim Klick in das Windows-Suchfeld der Taskleiste diese anpassbare Such-Oberfläche statt der Standard-Suche",
+                Toggle(cfg.Enabled, v => { cfg.Enabled = v; RefreshPage("search"); }), "\uE721"),
+            Row("Auch über Win + S öffnen",
+                "Fängt zusätzlich die Tastenkombination Win+S für deine Custom-Suche ab",
+                Toggle(cfg.InterceptWinS, v => cfg.InterceptWinS = v), "\uE765"),
+            Row("Direkt live testen & anpassen",
+                "Öffnet das Such-Overlay direkt über der Taskleiste – Größe lässt sich auch an der oberen rechten Ecke ziehen",
+                Buttons(
+                    Btn("Live anpassen", () => { SaveNow(); App.Current.OpenSearchCustomizer(); }, accent: true),
+                    Btn("Normal öffnen", () => { SaveNow(); App.Current.ToggleSearch(); })), "\uE790")));
+
+        // ---- Größe & Position ----
+        p.Children.Add(Section("Größe & Position"));
+        bool hasCustomPos = (cfg.CustomOffsetX ?? 0) != 0 || (cfg.CustomOffsetY ?? 0) != 0;
+        var resetPosBtn = Btn("Position zurücksetzen", () =>
+        {
+            cfg.CustomOffsetX = null;
+            cfg.CustomOffsetY = null;
+            Changed();
+            RefreshPage("search");
+        });
+        resetPosBtn.IsEnabled = hasCustomPos;
+
+        p.Children.Add(Card(
+            Row("Ausrichtung", "Automatisch über dem Taskleisten-Suchfeld, mittig oder links über der Taskleiste",
+                Segmented([("auto", "Über Suchfeld"), ("center", "Mitte"), ("left", "Links")],
+                    (cfg.AlignMode ?? "auto").ToLowerInvariant(), v => cfg.AlignMode = v, "search"), "\uE8A9"),
+            Row("Breite", "Standard: 780 px (wie Windows 11)",
+                SliderBox(440, 1200, cfg.Width, v => $"{v:0} px", v => cfg.Width = Math.Round(v), snap: 10), "\uE740"),
+            Row("Höhe", "Standard: 680 px",
+                SliderBox(360, 920, cfg.Height, v => $"{v:0} px", v => cfg.Height = Math.Round(v), snap: 10)),
+            Row("Eckenradius", "Abrundung der Ecken (Standard: 12 px)",
+                SliderBox(0, 32, cfg.CornerRadius, v => $"{v:0} px", v => cfg.CornerRadius = Math.Round(v), snap: 2)),
+            Row("Frei verschiebbar", "Suchfenster an freien Stellen ziehen (Doppelklick setzt Position zurück)",
+                Toggle(cfg.AllowDragMove, v => cfg.AllowDragMove = v), "\uE7C2"),
+            Row("Eigene Position",
+                hasCustomPos ? $"Verschoben um X: {cfg.CustomOffsetX ?? 0:+0;-0;0} px · Y: {cfg.CustomOffsetY ?? 0:+0;-0;0} px" : "Standard-Position aktiv",
+                resetPosBtn)));
+
+        // ---- Hintergrundbild, Video & Optik ----
+        p.Children.Add(Section("Hintergrundbild & Optik"));
+        var bgColorInput = Input(cfg.BackgroundColor, v => { if (Theme.TryParse(v, out _)) cfg.BackgroundColor = v.Trim(); }, 130);
+        var currentMode = string.Equals(cfg.BackdropMode, "video", StringComparison.OrdinalIgnoreCase) ||
+                          string.Equals(cfg.BackdropMode, "media", StringComparison.OrdinalIgnoreCase)
+            ? "image"
+            : cfg.BackdropMode;
+        bool hasMedia = !string.IsNullOrWhiteSpace(cfg.BackgroundImage) && System.IO.File.Exists(cfg.BackgroundImage);
+        bool isVideo = hasMedia && WallpaperEngine.IsVideo(cfg.BackgroundImage!);
+
+        void UseSearchMedia(string? file)
+        {
+            cfg.BackgroundImage = file;
+            if (!string.IsNullOrWhiteSpace(file)) cfg.BackdropMode = "image";
+            Changed();
+            RefreshPage("search");
+        }
+
+        var lookRows = new List<UIElement>
+        {
+            Row("Hintergrund-Modus", "Standard-Dunkelglas (wie Windows 11), eigenes Bild/Video oder deckende Farbe",
+                Segmented([("acrylic", "Acryl"), ("glass", "Glas"), ("image", "Bild / Video"), ("solid", "Deckend")],
+                    currentMode, v => cfg.BackdropMode = v, "search"), "\uE790"),
+            Row("Hintergrundfarbe", "Hex-Farbe (Standard: #202024 wie Windows 11)", bgColorInput),
+            Row("Hintergrund-Deckkraft", "Wie stark die Hintergrundfarbe deckt",
+                SliderBox(0.10, 1.0, cfg.BackgroundOpacity, v => $"{v * 100:0} %", v => cfg.BackgroundOpacity = Math.Round(v, 2), snap: 0.02)),
+            Row("Äußerer Rahmen", "Feiner Rahmen um das Suchfenster", Toggle(cfg.OuterBorderVisible, v => cfg.OuterBorderVisible = v)),
+            Row("Akzent-Rahmen", "Rahmen in deiner FancyEngine-Akzentfarbe", Toggle(cfg.AccentBorder, v => cfg.AccentBorder = v)),
+            Row("Text-Schatten", "Verbessert die Lesbarkeit über hellen Hintergrundbildern", Toggle(cfg.TextShadowEnabled, v => cfg.TextShadowEnabled = v)),
+            Row("Hintergrundbild oder Video",
+                hasMedia ? $"Aktiv ({(isVideo ? "Video" : "Bild")}): {System.IO.Path.GetFileName(cfg.BackgroundImage)}" : "Füge ein eigenes Bild oder Video als Hintergrund ein",
+                Buttons(
+                    Btn("Bild / Video wählen …", () =>
+                    {
+                        var d = new OpenFileDialog
+                        {
+                            Filter = "Bilder & Videos|*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.mp4;*.m4v;*.wmv;*.mov;*.webm|Bilder|*.png;*.jpg;*.jpeg;*.webp;*.bmp|Videos|*.mp4;*.m4v;*.wmv;*.mov;*.webm|Alle Dateien|*.*"
+                        };
+                        if (d.ShowDialog(this) != true) return;
+                        try { UseSearchMedia(WallpaperEngine.Import(d.FileName)); }
+                        catch { UseSearchMedia(d.FileName); }
+                    }, accent: true),
+                    Btn("Entfernen", () =>
+                    {
+                        cfg.BackgroundImage = null;
+                        if (currentMode == "image") cfg.BackdropMode = "acrylic";
+                        Changed();
+                        RefreshPage("search");
+                    })), "\uEB9F")
+        };
+
+        if (currentMode == "image" || hasMedia)
+        {
+            var mediaLib = WallpaperEngine.Library()
+                .Where(f => WallpaperEngine.IsImage(f) || WallpaperEngine.IsVideo(f))
+                .ToArray();
+            if (mediaLib.Length > 0 || hasMedia)
+            {
+                var gallery = new WrapPanel { Margin = new Thickness(0, 6, 0, 8) };
+                if (hasMedia && !mediaLib.Any(f => string.Equals(f, cfg.BackgroundImage, StringComparison.OrdinalIgnoreCase)))
+                    gallery.Children.Add(MediaTile(cfg.BackgroundImage, System.IO.Path.GetFileNameWithoutExtension(cfg.BackgroundImage!), true, UseSearchMedia, allowDelete: false));
+                foreach (var f in mediaLib.Take(16))
+                    gallery.Children.Add(MediaTile(f, WallpaperEngine.GetDisplayName(f), string.Equals(f, cfg.BackgroundImage, StringComparison.OrdinalIgnoreCase), UseSearchMedia, allowDelete: false));
+                lookRows.Add(gallery);
+            }
+
+            lookRows.Add(Row("Bild-Sichtbarkeit", "Wie stark das Hintergrundbild sichtbar ist",
+                SliderBox(0.10, 1.0, cfg.BackgroundImageOpacity, v => $"{v * 100:0} %", v => cfg.BackgroundImageOpacity = Math.Round(v, 2), snap: 0.02)));
+            lookRows.Add(Row("Abdunklung (Lesbarkeit)", "Dunkler Schleier über dem Bild, damit Einträge immer gut lesbar bleiben",
+                SliderBox(0.0, 0.85, cfg.BackgroundScrimOpacity, v => $"{v * 100:0} %", v => cfg.BackgroundScrimOpacity = Math.Round(v, 2), snap: 0.02)));
+            lookRows.Add(Row("Ausschnitt-Zoom", "Bild vergrößern, um den passenden Ausschnitt zu wählen",
+                SliderBox(1.0, 2.5, cfg.BackgroundMediaScale <= 0 ? 1.0 : cfg.BackgroundMediaScale, v => $"{v * 100:0} %", v => cfg.BackgroundMediaScale = Math.Round(v, 2), snap: 0.05)));
+            lookRows.Add(Row("Horizontal verschieben (X)", null,
+                SliderBox(-1.0, 1.0, cfg.BackgroundMediaOffsetX, v => $"{v * 100:+0;-0;0} %", v => cfg.BackgroundMediaOffsetX = Math.Round(v, 2), snap: 0.05)));
+            lookRows.Add(Row("Vertikal verschieben (Y)", null,
+                SliderBox(-1.0, 1.0, cfg.BackgroundMediaOffsetY, v => $"{v * 100:+0;-0;0} %", v => cfg.BackgroundMediaOffsetY = Math.Round(v, 2), snap: 0.05)));
+        }
+        p.Children.Add(Card(lookRows.ToArray()));
+
+        // ---- Verhalten & Inhalte ----
+        p.Children.Add(Section("Inhalt & Verhalten"));
+        p.Children.Add(Card(
+            Row("Websuchmaschine", "Wird für Websuchen aus dem Suchfeld verwendet",
+                Segmented([("bing", "Bing"), ("google", "Google"), ("duckduckgo", "DuckDuckGo")],
+                    (cfg.SearchEngine ?? "bing").ToLowerInvariant(), v => cfg.SearchEngine = v, "search"), "\uE774"),
+            Row("Zeitangaben anzeigen", "Zeigt rechts „Heute“, „1 Tag zuvor“ usw. bei aktuellen Suchen",
+                Toggle(cfg.ShowRecentTimestamps, v => cfg.ShowRecentTimestamps = v)),
+            Row("Websuche-Vorschlag anzeigen", "Bietet beim Tippen direkt eine Websuche an",
+                Toggle(cfg.ShowWebSuggestions, v => cfg.ShowWebSuggestions = v)),
+            Row("Live-Rechner", "Berechnet Rechenaufgaben (z. B. 128*4) direkt in der Suche",
+                Toggle(cfg.EnableCalculator, v => cfg.EnableCalculator = v)),
+            Row("Maximale Einträge in „Aktuelle Suchen“", null,
+                SliderBox(6, 24, cfg.MaxRecentItems, v => $"{v:0}", v => cfg.MaxRecentItems = (int)Math.Round(v), snap: 1)),
+            Row("Bei Klick außerhalb schließen", null,
+                Toggle(cfg.CloseOnOutsideClick, v => cfg.CloseOnOutsideClick = v))));
+
+        // ---- Wartung ----
+        p.Children.Add(Section("Wartung"));
+        p.Children.Add(Card(
+            Row("Aktuelle Suchen leeren", $"Aktuell {cfg.RecentItems.Count} Einträge gespeichert",
+                Btn("Verlauf leeren", () => { cfg.RecentItems.Clear(); Changed(); RefreshPage("search"); })),
+            Row("Such-Einstellungen zurücksetzen", "Stellt Standardgröße, -optik und -verhalten wieder her",
+                Btn("Zurücksetzen", () => { s.Search = new SearchSettings(); Changed(); RefreshPage("search"); }), "")));
 
         return p;
     }
@@ -2337,7 +2669,7 @@ public partial class SettingsWindow : Window
         p.Children.Add(Card(
             Row("1-Klick-Übertragung aus Wallpaper Engine", detectSummary, null, "\uE896", heroExtra)));
 
-        // ---- Workshop-Links, IDs & URLs direkt reinballern ----
+        // ---- Workshop-Links, IDs & URLs direkt einfügen ----
         var linkInput = new TextBox
         {
             AcceptsReturn = true,
@@ -2350,7 +2682,7 @@ public partial class SettingsWindow : Window
         };
         var linkHint = new TextBlock
         {
-            Text = "Steam-Workshop-Links, IDs, YouTube-Links oder Bild-/Video-URLs einfach hier reinballern (auch mehrere auf einmal) …",
+            Text = "Steam-Workshop-Links, IDs, YouTube-Links oder Bild-/Video-URLs einfügen (eine oder mehrere Zeilen) …",
             Foreground = Subtle,
             FontSize = 12.5,
             IsHitTestVisible = false,
@@ -3103,7 +3435,7 @@ public partial class SettingsWindow : Window
 
     FrameworkElement LookPage()
     {
-        var p = Page("Aussehen", "Farbe und Schrift für Widgets, Dock, Start-Animation und Sperrbildschirm.");
+        var p = Page("Design & Farben", "Akzentfarbe, App-Hintergrund, Schriftart und Name für FancyEngine. Fenster-Effekte wie Wobbly Windows & Titelleisten findest du unter „Fenster & Effekte“.");
         var s = Config.Current;
 
         var hex = Input(s.Accent, v =>
@@ -3249,94 +3581,6 @@ public partial class SettingsWindow : Window
             Row("Hintergrund-Helligkeit", "Wie stark das Bild hinter der App-Oberfläche durchscheint",
                 SliderBox(0.10, 0.75, s.AppBackdropOpacity, v => $"{v * 100:0} %", v => { s.AppBackdropOpacity = v; ApplyAppBackdrop(); }))));
 
-        var barColor = Input(s.TitlebarColor, v => { if (Theme.TryParse(v, out _)) s.TitlebarColor = v.Trim(); }, 140);
-        string[] barSwatches = ["#17171D", "#000000", "#1E1633", "#111C24", "#38C6F4", "#0A84FF", "#7C5CFF", "#BF5AF2", "#FF375F", "#FF7A45", "#30D158"];
-        var barSwatchPanel = new WrapPanel { Margin = new Thickness(0, 4, 0, 10) };
-        foreach (var bc in barSwatches)
-        {
-            Theme.TryParse(bc, out var bcol);
-            bool bsel = string.Equals(bc, s.TitlebarColor, StringComparison.OrdinalIgnoreCase);
-            var dot = new Grid { Width = 34, Height = 34, Margin = new Thickness(0, 0, 8, 8), Cursor = Cursors.Hand, ToolTip = bc };
-            dot.Children.Add(new Ellipse { Stroke = bsel ? Brushes.White : new SolidColorBrush(Color.FromArgb(0x33, 255, 255, 255)), StrokeThickness = bsel ? 2 : 1 });
-            dot.Children.Add(new Ellipse { Margin = new Thickness(4), Fill = new SolidColorBrush(bcol) });
-            var capturedBc = bc;
-            dot.MouseLeftButtonUp += (_, _) => { s.TitlebarColor = capturedBc; Changed(); RefreshPage("look"); };
-            barSwatchPanel.Children.Add(dot);
-        }
-        p.Children.Add(Card(
-            Row("Titelleisten & Tab-Leisten einfärben",
-                "Färbt die obere Leiste aller Programmfenster sowie Browser- und Explorer-Tab-Leisten in deiner Wunschfarbe ein",
-                Toggle(s.TitlebarEnabled, v => s.TitlebarEnabled = v), ""),
-            barSwatchPanel,
-            Row("Eigene Leistenfarbe", "Hex-Wert, z. B. #7C5CFF, #38C6F4 oder #17171D",
-                Buttons(barColor, Btn("Akzentfarbe", () => { s.TitlebarColor = s.Accent; Changed(); RefreshPage("look"); }))),
-            Row("Auch Tab-Leisten färben (Chrome, Edge, Explorer …)",
-                "Übernimmt die Farbe zusätzlich in den Windows-Titelleisten-Akzent, damit Browser- und Explorer-Tabs oben mitgefärbt werden (wird beim Beenden zurückgesetzt)",
-                Toggle(s.TitlebarSyncWindowsAccent, v => s.TitlebarSyncWindowsAccent = v)),
-            Row("Akzent-Rand am aktiven Fenster", "Dünner Rand in deiner Akzentfarbe – inaktive Fenster werden gedimmt", Toggle(s.TitlebarAccentBorder, v => s.TitlebarAccentBorder = v))));
-
-        // ---- Fenster-Intro-Swipe (Einblend-Animation) ----
-        p.Children.Add(Section("Fenster-Intro-Swipe (Einblend-Animation)"));
-        p.Children.Add(Card(
-            Row("FancyEngine Intro-Swipe",
-                "Slidet FancyEngine-Fenster (Einstellungen, Update-Hinweise) beim Öffnen und Wiederherstellen elegant ins Bild",
-                Toggle(s.WindowSwipeOwnEnabled, v => s.WindowSwipeOwnEnabled = v), "\uE73E"),
-            Row("Auch für alle anderen Fenster aktivieren",
-                "Animiert zusätzlich alle Windows-Programme (Explorer, Browser, Discord, Spiele usw.) beim Öffnen und Wiederherstellen",
-                Toggle(s.WindowSwipeExternalEnabled, v => s.WindowSwipeExternalEnabled = v), "\uE737"),
-            Row("Auch Vollbild- & maximierte Fenster",
-                "Maximierte Fenster und rahmenlose Vollbild-Apps ebenfalls mit einbeziehen",
-                Toggle(s.WindowSwipeIncludeFullscreen, v => s.WindowSwipeIncludeFullscreen = v), "\uE740"),
-            Row("Auch Bild-in-Bild-Fenster (PiP)",
-                "Schwebende Mini-Player und Bild-in-Bild-Fenster (z. B. Browser-PiP) ebenfalls animieren",
-                Toggle(s.WindowSwipeIncludePip, v => s.WindowSwipeIncludePip = v), "\uE8A7"),
-            Row("Richtung", "Aus welcher Bildschirmseite die Fenster einswipen",
-                Segmented([("left", "Links"), ("right", "Rechts"), ("top", "Oben"), ("bottom", "Unten"), ("random", "Zufall")],
-                    (s.WindowSwipeDirection ?? "left").ToLowerInvariant(), v => s.WindowSwipeDirection = v, "look"), "\uE72A"),
-            Row("Geschwindigkeit", "Dauer der Swipe-Animation (120 ms = blitzschnell · 1500 ms = langsam & filmisch)",
-                SliderBox(120, 1500, s.WindowSwipeDurationMs, v => $"{v:0} ms", v => s.WindowSwipeDurationMs = Math.Round(v), snap: 20), "\uEC4A"),
-            Row("Swipe-Weite", "Wie weit das Fenster vor dem Einswipen versetzt startet (% des Bildschirms)",
-                SliderBox(10, 100, s.WindowSwipeDistancePercent, v => $"{v:0} %", v => s.WindowSwipeDistancePercent = Math.Round(v), snap: 5), "\uE76F"),
-            Row("Animations-Stil", "Bewegungskurve beim Einblenden",
-                Segmented([("smooth", "Sanft"), ("snappy", "Knackig"), ("bounce", "Federnd"), ("linear", "Linear")],
-                    (s.WindowSwipeEasing ?? "smooth").ToLowerInvariant(), v => s.WindowSwipeEasing = v, "look"), "\uE945"),
-            Row("Sanft einblenden (Fade)", "FancyEngine-Fenster zusätzlich weich von 0 % auf 100 % Deckkraft einblenden",
-                Toggle(s.WindowSwipeFade, v => s.WindowSwipeFade = v), "\uE706"),
-            Row("Vorschau", "Testet die aktuellen Swipe-Einstellungen sofort an diesem Fenster",
-                Btn("Jetzt testen", () => { SaveNow(); PlaySlideIn(centerOnWorkArea: false); }, accent: true), "\uE768")));
-
-        // ---- Linux Wobbly / Smooth Jelly Windows (Compiz / KDE Plasma / Hyprland) ----
-        p.Children.Add(Section("Linux Wobbly & Smooth-Fenster (KDE / Compiz / Hyprland)"));
-        p.Children.Add(Card(
-            Row("Linux Wobbly / Smooth-Effekt beim Fenster-Bewegen",
-                "Zieht jedes Windows-Fenster beim Verschieben (Titelleiste oder Alt+Ziehen) GPU-beschleunigt mit weicher Feder-Physik mit – 0 % CPU im Leerlauf",
-                Toggle(s.WobblyWindowsEnabled, v => s.WobblyWindowsEnabled = v), "\uE790"),
-            Row("Bewegungs-Stil",
-                "Wobbly = klassischer KDE/Compiz-Gummi-Effekt · Smooth = sanftes Hyprland-Mitziehen mit Trägheit · Jelly = extra weich",
-                Segmented([("wobbly", "Wobbly (KDE)"), ("smooth", "Smooth (Hyprland)"), ("jelly", "Extra-Weich (Jelly)")],
-                    (s.WobblyStyle ?? "wobbly").ToLowerInvariant(), v => s.WobblyStyle = v, "look"), "\uEC4A"),
-            Row("Effekt-Stärke", "Wie stark Fenster nachfedern und weich mitziehen",
-                SliderBox(0.3, 2.0, s.WobblyStrength <= 0 ? 1.0 : s.WobblyStrength, v => $"{v * 100:0} %", v => s.WobblyStrength = Math.Round(v, 2), snap: 0.1), "\uE945")));
-
-        // ---- Linux-Fensterziehen (Alt+Ziehen wie KDE / GNOME / Hyprland) ----
-        p.Children.Add(Section("Linux-Fensterziehen (KDE / GNOME / Hyprland)"));
-        p.Children.Add(Card(
-            Row("Linux-Fensterziehen aktivieren",
-                "Greife jedes beliebige Fenster an einer beliebigen Stelle (Taste halten + Linksklick ziehen) zum Verschieben – inkl. automatischem Ent-Maximieren",
-                Toggle(s.LinuxDragEnabled, v => s.LinuxDragEnabled = v), "\uE7C2"),
-            Row("Halte-Taste", "Welche Taste du beim Ziehen gedrückt hältst (Alt = klassisch Linux KDE/Xfce · Strg+Alt = gut für Spiele/Blender · Win = GNOME/Hyprland)",
-                Segmented([("alt", "Alt"), ("ctrl-alt", "Strg + Alt"), ("win", "Win (Super)")],
-                    (s.LinuxDragModifier ?? "alt").ToLowerInvariant(), v => s.LinuxDragModifier = v, "look"), "\uE765"),
-            Row("Größe ändern mit Rechtsklick",
-                "Halte-Taste + Rechtsklick irgendwo im Fenster ziehen ändert sofort die Fenstergröße an der nächsten Ecke/Kante",
-                Toggle(s.LinuxDragRightResize, v => s.LinuxDragRightResize = v), "\uE740"),
-            Row("KDE-Transparenz beim Ziehen",
-                "Macht das Fenster beim Verschieben sanft durchsichtig (100 % = aus)",
-                SliderBox(0.55, 1.0, s.LinuxDragOpacity <= 0 ? 0.85 : s.LinuxDragOpacity, v => v >= 0.99 ? "Aus" : $"{v * 100:0} %", v => s.LinuxDragOpacity = Math.Round(v, 2), snap: 0.05), "\uE706"),
-            Row("Vollbild-Spiele schützen",
-                "Ignoriert rahmenlose Vollbild-Spiele und Vollbild-Videos, damit Alt-Kombis im Spiel nicht stören",
-                Toggle(s.LinuxDragIgnoreFullscreen, v => s.LinuxDragIgnoreFullscreen = v), "\uE7FC")));
-
         var fonts = new WrapPanel { Margin = new Thickness(0, 4, 0, 12) };
         var installed = new HashSet<string>(Fonts.SystemFontFamilies.Select(f => f.Source), StringComparer.OrdinalIgnoreCase);
         foreach (var f in FontChoices.Where(installed.Contains))
@@ -3361,10 +3605,112 @@ public partial class SettingsWindow : Window
             tile.MouseLeftButtonUp += (_, _) => { s.Font = f; Changed(); ShowPage("look"); };
             fonts.Children.Add(tile);
         }
-        p.Children.Add(Card(Row("Schrift", "Für Uhr, Datum, Kalender und Start-Animation", null, ""), fonts));
+        p.Children.Add(Card(Row("Schriftart", "Für Uhr, Datum, Kalender und Start-Intro", null, ""), fonts));
 
-        p.Children.Add(Card(Row("Name", "Erscheint in der Start-Animation und auf dem Sperrbildschirm",
-            Input(s.Title, v => s.Title = v.Trim().Length > 0 ? v.Trim() : "FancyEngine"), "")));
+        p.Children.Add(Card(
+            Row("Anzeigename", "Erscheint im Start-Intro und auf dem Sperrbildschirm",
+                Input(s.Title, v => s.Title = v.Trim().Length > 0 ? v.Trim() : "FancyEngine"), ""),
+            Row("Fenster-Effekte & Titelleisten", "Titelleisten-Farben, Wobbly Windows, Alt+Ziehen und Fenster-Animationen",
+                Btn("Zu Fenster & Effekte →", () => ShowPage("windows")), "\uE737")));
+        return p;
+    }
+
+    // =====================================================================
+    //  Fenster & Effekte (Titelleisten, Wobbly Windows, Alt+Ziehen, Einblendanimation)
+    // =====================================================================
+    FrameworkElement WindowsPage()
+    {
+        var p = Page("Fenster & Effekte", "Steuere das Aussehen, die Physik und das Verhalten aller Windows-Fenster übersichtlich an einem Ort.");
+        var s = Config.Current;
+
+        // ---- 1) Wobbly Windows (Fenster-Physik) ----
+        p.Children.Add(Section("Wobbly Windows (Fenster-Physik)"));
+        p.Children.Add(Card(
+            Row("Wobbly Windows aktivieren",
+                "Verleiht Fenstern beim Verschieben elastische Feder-Physik (Größenänderung an Rändern bleibt jederzeit unangetastet)",
+                Toggle(s.WobblyWindowsEnabled, v => s.WobblyWindowsEnabled = v), "\uE790"),
+            Row("Physik-Stil",
+                "Wobbly = klassischer elastischer Effekt · Sanft = geschmeidiges Nachgleiten · Extra-Weich = starkes Jelly-Federn",
+                Segmented([("wobbly", "Wobbly"), ("smooth", "Sanft (Smooth)"), ("jelly", "Extra-Weich (Jelly)")],
+                    (s.WobblyStyle ?? "wobbly").ToLowerInvariant(), v => s.WobblyStyle = v, "windows"), "\uEC4A"),
+            Row("Effekt-Stärke", "Wie stark Fenster beim Verschieben nachfedern",
+                SliderBox(0.3, 2.0, s.WobblyStrength <= 0 ? 1.0 : s.WobblyStrength, v => $"{v * 100:0} %", v => s.WobblyStrength = Math.Round(v, 2), snap: 0.1), "\uE945")));
+
+        // ---- 2) Fenster überall greifen (Alt + Ziehen) ----
+        p.Children.Add(Section("Fenster überall greifen (Alt + Ziehen)"));
+        p.Children.Add(Card(
+            Row("Fenster überall greifen aktivieren",
+                "Halte-Taste + Linksklick überall im Fenster = verschieben (inkl. automatischem Ent-Maximieren)",
+                Toggle(s.LinuxDragEnabled, v => s.LinuxDragEnabled = v), "\uE7C2"),
+            Row("Halte-Taste", "Welche Taste beim Ziehen gedrückt gehalten wird (Strg+Alt kollidiert nicht mit Spielen/Blender)",
+                Segmented([("alt", "Alt"), ("ctrl-alt", "Strg + Alt"), ("win", "Win")],
+                    (s.LinuxDragModifier ?? "alt").ToLowerInvariant(), v => s.LinuxDragModifier = v, "windows"), "\uE765"),
+            Row("Größe ändern per Rechtsklick",
+                "Halte-Taste + Rechtsklick ziehen ändert sofort die Fenstergröße an der nächsten Kante oder Ecke",
+                Toggle(s.LinuxDragRightResize, v => s.LinuxDragRightResize = v), "\uE740"),
+            Row("Transparenz beim Ziehen",
+                "Macht Fenster während des Ziehens leicht durchsichtig (100 % = aus)",
+                SliderBox(0.55, 1.0, s.LinuxDragOpacity <= 0 ? 0.85 : s.LinuxDragOpacity, v => v >= 0.99 ? "Aus" : $"{v * 100:0} %", v => s.LinuxDragOpacity = Math.Round(v, 2), snap: 0.05), "\uE706"),
+            Row("Vollbild-Spiele schützen",
+                "Ignoriert rahmenlose Vollbild-Spiele und Vollbild-Videos",
+                Toggle(s.LinuxDragIgnoreFullscreen, v => s.LinuxDragIgnoreFullscreen = v), "\uE7FC")));
+
+        // ---- 3) Titelleisten & Tab-Leisten ----
+        p.Children.Add(Section("Titelleisten & Tab-Leisten"));
+        var barColor = Input(s.TitlebarColor, v => { if (Theme.TryParse(v, out _)) s.TitlebarColor = v.Trim(); }, 140);
+        string[] barSwatches = ["#17171D", "#000000", "#1E1633", "#111C24", "#38C6F4", "#0A84FF", "#7C5CFF", "#BF5AF2", "#FF375F", "#FF7A45", "#30D158"];
+        var barSwatchPanel = new WrapPanel { Margin = new Thickness(0, 4, 0, 10) };
+        foreach (var bc in barSwatches)
+        {
+            Theme.TryParse(bc, out var bcol);
+            bool bsel = string.Equals(bc, s.TitlebarColor, StringComparison.OrdinalIgnoreCase);
+            var dot = new Grid { Width = 34, Height = 34, Margin = new Thickness(0, 0, 8, 8), Cursor = Cursors.Hand, ToolTip = bc };
+            dot.Children.Add(new Ellipse { Stroke = bsel ? Brushes.White : new SolidColorBrush(Color.FromArgb(0x33, 255, 255, 255)), StrokeThickness = bsel ? 2 : 1 });
+            dot.Children.Add(new Ellipse { Margin = new Thickness(4), Fill = new SolidColorBrush(bcol) });
+            var capturedBc = bc;
+            dot.MouseLeftButtonUp += (_, _) => { s.TitlebarColor = capturedBc; Changed(); RefreshPage("windows"); };
+            barSwatchPanel.Children.Add(dot);
+        }
+        p.Children.Add(Card(
+            Row("Titelleisten einfärben",
+                "Färbt die obere Leiste aller Programmfenster sowie Browser- und Explorer-Tab-Leisten ein",
+                Toggle(s.TitlebarEnabled, v => s.TitlebarEnabled = v), ""),
+            barSwatchPanel,
+            Row("Titelleisten-Farbe", "Hex-Wert, z. B. #7C5CFF, #38C6F4 oder #17171D",
+                Buttons(barColor, Btn("Akzentfarbe", () => { s.TitlebarColor = s.Accent; Changed(); RefreshPage("windows"); }))),
+            Row("Auch Browser- & Explorer-Tab-Leisten färben",
+                "Synchronisiert die Farbe mit dem Windows-Titelleisten-Akzent (wird beim Beenden zurückgesetzt)",
+                Toggle(s.TitlebarSyncWindowsAccent, v => s.TitlebarSyncWindowsAccent = v)),
+            Row("Akzent-Rahmen am aktiven Fenster", "Feiner Rahmen in deiner Akzentfarbe um das gerade aktive Fenster", Toggle(s.TitlebarAccentBorder, v => s.TitlebarAccentBorder = v))));
+
+        // ---- 4) Fenster-Einblendanimation ----
+        p.Children.Add(Section("Fenster-Einblendanimation"));
+        p.Children.Add(Card(
+            Row("Für FancyEngine-Fenster",
+                "Animiert FancyEngine-Fenster (Einstellungen, Hinweise) beim Öffnen und Wiederherstellen",
+                Toggle(s.WindowSwipeOwnEnabled, v => s.WindowSwipeOwnEnabled = v), "\uE73E"),
+            Row("Für alle Windows-Programme",
+                "Animiert zusätzlich externe Fenster (Explorer, Browser, Discord usw.) beim Öffnen und Wiederherstellen",
+                Toggle(s.WindowSwipeExternalEnabled, v => s.WindowSwipeExternalEnabled = v), "\uE737"),
+            Row("Maximierte & Vollbild-Fenster einbeziehen", null,
+                Toggle(s.WindowSwipeIncludeFullscreen, v => s.WindowSwipeIncludeFullscreen = v), "\uE740"),
+            Row("Bild-in-Bild-Fenster (PiP) einbeziehen", null,
+                Toggle(s.WindowSwipeIncludePip, v => s.WindowSwipeIncludePip = v), "\uE8A7"),
+            Row("Einblend-Richtung", "Aus welcher Seite Fenster hereingleiten",
+                Segmented([("left", "Links"), ("right", "Rechts"), ("top", "Oben"), ("bottom", "Unten"), ("random", "Zufall")],
+                    (s.WindowSwipeDirection ?? "left").ToLowerInvariant(), v => s.WindowSwipeDirection = v, "windows"), "\uE72A"),
+            Row("Animationsdauer", "120 ms = sehr schnell · 1500 ms = langsam",
+                SliderBox(120, 1500, s.WindowSwipeDurationMs, v => $"{v:0} ms", v => s.WindowSwipeDurationMs = Math.Round(v), snap: 20), "\uEC4A"),
+            Row("Bewegungsweite", "Startversatz in Prozent der Bildschirmgröße",
+                SliderBox(10, 100, s.WindowSwipeDistancePercent, v => $"{v:0} %", v => s.WindowSwipeDistancePercent = Math.Round(v), snap: 5), "\uE76F"),
+            Row("Bewegungskurve", "Verlauf der Animation",
+                Segmented([("smooth", "Sanft"), ("snappy", "Knackig"), ("bounce", "Federnd"), ("linear", "Linear")],
+                    (s.WindowSwipeEasing ?? "smooth").ToLowerInvariant(), v => s.WindowSwipeEasing = v, "windows"), "\uE945"),
+            Row("Sanft einblenden (Fade)", "Zusätzliches Einblenden der Deckkraft bei FancyEngine-Fenstern",
+                Toggle(s.WindowSwipeFade, v => s.WindowSwipeFade = v), "\uE706"),
+            Row("Vorschau", "Testet die aktuellen Animations-Einstellungen sofort an diesem Fenster",
+                Btn("Jetzt testen", () => { SaveNow(); PlaySlideIn(centerOnWorkArea: false); }, accent: true), "\uE768")));
+
         return p;
     }
 
@@ -3725,25 +4071,25 @@ public partial class SettingsWindow : Window
 
     FrameworkElement BootPage()
     {
-        var p = Page("Start-Animation", "Wird beim Start von FancyEngine gezeigt. Eine Taste oder ein Klick überspringt sie.");
+        var p = Page("Start-Intro", "Wird beim Start von FancyEngine angezeigt. Ein Klick oder Tastendruck überspringt das Intro sofort.");
         var s = Config.Current;
         var video = Input(s.BootVideoPath ?? "", v => s.BootVideoPath = string.IsNullOrWhiteSpace(v) ? null : v.Trim(), 220);
         p.Children.Add(Card(
-            Row("Start-Animation abspielen", null, Toggle(s.BootAnimation, v => s.BootAnimation = v), ""),
-            Row("Stil", "Standard = 1:1 dein Intro (Video oder Welle) mit Balken-Wipe rein & raus · Streifen-Logo = kompaktes Logo-Banner",
-                Segmented([("classic", "Standard + Balken-Wipe"), ("stripe", "Streifen-Logo")],
+            Row("Start-Intro abspielen", null, Toggle(s.BootAnimation, v => s.BootAnimation = v), ""),
+            Row("Stil", "Standard = Video oder Welle mit Übergangs-Balken · Logo-Banner = kompaktes Streifen-Intro",
+                Segmented([("classic", "Standard + Übergang"), ("stripe", "Logo-Banner")],
                     s.BootStyle == "stripe" ? "stripe" : "classic", v => s.BootStyle = v, "boot"), "\uE790"),
-            Row("Intro-Swipe / Balken-Wipe", "Wischt das Intro beim Start und Ende mit dem leuchtenden Akzent-Streifen rein und raus",
+            Row("Übergangs-Balken (Wipe)", "Blendet das Intro beim Start und Ende mit einem Akzent-Übergang ein und aus",
                 Toggle(s.BootWipeEnabled, v => s.BootWipeEnabled = v), "\uE73E"),
-            Row("Swipe-Richtung (Start-Intro)", "Aus welcher Richtung der Intro-Balken bzw. das Streifen-Banner wischt",
+            Row("Übergangs-Richtung", "Aus welcher Richtung der Übergang läuft",
                 Segmented([("left", "Links"), ("right", "Rechts"), ("top", "Oben"), ("bottom", "Unten")],
                     (s.BootWipeDirection ?? "left").ToLowerInvariant(), v => s.BootWipeDirection = v, "boot"), "\uE72A"),
-            Row("Balken-Geschwindigkeit", "Wie schnell der leuchtende Balken rein- und rausfährt (0,2 s = sehr schnell · 2,0 s = langsam)",
+            Row("Übergangs-Dauer", "Wie schnell der Übergang läuft (0,2 s = sehr schnell · 2,0 s = langsam)",
                 Buttons(
                     SliderBox(0.2, 2.0, s.BootWipeSeconds, v => $"{v:0.00} s", v => s.BootWipeSeconds = Math.Round(v, 2), snap: 0.05),
                     Btn("Testen", () => { SaveNow(); App.Current.PlayBoot(null); }, accent: true)), "\uEC4A"),
-            Row("Fenster-Intro-Swipe (alle Fenster)", "Swipe-Animation für FancyEngine- & alle anderen Windows-Fenster einstellen",
-                Btn("Zu Aussehen →", () => ShowPage("look")), "\uE737"),
+            Row("Fenster-Einblendanimation", "Einblend-Animationen für alle Windows-Fenster findest du unter „Fenster & Effekte“",
+                Btn("Zu Fenster & Effekte →", () => ShowPage("windows")), "\uE737"),
             Row("Maximale Dauer", "Danach wird das Intro ausgeblendet (für Wellen-Intro & eigene Videos)",
                 SliderBox(1, 30, s.BootMaxSeconds, v => $"{v:0} s", v => s.BootMaxSeconds = v, snap: 1), ""),
             Row("Name", "Großer Schriftzug in der Animation", Input(s.Title, v => s.Title = v.Trim().Length > 0 ? v.Trim() : "FancyEngine"), ""),
@@ -3826,7 +4172,7 @@ public partial class SettingsWindow : Window
 
     FrameworkElement VolumePage()
     {
-        var p = Page("Lautstärke", "Hol das Maximum aus deinem Sound heraus: Alle Apps auf 100 % plus echter System-Booster über 100 % – ideal, wenn YouTube leiser ist als Spotify.");
+        var p = Page("Lautstärke & Audio", "Steuere Geräte- und App-Lautstärken, Mikrofon-Pegel sowie den systemweiten Audio-Booster (0 % – 600 %) und Bass-Boost.");
         var s = Config.Current;
 
         // ---- Großer Maximum-Knopf ----
@@ -3918,7 +4264,7 @@ public partial class SettingsWindow : Window
     {
         var s = Config.Current;
         var wrap = new StackPanel();
-        wrap.Children.Add(Section("System-Sound-Booster (0 % – 600 %, ganzer PC)"));
+        wrap.Children.Add(Section("System-Audio-Booster (0 % – 600 %, Equalizer APO)"));
 
         if (VolumeEngine.ApoConfigDir() == null)
         {
@@ -4048,12 +4394,12 @@ public partial class SettingsWindow : Window
 
         var rows = new List<UIElement>
         {
-            Row("System-Sound-Booster aktivieren",
-                "Wie Sound Ultimate im Browser – aber für den gesamten PC (lauter bis 600 % UND leiser bis 0 % zusätzlich zur Windows-Lautstärke)",
+            Row("System-Audio-Booster aktivieren",
+                "Systemweiter Lautstärke-Booster über Equalizer APO (0 % bis 600 % zusätzlich zur Windows-Lautstärke)",
                 Toggle(s.SoundBoostEnabled, v => { s.SoundBoostEnabled = v; VolumeEngine.ApplyBoost(); RefreshPage("volume"); }), "\uE767", statusText),
             Row("Zusatz-Lautstärke (0 % – 600 %)", "100 % = Original · unter 100 % = leiser · über 100 % = Boost bis 600 % (+15,6 dB)", pctBox, ""),
             presetsRow,
-            Row("Bass-Boost", "Kraftvoller Tiefbass bei 90 Hz (wie in Sound Ultimate)", bassBox, "\uEC4F"),
+            Row("Bass-Boost", "Tiefbass-Anhebung bei 90 Hz (0 bis +12 dB)", bassBox, "\uEC4F"),
             Row("YouTube / Stimmen-Klarheit", "Hebt Stimmen und Mitten zusätzlich an, damit leise Videos ähnlich laut klingen wie Spotify",
                 Toggle(s.BoostLoudness, v => { s.BoostLoudness = v; if (v) s.SoundBoostEnabled = true; debounce.Stop(); debounce.Start(); }), ""),
             Row("Mikrofon-Booster", $"{VolumeEngine.MicName()} · andere hören dich lauter", micBox, ""),
@@ -4171,16 +4517,14 @@ public partial class SettingsWindow : Window
 
     FrameworkElement SystemPage()
     {
-        var p = Page("System", "Autostart, Tastenkürzel und Wartung.");
+        var p = Page("System & Updates", "Autostart, automatische GitHub-Updates, Tastenkürzel und Wartung.");
         var s = Config.Current;
 
         p.Children.Add(Card(
-            Row("Mit Windows starten", "FancyEngine startet automatisch nach der Anmeldung",
+            Row("Mit Windows starten", "FancyEngine startet automatisch direkt nach der Anmeldung",
                 LiveToggle(Autostart.IsEnabled, v => { try { Autostart.Set(v); } catch (Exception ex) { Config.Log(ex); } }), ""),
-            Row("Windows-Taste öffnet FancyEngine-Start", "Kombinationen wie Win+E oder Win+D funktionieren weiterhin · 100 % anpassbar im Tab „Startmenü“",
-                Buttons(
-                    Btn("Startmenü anpassen →", () => ShowPage("startmenu")),
-                    Toggle(s.Launcher.WinKeyMode != "off", v => { s.WinKeyOpensLauncher = v; s.Launcher.WinKeyMode = v ? "both" : "off"; })), "")));
+            Row("Startmenü & Windows-Suche", "Windows-Taste, Start-Symbol und Suchfeld-Overlay verwaltest du direkt in ihren eigenen Tabs",
+                Buttons(Btn("Startmenü →", () => ShowPage("startmenu")), Btn("Windows-Suche →", () => ShowPage("search"))), "")));
 
         // ---- Automatische Updates (GitHub) ----
         p.Children.Add(Section("Updates (GitHub)"));
@@ -4214,8 +4558,9 @@ public partial class SettingsWindow : Window
 
         p.Children.Add(Section("Tastenkürzel"));
         p.Children.Add(Card(
-            Row("Sperren", null, Kbd("Strg", "Alt", "L"), ""),
-            Row("Startmenü", null, Kbd("Strg", "Alt", "Leertaste"), "")));
+            Row("Sperrbildschirm öffnen", null, Kbd("Strg", "Alt", "L"), ""),
+            Row("Startmenü öffnen", "Zusätzlich zu Windows-Taste & Taskleisten-Startsymbol", Kbd("Strg", "Alt", "Leertaste"), ""),
+            Row("Windows-Suche öffnen", "Zusätzlich zum Klick ins Taskleisten-Suchfeld", Kbd("Win", "S"), "\uE721")));
 
         p.Children.Add(Section("Wartung"));
         p.Children.Add(Card(

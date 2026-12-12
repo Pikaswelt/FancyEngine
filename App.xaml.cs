@@ -21,13 +21,13 @@ public partial class App : Application
     /// <summary>Alle Desktop-Widgets: Schlüssel, Anzeigename, Erzeugung.</summary>
     public static readonly (string Key, string Name, Func<WidgetWindow> Create)[] WidgetTypes =
     [
-        ("label", "Label oben links", () => new LabelWidget()),
+        ("label", "Text-Banner", () => new LabelWidget()),
         ("clock", "Uhr & Datum", () => new ClockWidget()),
         ("calendar", "Kalender", () => new CalendarWidget()),
-        ("visualizer", "Audio-Welle", () => new VisualizerWidget()),
+        ("visualizer", "Audio-Visualizer", () => new VisualizerWidget()),
         ("media", "Spotify / Musik", () => new MediaWidget()),
         ("weather", "Wetter", () => new WeatherWidget()),
-        ("system", "System", () => new SystemWidget()),
+        ("system", "System-Monitor", () => new SystemWidget()),
         ("countdown", "Release-Countdown", () => new CountdownWidget()),
         ("discord", "Discord (Calls & Chats)", () => new DiscordWidget()),
         ("dock", "Dock", () => new DockWidget()),
@@ -39,6 +39,7 @@ public partial class App : Application
     RegisteredWaitHandle? _openWait, _introWait, _quitWait;
     readonly Dictionary<string, WidgetWindow> _widgets = new();
     LauncherWindow? _launcher;
+    SearchWindow? _search;
     BootWindow? _boot;
     Action? _bootThen;
     LockWindow? _lock;
@@ -90,6 +91,9 @@ public partial class App : Application
         _kb = new KeyboardHook();
         _kb.WinKeyTapped += () => Dispatcher.BeginInvoke(ToggleLauncher);
         _kb.WinLTapped += () => Dispatcher.BeginInvoke(Lock);
+        _kb.WinSTapped += () => Dispatcher.BeginInvoke(() => ToggleSearch());
+        TaskbarShellHook.StartButtonClicked += _ => Dispatcher.BeginInvoke(ToggleLauncher);
+        TaskbarShellHook.SearchBoxClicked += rect => Dispatcher.BeginInvoke(() => ToggleSearch(rect));
         CreateHotkeys();
 
         _idleTimer.Tick += (_, _) => CheckIdle();
@@ -210,6 +214,7 @@ public partial class App : Application
         _workStarted = true;
         NotificationCenter.Apply();                         // eigene Benachrichtigungen
         PrewarmLauncher();                                  // Startmenü + Bild/Video im Hintergrund vorwärmen (0 ms Öffnen)
+        PrewarmSearch();                                    // Custom Windows-Suche im Hintergrund vorwärmen (0 ms Öffnen)
         AutoUpdater.ScheduleAutoCheck();                    // prüft alle 20 s auf GitHub-Updates (einmaliges Popup pro Sitzung)
         if (!_booting) Native.TrimMemory();
     }
@@ -220,6 +225,17 @@ public partial class App : Application
         {
             _launcher ??= new LauncherWindow();
             _launcher.Prewarm();
+        }
+        catch (Exception ex) { Config.Log(ex); }
+    }
+
+    void PrewarmSearch()
+    {
+        try
+        {
+            if (!Config.Current.Search.Enabled) return;
+            _search ??= new SearchWindow();
+            _search.Prewarm();
         }
         catch (Exception ex) { Config.Log(ex); }
     }
@@ -285,6 +301,7 @@ public partial class App : Application
         WindowSwipeEngine.Apply();
         LinuxWindowDragEngine.Apply();
         WobblyWindowEngine.Apply();
+        TaskbarShellHook.Apply();
 
         // Win+L durch FancyEngine-Video-Sperrbildschirm ersetzen (wenn aktiviert)
         if (s.ReplaceWinLock) WinLockPolicy.SetEnabled(true, allowElevate: false);
@@ -292,6 +309,7 @@ public partial class App : Application
 
         _kb!.WinKeyMode = s.Launcher.WinKeyMode;
         _kb.InterceptWinL = s.ReplaceWinLock && WinLockPolicy.IsEnabled;
+        _kb.InterceptWinS = s.Search.Enabled && s.Search.InterceptWinS;
         _kb.ExtraMenuKeyEnabled = s.Launcher.ExtraMenuKeyEnabled;
         _kb.ExtraMenuKeyVk = s.Launcher.ExtraMenuKeyVk;
         _kb.ExtraMenuKeyCtrl = s.Launcher.ExtraMenuKeyCtrl;
@@ -310,6 +328,7 @@ public partial class App : Application
         UpdateTrayIcon();
         _settings?.ApplyAppBackdrop();
         _launcher?.RefreshLiveCustomization();
+        _search?.RefreshLiveCustomization();
     }
 
     bool? _embedApplied;
@@ -407,6 +426,7 @@ public partial class App : Application
     {
         if (_lock != null || _booting) return;
         _launcher?.HideLauncher();
+        _search?.HideSearch();
         SetEditMode(false);
 
         foreach (var scr in WF.Screen.AllScreens.Where(s => !s.Primary))
@@ -537,10 +557,11 @@ public partial class App : Application
         try { System.IO.File.AppendAllText(System.IO.Path.Combine(Config.Dir, "startup.txt"), $"\n{label}: {Native.SinceStart():0} ms"); } catch { }
     }
 
-    // ---------- Startmenü / Dock ----------
+    // ---------- Startmenü / Suche / Dock ----------
     public void ToggleLauncher()
     {
         if (IsLocked || _booting) return;
+        _search?.HideSearch();
         _launcher ??= new LauncherWindow();
         if (_launcher.IsVisible) _launcher.HideLauncher();
         else _launcher.ShowLauncher();
@@ -549,8 +570,26 @@ public partial class App : Application
     public void OpenLauncherEditor()
     {
         if (IsLocked || _booting) return;
+        _search?.HideSearch();
         _launcher ??= new LauncherWindow();
         _launcher.ShowLauncherInEditMode();
+    }
+
+    internal void ToggleSearch(Native.RECT? anchor = null)
+    {
+        if (IsLocked || _booting) return;
+        _launcher?.HideLauncher();
+        _search ??= new SearchWindow();
+        if (_search.IsVisible) _search.HideSearch();
+        else _search.ShowSearch(anchor);
+    }
+
+    public void OpenSearchCustomizer()
+    {
+        if (IsLocked || _booting) return;
+        _launcher?.HideLauncher();
+        _search ??= new SearchWindow();
+        _search.ShowSearch(openCustomizer: true);
     }
 
     public void PinToDock(string name, string target)
@@ -657,9 +696,11 @@ public partial class App : Application
         _editItem = new WF.ToolStripMenuItem("Widgets anordnen", null, (_, _) => SetEditMode(!EditMode));
         menu.Items.Add(_editItem);
         menu.Items.Add("Startmenü öffnen   (Strg+Alt+Leertaste)", null, (_, _) => ToggleLauncher());
+        menu.Items.Add("Windows-Suche öffnen   (Win+S)", null, (_, _) => ToggleSearch());
         menu.Items.Add("Startmenü anpassen …", null, (_, _) => OpenSettings(page: "startmenu"));
+        menu.Items.Add("Windows-Suche anpassen …", null, (_, _) => OpenSettings(page: "search"));
         menu.Items.Add("Jetzt sperren   (Strg+Alt+L)", null, (_, _) => Lock());
-        menu.Items.Add("Start-Animation abspielen", null, (_, _) => PlayBoot(null));
+        menu.Items.Add("Start-Intro abspielen", null, (_, _) => PlayBoot(null));
         menu.Items.Add(new WF.ToolStripSeparator());
         menu.Items.Add("Beenden", null, (_, _) => Quit());
         menu.Opening += (_, e) => e.Cancel = IsLocked;
@@ -715,9 +756,10 @@ public partial class App : Application
         NotificationCenter.Stop();
         TaskbarHider.Stop();          // Taskleiste wieder einblenden
         TitlebarEngine.Stop();        // Titelleisten wieder normal
-        WindowSwipeEngine.Stop();     // Fenster-Swipe-Hooks lösen
-        LinuxWindowDragEngine.Stop(); // Linux-Fensterziehen-Hook lösen
-        WobblyWindowEngine.Stop();    // Wobbly-Windows sauber beenden & Fenster wiederherstellen
+        WindowSwipeEngine.Stop();     // Fenster-Animationen lösen
+        LinuxWindowDragEngine.Stop(); // Alt+Ziehen-Hook lösen
+        WobblyWindowEngine.Stop();    // Wobbly Windows sauber beenden & Fenster wiederherstellen
+        TaskbarShellHook.Stop();      // Taskleisten-Start/Suche-Hook lösen
         WinLockPolicy.Restore();      // Normales Win+L wiederherstellen
         TaskbarEngine.Stop();         // Taskleiste wieder normal
         WallpaperEngine.Shutdown();

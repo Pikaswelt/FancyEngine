@@ -1,32 +1,55 @@
 using System;
 using System.Runtime.InteropServices;
+using System.Threading;
+using Microsoft.Win32;
 
 namespace FancyEngine;
 
 /// <summary>
 /// Globaler Tastatur-Hook für Sperrbildschirm, Windows-Taste (beide / links / rechts)
 /// UND eine frei konfigurierbare Extra-Menü-Taste (z. B. Kontextmenü-/Apps-Taste oder beliebige Taste/Kombi).
+/// Läuft auf einem eigenen, leichtgewichtigen Win32-Nachrichten-Thread (nicht auf dem WPF-UI-Thread),
+/// sodass Windows den Low-Level-Hook niemals wegen kurzer UI-/Video-/GC-Spitzen stumm entfernt.
 /// Kombinationen wie Win+E, Win+D, Win+R, Win+L oder Win+Shift+S bleiben zu 100 % erhalten.
 /// </summary>
 internal sealed class KeyboardHook : IDisposable
 {
     const int WH_KEYBOARD_LL = 13;
     const int WM_KEYDOWN = 0x100, WM_KEYUP = 0x101, WM_SYSKEYDOWN = 0x104, WM_SYSKEYUP = 0x105;
+    const uint WM_QUIT = 0x0012;
+    const uint WM_APP_REHOOK = 0x8001;
     const uint LLKHF_INJECTED = 0x10, LLKHF_ALTDOWN = 0x20;
     const uint VK_TAB = 0x09, VK_SHIFT = 0x10, VK_CONTROL = 0x11, VK_MENU = 0x12, VK_ESCAPE = 0x1B, VK_F4 = 0x73;
     const uint VK_LWIN = 0x5B, VK_RWIN = 0x5C, VK_APPS = 0x5D;
     const uint MASK_KEY = 0xE8; // unbelegte Taste – verhindert, dass das Windows-Startmenü aufgeht
 
+    [StructLayout(LayoutKind.Sequential)]
+    struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam; public IntPtr lParam; public uint time; public Native.POINT pt; }
+
+    [DllImport("user32.dll")] static extern int GetMessage(out MSG lpMsg, IntPtr hWnd, uint min, uint max);
+    [DllImport("user32.dll")] static extern bool TranslateMessage(ref MSG lpMsg);
+    [DllImport("user32.dll")] static extern IntPtr DispatchMessage(ref MSG lpMsg);
+    [DllImport("user32.dll", SetLastError = true)] static extern bool PostThreadMessage(uint idThread, uint msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] static extern bool PeekMessage(out MSG lpMsg, IntPtr hWnd, uint min, uint max, uint removeMsg);
+
     readonly Native.LowLevelKeyboardProc _proc;
+    readonly object _sync = new();
+    Thread? _thread;
+    uint _threadId;
     IntPtr _hook;
+    bool _disposed;
+    bool _eventsHooked;
+
     bool _winDown, _otherWhileWin;
     uint _activeWinVk;
+    long _winDownTick;
     bool _extraDown;
 
     public bool BlockSystemKeys { get; set; }
     /// <summary>"off", "both", "left", "right"</summary>
     public string WinKeyMode { get; set; } = "off";
     public bool InterceptWinL { get; set; }
+    public bool InterceptWinS { get; set; }
     public bool ExtraMenuKeyEnabled { get; set; }
     public uint ExtraMenuKeyVk { get; set; } = VK_APPS;
     public bool ExtraMenuKeyCtrl { get; set; }
@@ -35,32 +58,169 @@ internal sealed class KeyboardHook : IDisposable
 
     public event Action? WinKeyTapped;
     public event Action? WinLTapped;
+    public event Action? WinSTapped;
 
-    public KeyboardHook() => _proc = Callback;
+    public KeyboardHook()
+    {
+        _proc = Callback;
+        HookSystemEvents();
+    }
 
-    public void Update()
+    void HookSystemEvents()
+    {
+        if (_eventsHooked) return;
+        _eventsHooked = true;
+        try
+        {
+            SystemEvents.SessionSwitch += OnSessionSwitch;
+            SystemEvents.PowerModeChanged += OnPowerModeChanged;
+        }
+        catch { }
+    }
+
+    void OnSessionSwitch(object? sender, SessionSwitchEventArgs e)
+    {
+        if (e.Reason is SessionSwitchReason.SessionUnlock or SessionSwitchReason.ConsoleConnect or SessionSwitchReason.RemoteConnect)
+            Rehook();
+    }
+
+    void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
+    {
+        if (e.Mode == PowerModes.Resume)
+            Rehook();
+    }
+
+    bool NeedsHook()
     {
         bool winActive = !string.Equals(WinKeyMode, "off", StringComparison.OrdinalIgnoreCase);
         bool extraActive = ExtraMenuKeyEnabled && ExtraMenuKeyVk != 0;
-        bool need = BlockSystemKeys || winActive || extraActive || InterceptWinL;
+        return BlockSystemKeys || winActive || extraActive || InterceptWinL || InterceptWinS;
+    }
 
-        if (need && _hook == IntPtr.Zero)
-            _hook = Native.SetWindowsHookEx(WH_KEYBOARD_LL, _proc, Native.GetModuleHandle(null), 0);
-        else if (!need && _hook != IntPtr.Zero)
+    public void Update()
+    {
+        lock (_sync)
+        {
+            if (_disposed) return;
+            bool need = NeedsHook();
+            if (need)
+            {
+                if (_thread == null || !_thread.IsAlive)
+                    StartHookThread();
+                else if (_threadId != 0)
+                    PostThreadMessage(_threadId, WM_APP_REHOOK, IntPtr.Zero, IntPtr.Zero);
+            }
+            else
+            {
+                StopHookThread();
+            }
+            ResetState();
+        }
+    }
+
+    public void Rehook()
+    {
+        lock (_sync)
+        {
+            if (_disposed || !NeedsHook()) return;
+            if (_thread == null || !_thread.IsAlive)
+                StartHookThread();
+            else if (_threadId != 0)
+                PostThreadMessage(_threadId, WM_APP_REHOOK, IntPtr.Zero, IntPtr.Zero);
+        }
+    }
+
+    void ResetState()
+    {
+        _winDown = false;
+        _otherWhileWin = false;
+        _activeWinVk = 0;
+        _winDownTick = 0;
+        _extraDown = false;
+    }
+
+    void StartHookThread()
+    {
+        var ready = new ManualResetEventSlim(false);
+        var t = new Thread(() =>
+        {
+            _threadId = Native.GetCurrentThreadId();
+            // Message-Queue für diesen Thread initialisieren, bevor PostThreadMessage genutzt wird
+            PeekMessage(out _, IntPtr.Zero, 0, 0, 0);
+            InstallHookOnThread();
+            ready.Set();
+
+            try
+            {
+                while (GetMessage(out var msg, IntPtr.Zero, 0, 0) > 0)
+                {
+                    if (msg.hwnd == IntPtr.Zero && msg.message == WM_APP_REHOOK)
+                    {
+                        ResetState();
+                        InstallHookOnThread();
+                        continue;
+                    }
+                    TranslateMessage(ref msg);
+                    DispatchMessage(ref msg);
+                }
+            }
+            catch (Exception ex) { Config.Log(ex); }
+            finally
+            {
+                UninstallHookOnThread();
+                _threadId = 0;
+            }
+        })
+        {
+            Name = "FancyEngine-KeyboardHook",
+            IsBackground = true,
+            Priority = ThreadPriority.AboveNormal
+        };
+        _thread = t;
+        t.Start();
+        ready.Wait(1500);
+        ready.Dispose();
+    }
+
+    void StopHookThread()
+    {
+        var tid = _threadId;
+        var t = _thread;
+        _thread = null;
+        if (tid != 0)
+            PostThreadMessage(tid, WM_QUIT, IntPtr.Zero, IntPtr.Zero);
+        if (t != null && t.IsAlive && t != Thread.CurrentThread)
+            t.Join(500);
+    }
+
+    void InstallHookOnThread()
+    {
+        UninstallHookOnThread();
+        _hook = Native.SetWindowsHookEx(WH_KEYBOARD_LL, _proc, Native.GetModuleHandle(null), 0);
+        if (_hook == IntPtr.Zero)
+            Config.Log(new InvalidOperationException($"SetWindowsHookEx(WH_KEYBOARD_LL) fehlgeschlagen: {Marshal.GetLastWin32Error()}"));
+    }
+
+    void UninstallHookOnThread()
+    {
+        if (_hook != IntPtr.Zero)
         {
             Native.UnhookWindowsHookEx(_hook);
             _hook = IntPtr.Zero;
         }
-        _winDown = false;
-        _extraDown = false;
     }
 
     IntPtr Callback(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        if (nCode >= 0)
+        if (nCode >= 0 && lParam != IntPtr.Zero)
         {
-            var k = Marshal.PtrToStructure<Native.KBDLLHOOKSTRUCT>(lParam);
-            if ((k.flags & LLKHF_INJECTED) == 0 && Swallow(k, (int)wParam)) return new IntPtr(1);
+            try
+            {
+                var k = Marshal.PtrToStructure<Native.KBDLLHOOKSTRUCT>(lParam);
+                int msg = unchecked((int)wParam.ToInt64());
+                if ((k.flags & LLKHF_INJECTED) == 0 && Swallow(k, msg)) return new IntPtr(1);
+            }
+            catch (Exception ex) { Config.Log(ex); }
         }
         return Native.CallNextHookEx(_hook, nCode, wParam, lParam);
     }
@@ -80,6 +240,14 @@ internal sealed class KeyboardHook : IDisposable
         bool down = msg is WM_KEYDOWN or WM_SYSKEYDOWN;
         bool up = msg is WM_KEYUP or WM_SYSKEYUP;
         bool isAnyWin = k.vkCode is VK_LWIN or VK_RWIN;
+        long now = Environment.TickCount64;
+
+        // Schutz gegen hängendes _winDown nach verpasstem KeyUp (z. B. UAC / Admin-Fenster)
+        if (_winDown && now - _winDownTick > 4000 && !IsDown(VK_LWIN) && !IsDown(VK_RWIN))
+        {
+            _winDown = false;
+            _otherWhileWin = false;
+        }
 
         if (BlockSystemKeys)
         {
@@ -96,6 +264,17 @@ internal sealed class KeyboardHook : IDisposable
             {
                 _otherWhileWin = true;
                 WinLTapped?.Invoke();
+            }
+            return true;
+        }
+
+        // 0b) Win + S abfangen -> Custom Windows-Suche
+        if (InterceptWinS && k.vkCode == 0x53 /* VK_S */ && (_winDown || IsDown(VK_LWIN) || IsDown(VK_RWIN)))
+        {
+            if (down)
+            {
+                _otherWhileWin = true;
+                WinSTapped?.Invoke();
             }
             return true;
         }
@@ -131,13 +310,20 @@ internal sealed class KeyboardHook : IDisposable
             {
                 if (down)
                 {
-                    if (!_winDown) { _winDown = true; _otherWhileWin = false; _activeWinVk = k.vkCode; }
+                    if (!_winDown || _activeWinVk != k.vkCode)
+                    {
+                        _winDown = true;
+                        _otherWhileWin = false;
+                        _activeWinVk = k.vkCode;
+                        _winDownTick = now;
+                    }
                     return false;
                 }
                 if (up)
                 {
                     bool tap = _winDown && !_otherWhileWin && _activeWinVk == k.vkCode;
                     _winDown = false;
+                    _otherWhileWin = false;
                     if (!tap) return false; // Win+E, Win+D, Win+R, Win+Shift+S bleiben normal
                     SendMaskedRelease(k.vkCode);
                     WinKeyTapped?.Invoke();
@@ -149,10 +335,10 @@ internal sealed class KeyboardHook : IDisposable
                 _otherWhileWin = true;
             }
         }
-        else if (InterceptWinL && isAnyWin)
+        else if ((InterceptWinL || InterceptWinS) && isAnyWin)
         {
-            if (down) { _winDown = true; _otherWhileWin = false; _activeWinVk = k.vkCode; }
-            else if (up) { _winDown = false; }
+            if (down) { _winDown = true; _otherWhileWin = false; _activeWinVk = k.vkCode; _winDownTick = now; }
+            else if (up) { _winDown = false; _otherWhileWin = false; }
         }
 
         return false;
@@ -175,7 +361,21 @@ internal sealed class KeyboardHook : IDisposable
 
     public void Dispose()
     {
-        if (_hook != IntPtr.Zero) Native.UnhookWindowsHookEx(_hook);
-        _hook = IntPtr.Zero;
+        lock (_sync)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            if (_eventsHooked)
+            {
+                _eventsHooked = false;
+                try
+                {
+                    SystemEvents.SessionSwitch -= OnSessionSwitch;
+                    SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+                }
+                catch { }
+            }
+            StopHookThread();
+        }
     }
 }

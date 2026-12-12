@@ -151,7 +151,7 @@ public partial class LauncherWindow : Window
         };
         Deactivated += (_, _) =>
         {
-            if (_suppressDeactivateClose || Environment.TickCount64 < _openingGuardUntil) return;
+            if (_suppressDeactivateClose || Environment.TickCount64 < _openingGuardUntil || TaskbarShellHook.RecentlyInterceptedStart) return;
             if (Config.Current.Launcher.CloseOnOutsideClick) HideLauncher();
         };
         PreviewKeyDown += (_, e) =>
@@ -326,6 +326,13 @@ public partial class LauncherWindow : Window
                 if (_usingWebBgVideo) SyncWebBgBackdrop(show: true);
                 PlayOpenAnimation(anim);
                 SetCloaked(false);
+                if (Native.GetForegroundWindow() != Native.Handle(this))
+                    Native.ForceForeground(this);
+                if (cfg.ShowSearch)
+                {
+                    Search.Focus();
+                    Search.CaretIndex = Search.Text.Length;
+                }
             }
             CompositionTarget.Rendering += OnRender;
         }
@@ -1384,8 +1391,9 @@ public partial class LauncherWindow : Window
         if (e.OriginalSource is DependencyObject d && FindParent<Button>(d) != null) return;
         if (sender is FrameworkElement { Tag: NoteItem n })
         {
-            HideLauncher();
+            Native.AllowSetForegroundWindow(Native.ASFW_ANY);
             NotificationCenter.Open(n);
+            HideLauncher();
         }
     }
 
