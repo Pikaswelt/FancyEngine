@@ -29,7 +29,7 @@ public partial class LauncherWindow : Window
 
     List<AppEntry> _all = new();
     readonly DispatcherTimer _clock = new() { Interval = TimeSpan.FromSeconds(1) };
-    bool _syncingDnd;
+    bool _syncingDnd, _loadingApps;
     bool _suppressSearchChanged;
     long _cpuIdle, _cpuTotal;
     long _openingGuardUntil;
@@ -219,130 +219,143 @@ public partial class LauncherWindow : Window
 
     public async void ShowLauncher()
     {
-        int seq = ++_openSeq;
-        var scr = Native.PrimaryScreenBounds();
-        var cfg = Config.Current.Launcher;
-        _openingGuardUntil = Environment.TickCount64 + 280;
-
-        // 0) Im DWM unsichtbar halten, damit Show() niemals das alte 100%-Layer-Bitmap blitzt!
-        SetCloaked(true);
-
-        // 1) Vorherige Animationen komplett lösen, damit Root.Opacity=0 sofort greift (kein Flackern!)
-        ClearOpenAnimations();
-
-        var anim = (cfg.AnimationStyle ?? "zoom").ToLowerInvariant();
-        Root.Opacity = anim == "none" ? 1 : 0;
-        Zoom.ScaleX = Zoom.ScaleY = anim == "zoom" ? 0.96 : 1;
-        Slide.X = anim == "slide-left" ? -34 : 0;
-        Slide.Y = anim == "slide-up" ? 28 : 0;
-
-        // 2) Layout & Design nur bei echter Änderung neu anwenden (spart 100 % unnötigen Layout-Neuaufbau -> instant Öffnen!)
-        var curWa = SystemParameters.WorkArea;
-        bool needLayout = _customizationDirty || curWa != _lastWorkArea;
-        if (needLayout)
+        try
         {
-            _lastWorkArea = curWa;
-            ApplyCustomization(cfg);
-            _customizationDirty = false;
-        }
-        HidePowerFlyout();
-        Greeting.Text = Txt.Expand(string.IsNullOrWhiteSpace(cfg.GreetingFormat) ? "{greeting}, {user}" : cfg.GreetingFormat);
-        UpdateClock();
-        UpdateSysStats();
+            int seq = ++_openSeq;
+            var scr = Native.PrimaryScreenBounds();
+            var cfg = Config.Current.Launcher;
+            _openingGuardUntil = Environment.TickCount64 + 280;
 
-        if (Search.Text.Length > 0)
-        {
-            _suppressSearchChanged = true;
-            Search.Text = "";
-            _suppressSearchChanged = false;
-        }
+            // 0) Im DWM unsichtbar halten, damit Show() niemals das alte 100%-Layer-Bitmap blitzt!
+            SetCloaked(true);
 
-        _syncingDnd = true;
-        DndToggle.IsChecked = Config.Current.NotificationsDoNotDisturb;
-        _syncingDnd = false;
-        UpdateNotesState();
-        LoadPinned();
-        LoadQuickPlaces();
+            // 1) Vorherige Animationen komplett lösen, damit Root.Opacity=0 sofort greift (kein Flackern!)
+            ClearOpenAnimations();
 
-        if (_all.Count > 0 || !cfg.ShowAllApps)
-            Filter();
-        else
-            SectionTitle.Text = "APPS WERDEN GELADEN …";
+            var anim = (cfg.AnimationStyle ?? "zoom").ToLowerInvariant();
+            Root.Opacity = anim == "none" ? 1 : 0;
+            Zoom.ScaleX = Zoom.ScaleY = anim == "zoom" ? 0.96 : 1;
+            Slide.X = anim == "slide-left" ? -34 : 0;
+            Slide.Y = anim == "slide-up" ? 28 : 0;
 
-        // 3) Fenster-Position & Backdrop VOR Show() setzen – kein Resize-Flash nach dem Anzeigen
-        var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
-        bool firstShow = hwnd == IntPtr.Zero;
-        if (firstShow)
-        {
-            double dpiX = 1.0, dpiY = 1.0;
-            if (SystemParameters.PrimaryScreenWidth > 0 && scr.Width > 0)
+            // 2) Layout & Design nur bei echter Änderung neu anwenden (spart 100 % unnötigen Layout-Neuaufbau -> instant Öffnen!)
+            var curWa = SystemParameters.WorkArea;
+            bool needLayout = _customizationDirty || curWa != _lastWorkArea;
+            if (needLayout)
             {
-                dpiX = scr.Width / SystemParameters.PrimaryScreenWidth;
-                dpiY = scr.Height / SystemParameters.PrimaryScreenHeight;
+                _lastWorkArea = curWa;
+                ApplyCustomization(cfg);
+                _customizationDirty = false;
             }
-            Left = scr.X / Math.Max(0.5, dpiX);
-            Top = scr.Y / Math.Max(0.5, dpiY);
-            Width = scr.Width / Math.Max(0.5, dpiX);
-            Height = scr.Height / Math.Max(0.5, dpiY);
-        }
-        else
-        {
-            if (_lastBounds != scr)
+            HidePowerFlyout();
+            Greeting.Text = Txt.Expand(string.IsNullOrWhiteSpace(cfg.GreetingFormat) ? "{greeting}, {user}" : cfg.GreetingFormat);
+            UpdateClock();
+            UpdateSysStats();
+
+            if (Search.Text.Length > 0)
             {
-                _lastBounds = scr;
-                Native.PlaceOn(this, scr);
+                _suppressSearchChanged = true;
+                Search.Text = "";
+                _suppressSearchChanged = false;
             }
-            ApplyWindowBackdrop(cfg);
-        }
 
-        if (_bgIsVideo) ResumeBgVideo();
+            _syncingDnd = true;
+            DndToggle.IsChecked = Config.Current.NotificationsDoNotDisturb;
+            _syncingDnd = false;
+            UpdateNotesState();
+            LoadPinned();
+            LoadQuickPlaces();
 
-        Show();
-        if (needLayout || firstShow)
-        {
-            UpdateLayout();
-            UpdateMenuCardClip();
-            UpdateMediaTransform(cfg);
-        }
+            if (_all.Count > 0 || !cfg.ShowAllApps)
+                Filter();
+            else
+                SectionTitle.Text = "APPS WERDEN GELADEN …";
 
-        _clock.Start();
-        Native.ForceForeground(this);
-        if (cfg.ShowSearch)
-        {
-            Search.Focus();
-            Search.CaretIndex = Search.Text.Length;
-        }
-
-        // 4) Sauberen Startframe an DWM übergeben -> danach sofort ent-cloaken & einblenden (instant + 0 Flackern!)
-        int waitFrames = (firstShow || needLayout) ? 2 : 1;
-        void RevealAfterCleanFrame()
-        {
-            int frames = 0;
-            void OnRender(object? s, EventArgs e)
+            // 3) Fenster-Position & Backdrop VOR Show() setzen – kein Resize-Flash nach dem Anzeigen
+            var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+            bool firstShow = hwnd == IntPtr.Zero;
+            if (firstShow)
             {
-                if (++frames < waitFrames) return;
-                CompositionTarget.Rendering -= OnRender;
-                if (seq != _openSeq || !IsVisible) return;
-                if (_usingWebBgVideo) SyncWebBgBackdrop(show: true);
-                PlayOpenAnimation(anim);
-                SetCloaked(false);
-                if (Native.GetForegroundWindow() != Native.Handle(this))
-                    Native.ForceForeground(this);
-                if (cfg.ShowSearch)
+                double dpiX = 1.0, dpiY = 1.0;
+                if (SystemParameters.PrimaryScreenWidth > 0 && scr.Width > 0)
                 {
-                    Search.Focus();
-                    Search.CaretIndex = Search.Text.Length;
+                    dpiX = scr.Width / SystemParameters.PrimaryScreenWidth;
+                    dpiY = scr.Height / SystemParameters.PrimaryScreenHeight;
                 }
+                Left = scr.X / Math.Max(0.5, dpiX);
+                Top = scr.Y / Math.Max(0.5, dpiY);
+                Width = scr.Width / Math.Max(0.5, dpiX);
+                Height = scr.Height / Math.Max(0.5, dpiY);
             }
-            CompositionTarget.Rendering += OnRender;
-        }
-        RevealAfterCleanFrame();
+            else
+            {
+                if (_lastBounds != scr)
+                {
+                    _lastBounds = scr;
+                    Native.PlaceOn(this, scr);
+                }
+                ApplyWindowBackdrop(cfg);
+            }
 
-        if (_all.Count == 0 && cfg.ShowAllApps)
+            if (_bgIsVideo) ResumeBgVideo();
+
+            Show();
+            if (needLayout || firstShow)
+            {
+                UpdateLayout();
+                UpdateMenuCardClip();
+                UpdateMediaTransform(cfg);
+            }
+
+            _clock.Start();
+            Native.ForceForeground(this);
+            if (cfg.ShowSearch)
+            {
+                Search.Focus();
+                Search.CaretIndex = Search.Text.Length;
+            }
+
+            // 4) Sauberen Startframe an DWM übergeben -> danach sofort ent-cloaken & einblenden (instant + 0 Flackern!)
+            int waitFrames = (firstShow || needLayout) ? 2 : 1;
+            void RevealAfterCleanFrame()
+            {
+                int frames = 0;
+                void OnRender(object? s, EventArgs e)
+                {
+                    if (++frames < waitFrames) return;
+                    CompositionTarget.Rendering -= OnRender;
+                    if (seq != _openSeq || !IsVisible) return;
+                    if (_usingWebBgVideo) SyncWebBgBackdrop(show: true);
+                    PlayOpenAnimation(anim);
+                    SetCloaked(false);
+                    if (Native.GetForegroundWindow() != Native.Handle(this))
+                        Native.ForceForeground(this);
+                    if (cfg.ShowSearch)
+                    {
+                        Search.Focus();
+                        Search.CaretIndex = Search.Text.Length;
+                    }
+                }
+                CompositionTarget.Rendering += OnRender;
+            }
+            RevealAfterCleanFrame();
+
+            if (_all.Count == 0 && cfg.ShowAllApps)
+            {
+                if (!_loadingApps)
+                {
+                    _loadingApps = true;
+                    try { _all = await AppIndex.GetAsync(); }
+                    catch (Exception ex) { Config.Log(ex); }
+                    finally { _loadingApps = false; }
+                }
+                if (seq == _openSeq) Filter();
+            }
+        }
+        catch (Exception ex)
         {
-            try { _all = await AppIndex.GetAsync(); }
-            catch (Exception ex) { Config.Log(ex); }
-            if (seq == _openSeq) Filter();
+            Config.Log(ex);
+            SetCloaked(false);
         }
     }
 
@@ -738,6 +751,12 @@ public partial class LauncherWindow : Window
         double borderThick = (isFull || !cfg.OuterBorderVisible) ? 0 : (cfg.AccentBorder ? 1.5 : 1);
         _menuInnerRadius = Math.Max(0, radius - borderThick);
 
+        static double ClampSize(double val, double min, double cap, double avail)
+        {
+            double hi = Math.Max(160, Math.Min(cap, avail));
+            return Math.Clamp(val, Math.Min(min, hi), hi);
+        }
+
         if (isFull)
         {
             MenuCard.HorizontalAlignment = HorizontalAlignment.Stretch;
@@ -764,7 +783,7 @@ public partial class LauncherWindow : Window
         {
             MenuCard.HorizontalAlignment = HorizontalAlignment.Left;
             MenuCard.VerticalAlignment = VerticalAlignment.Stretch;
-            MenuCard.Width = Math.Clamp(cfg.Width, 340, Math.Min(760, wa.Width - 24));
+            MenuCard.Width = ClampSize(cfg.Width, 340, 760, wa.Width - 24);
             MenuCard.Height = double.NaN;
             MenuCard.Margin = new Thickness(leftInset + 12, topInset + 12, 0, bottomInset + 12);
             Body.MaxWidth = double.PositiveInfinity;
@@ -774,8 +793,8 @@ public partial class LauncherWindow : Window
         {
             MenuCard.HorizontalAlignment = HorizontalAlignment.Center;
             MenuCard.VerticalAlignment = VerticalAlignment.Center;
-            MenuCard.Width = Math.Clamp(cfg.Width, 480, Math.Min(980, wa.Width - 40));
-            MenuCard.Height = Math.Clamp(cfg.Height, 360, Math.Min(740, wa.Height - 40));
+            MenuCard.Width = ClampSize(cfg.Width, 480, 980, wa.Width - 40);
+            MenuCard.Height = ClampSize(cfg.Height, 360, 740, wa.Height - 40);
             MenuCard.Margin = new Thickness(leftInset, topInset, rightInset, bottomInset);
             Body.MaxWidth = double.PositiveInfinity;
             Body.Margin = new Thickness(24, 20, 24, 18);
@@ -784,8 +803,8 @@ public partial class LauncherWindow : Window
         {
             MenuCard.HorizontalAlignment = mode == "left" ? HorizontalAlignment.Left : HorizontalAlignment.Center;
             MenuCard.VerticalAlignment = VerticalAlignment.Bottom;
-            MenuCard.Width = Math.Clamp(cfg.Width, 520, Math.Min(1400, wa.Width - 28));
-            MenuCard.Height = Math.Clamp(cfg.Height, 440, Math.Min(920, wa.Height - 28));
+            MenuCard.Width = ClampSize(cfg.Width, 520, 1400, wa.Width - 28);
+            MenuCard.Height = ClampSize(cfg.Height, 440, 920, wa.Height - 28);
             MenuCard.Margin = new Thickness(leftInset + (mode == "left" ? 14 : 0), topInset + 14, rightInset, bottomInset + 14);
             Body.MaxWidth = double.PositiveInfinity;
             Body.Margin = new Thickness(24, 20, 24, 18);
@@ -1211,7 +1230,8 @@ public partial class LauncherWindow : Window
             try
             {
                 var expr = q.Replace(',', '.');
-                var val = new DataTable().Compute(expr, null);
+                using var dt = new DataTable();
+                var val = dt.Compute(expr, null);
                 if (val is IConvertible conv)
                 {
                     var dec = Convert.ToDecimal(conv);
@@ -1326,7 +1346,7 @@ public partial class LauncherWindow : Window
     void Root_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (!Config.Current.Launcher.CloseOnOutsideClick) return;
-        if (e.OriginalSource == Root || e.OriginalSource is System.Windows.Shapes.Ellipse) HideLauncher();
+        if (e.OriginalSource == Root) HideLauncher();
     }
 
     void Open(AppEntry a)

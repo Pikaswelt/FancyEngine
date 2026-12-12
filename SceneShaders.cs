@@ -176,6 +176,7 @@ public static partial class SceneWallpaper
             if (BuiltInWeHeaders.TryGetValue(fileOnly, out var builtin))
                 return "\n// builtin include " + fileOnly + "\n" + builtin + "\n";
 
+            ParityLog.RecordImport("WARN", "SHADER", "SHADER_INCLUDE_MISSING", $"Shader-#include '{inc}' nicht gefunden — kann Kompilierfehler verursachen.", sourceRef: inc);
             return "// unresolved include: " + inc;
         });
     }
@@ -193,7 +194,12 @@ public static partial class SceneWallpaper
 
         var vertBytes = vfs.TryReadAny(new[] { "shaders/" + shaderName + ".vert", shaderName + ".vert" });
         var fragBytes = vfs.TryReadAny(new[] { "shaders/" + shaderName + ".frag", shaderName + ".frag" });
-        if (vertBytes == null || fragBytes == null) return null;
+        if (vertBytes == null || fragBytes == null)
+        {
+            var missing = vertBytes == null && fragBytes == null ? ".vert/.frag" : (vertBytes == null ? ".vert" : ".frag");
+            ParityLog.RecordImport("WARN", "SHADER", "SHADER_SOURCE_MISSING", $"Original-Shader '{shaderName}' ({missing}) nicht im PKG oder WE-Assets gefunden.", sourceRef: shaderName);
+            return null;
+        }
 
         var vert = ResolveShaderIncludes(Encoding.UTF8.GetString(vertBytes), vfs);
         var frag = ResolveShaderIncludes(Encoding.UTF8.GetString(fragBytes), vfs);
@@ -264,10 +270,15 @@ public static partial class SceneWallpaper
         if (effectDefaultPass.HasValue) MergeFrom(effectDefaultPass.Value);
         if (overridePass.HasValue) MergeFrom(overridePass.Value);
 
-        string blending = (ReadRawStringProp(overridePass ?? pass, "blending") ?? ReadRawStringProp(pass, "blending") ?? "normal").ToLowerInvariant();
-        string cull = (ReadRawStringProp(pass, "cullmode") ?? "nocull").ToLowerInvariant();
-        string dtest = (ReadRawStringProp(pass, "depthtest") ?? "disabled").ToLowerInvariant();
-        string dwrite = (ReadRawStringProp(pass, "depthwrite") ?? "disabled").ToLowerInvariant();
+        string? PickPassStr(string key) =>
+            (overridePass.HasValue ? ReadRawStringProp(overridePass.Value, key) : null) ??
+            (effectDefaultPass.HasValue ? ReadRawStringProp(effectDefaultPass.Value, key) : null) ??
+            ReadRawStringProp(pass, key);
+
+        string blending = (PickPassStr("blending") ?? "normal").ToLowerInvariant();
+        string cull = (PickPassStr("cullmode") ?? "nocull").ToLowerInvariant();
+        string dtest = (PickPassStr("depthtest") ?? "disabled").ToLowerInvariant();
+        string dwrite = (PickPassStr("depthwrite") ?? "disabled").ToLowerInvariant();
 
         return new CustomShaderPassSpec
         {
@@ -293,7 +304,11 @@ public static partial class SceneWallpaper
     {
         if (string.IsNullOrWhiteSpace(fileRaw)) return null;
         var efBytes = vfs.TryReadAny(BuildAssetPathCandidates(fileRaw, "effects", [".json"]));
-        if (efBytes == null) return null;
+        if (efBytes == null)
+        {
+            ParityLog.RecordImport("WARN", "SHADER", "EFFECT_JSON_MISSING", "Effekt-Definition (effect.json) nicht im PKG oder WE-Assets gefunden.", sourceRef: fileRaw);
+            return null;
+        }
 
         var jsonOpts = new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true };
         try
@@ -329,7 +344,12 @@ public static partial class SceneWallpaper
                 if (string.IsNullOrWhiteSpace(matPath)) { pIdx++; continue; }
 
                 var mBytes = vfs.TryReadAny(BuildAssetPathCandidates(matPath, "materials", [".json"]));
-                if (mBytes == null) { pIdx++; continue; }
+                if (mBytes == null)
+                {
+                    ParityLog.RecordImport("WARN", "SHADER", "MATERIAL_JSON_MISSING", "Effekt-Pass-Material nicht gefunden.", sourceRef: matPath);
+                    pIdx++;
+                    continue;
+                }
 
                 using var mDoc = JsonDocument.Parse(mBytes, jsonOpts);
                 if (!mDoc.RootElement.TryGetProperty("passes", out var mPasses) || mPasses.ValueKind != JsonValueKind.Array || mPasses.GetArrayLength() == 0)
@@ -380,6 +400,7 @@ public static partial class SceneWallpaper
         }
         catch (Exception ex)
         {
+            ParityLog.RecordImport("ERROR", "SHADER", "SHADER_TRANSLATE_ERROR", "Fehler beim Einlesen der Custom-Effekt-Pipeline.", sourceRef: fileRaw, details: ex.Message);
             Config.Log(ex);
             return null;
         }
@@ -408,17 +429,17 @@ function createWeShaderRuntime(gl) {
 
     if (convertNumbers) {
       src = src.replace(/\bint\(([^()]*[.][^()]*)\)/g, (_, expr) =>
-        'int(' + expr.replace(/(?<![.\w])\d+\b(?!\.)/g, n => n + '.0') + ')');
+        'int(' + expr.replace(/(?:\d+\.\d*|\.\d+|\d+)[eE][+-]?\d+|(?<![.\w])\d+\b(?!\.)/g, n => /[eE]/.test(n) ? n : n + '.0') + ')');
       src = src.split('\n').map(line =>
         /^\s*#|\b(?:int|uint|bool|for|const\s+int|ivec[234])\b/.test(line)
           ? line
-          : line.replace(/\[[^\]]*\]|(?<![.\w])\d+\b(?!\.)/g, n => n.startsWith('[') ? n : n + '.0')
+          : line.replace(/\[[^\]]*\]|(?:\d+\.\d*|\.\d+|\d+)[eE][+-]?\d+|(?<![.\w])\d+\b(?!\.)/g, n => (n.startsWith('[') || /[eE]/.test(n)) ? n : n + '.0')
       ).join('\n');
     }
 
     // Opaque 3D material passes sometimes store roughness/masks in alpha
-    if (!vert && is3D && pass && (!pass.blending || pass.blending === 'opaque')) {
-      src = src.replace(/\bvoid\s+main\s*\(/, 'void feMaterial(') + '\nvoid main(){feMaterial();feColor.a=1.0;}';
+    if (!vert && is3D && pass && (!pass.blending || pass.blending === 'opaque') && /\bvoid\s+main\s*\(/.test(src)) {
+      src = src.replace(/\bvoid\s+main\s*\(/g, 'void feMaterial(') + '\nvoid main(){feMaterial();feColor.a=1.0;}';
     }
 
     const defs = Object.entries(combos)
@@ -501,12 +522,12 @@ vec3 ComputeLightSpecular(vec3 n, vec3 d, vec3 rgb, float radius, vec3 v, float 
       .replace(/\btexture2DProj\b/g, 'textureProj')
       .replace(/\b(\d+\.\d+|\d+\.|\.\d+)f\b/gi, '$1');
 
-    // Avoid redefinition if builtin include already defined BuildTangentSpace/DecompressNormal/etc.
-    const cleanPreamble = body.includes('DecompressNormal(') && !vert
-      ? preamble.replace(/float ComputeMaterialSpecularPower[\s\S]*$/m, '')
-      : (body.includes('BuildTangentSpace(') && vert
-        ? preamble.replace(/mat3 BuildTangentSpace[\s\S]*$/m, '')
-        : preamble);
+    // Avoid redefinition only if builtin include or shader already defined BuildTangentSpace/DecompressNormal
+    let cleanPreamble = preamble;
+    if (vert && /\bmat3\s+BuildTangentSpace\s*\(/.test(body))
+      cleanPreamble = cleanPreamble.replace(/mat3 BuildTangentSpace[\s\S]*$/m, '');
+    else if (!vert && (/\bvec3\s+DecompressNormal\s*\(/.test(body) || /\bfloat\s+ComputeMaterialSpecularPower\s*\(/.test(body)))
+      cleanPreamble = cleanPreamble.replace(/float ComputeMaterialSpecularPower[\s\S]*$/m, '');
 
     return cleanPreamble + '\n' + body;
   }
@@ -519,10 +540,13 @@ vec3 ComputeLightSpecular(vec3 n, vec3 d, vec3 rgb, float radius, vec3 v, float 
         const adapted = adaptWeGlsl(vert ? vertSrc : fragSrc, vert, pass, is3D, convertNumbers);
         gl.shaderSource(sh, adapted);
         gl.compileShader(sh);
+        if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+          const log = gl.getShaderInfoLog(sh) || '';
+          gl.deleteShader(sh);
+          throw new Error((vert ? 'VS: ' : 'FS: ') + log);
+        }
         gl.attachShader(p, sh);
         gl.deleteShader(sh);
-        if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS))
-          throw new Error((vert ? 'VS: ' : 'FS: ') + gl.getShaderInfoLog(sh));
       }
       ['a_Position', 'a_TexCoord', 'a_Normal', 'a_Tangent4', 'a_TexCoordVec4', 'a_BlendIndices', 'a_BlendWeights', 'a_Color']
         .forEach((k, i) => gl.bindAttribLocation(p, i, k));
@@ -577,14 +601,16 @@ vec3 ComputeLightSpecular(vec3 n, vec3 d, vec3 rgb, float radius, vec3 v, float 
     }
   }
 
+  const audioResBufs = { 16: new Float32Array(16), 32: new Float32Array(32), 64: new Float32Array(64) };
   function bindAudioUniforms(loc, audio128) {
     if (!audio128) return;
     for (const res of [16, 32, 64]) {
       const step = 64 / res;
+      const bands = audioResBufs[res];
       for (const [side, offset] of [['Left', 0], ['Right', 64]]) {
         const slot = loc('g_AudioSpectrum' + res + side + '[0]');
         if (slot === null) continue;
-        const bands = new Float32Array(res);
+        bands.fill(0);
         for (let i = 0; i < 64; i++) bands[Math.floor(i / step)] += (audio128[offset + i] || 0) / step;
         gl.uniform1fv(slot, bands);
       }

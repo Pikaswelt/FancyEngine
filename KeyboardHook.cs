@@ -44,6 +44,7 @@ internal sealed class KeyboardHook : IDisposable
     uint _activeWinVk;
     long _winDownTick;
     bool _extraDown;
+    bool _taskMgrDown;
 
     public bool BlockSystemKeys { get; set; }
     /// <summary>"off", "both", "left", "right"</summary>
@@ -55,8 +56,11 @@ internal sealed class KeyboardHook : IDisposable
     public bool ExtraMenuKeyCtrl { get; set; }
     public bool ExtraMenuKeyAlt { get; set; }
     public bool ExtraMenuKeyShift { get; set; }
+    /// <summary>Fängt Strg+Shift+Esc ab und öffnet den FancyEngine Task-Manager.</summary>
+    public bool InterceptTaskManagerShortcut { get; set; }
 
     public event Action? WinKeyTapped;
+    public event Action? TaskManagerRequested;
     public event Action? WinLTapped;
     public event Action? WinSTapped;
 
@@ -94,7 +98,7 @@ internal sealed class KeyboardHook : IDisposable
     {
         bool winActive = !string.Equals(WinKeyMode, "off", StringComparison.OrdinalIgnoreCase);
         bool extraActive = ExtraMenuKeyEnabled && ExtraMenuKeyVk != 0;
-        return BlockSystemKeys || winActive || extraActive || InterceptWinL || InterceptWinS;
+        return BlockSystemKeys || winActive || extraActive || InterceptTaskManagerShortcut || InterceptWinL || InterceptWinS;
     }
 
     public void Update()
@@ -137,6 +141,7 @@ internal sealed class KeyboardHook : IDisposable
         _activeWinVk = 0;
         _winDownTick = 0;
         _extraDown = false;
+        _taskMgrDown = false;
     }
 
     void StartHookThread()
@@ -257,7 +262,29 @@ internal sealed class KeyboardHook : IDisposable
             return IsDown(VK_CONTROL) && k.vkCode == VK_ESCAPE;
         }
 
-        // 0) Win + L abfangen -> FancyEngine Video-Sperrbildschirm (wenn DisableLockWorkstation aktiv ist)
+        // 0) Strg+Shift+Esc -> FancyEngine Task-Manager (nur wenn aktiviert)
+        if (InterceptTaskManagerShortcut && k.vkCode == VK_ESCAPE)
+        {
+            bool ctrl = IsDown(VK_CONTROL);
+            bool shift = IsDown(VK_SHIFT);
+            bool alt = (k.flags & LLKHF_ALTDOWN) != 0 || IsDown(VK_MENU);
+            if (down && ctrl && shift && !alt)
+            {
+                if (!_taskMgrDown)
+                {
+                    _taskMgrDown = true;
+                    TaskManagerRequested?.Invoke();
+                }
+                return true;
+            }
+            if (up && _taskMgrDown)
+            {
+                _taskMgrDown = false;
+                return true;
+            }
+        }
+
+        // 0b) Win + L abfangen -> FancyEngine Video-Sperrbildschirm (wenn DisableLockWorkstation aktiv ist)
         if (InterceptWinL && k.vkCode == 0x4C /* VK_L */ && (_winDown || IsDown(VK_LWIN) || IsDown(VK_RWIN)))
         {
             if (down)

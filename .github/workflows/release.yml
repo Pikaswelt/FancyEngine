@@ -44,16 +44,26 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=$VER" >> "$GITHUB_OUTPUT"
 
-      - name: FancyEngine veröffentlichen (win-x64)
-        run: dotnet publish FancyEngine.csproj -c Release -r win-x64 --self-contained false -p:Version=${{ steps.ver.outputs.version }} -o publish
+      - name: FancyEngine veröffentlichen (win-x64, self-contained – kein .NET / kein Admin nötig)
+        run: dotnet publish FancyEngine.csproj -c Release -r win-x64 --self-contained true -p:Version=${{ steps.ver.outputs.version }} -o publish
 
       - name: ZIP-Archiv erstellen (Auto-Updater & Portable)
         run: Compress-Archive -Path publish\* -DestinationPath FancyEngine-win-x64.zip -Force
 
-      - name: Setup-Installer bauen (FancyEngine-Setup-${{ steps.ver.outputs.version }}.exe)
+      - name: Nativen Setup-Installer bauen (Inno Setup, kein .NET / kein Admin nötig)
+        shell: pwsh
         run: |
-          Copy-Item FancyEngine-win-x64.zip Installer\payload.zip -Force
-          dotnet publish Installer\FancyEngineSetup.csproj -c Release -r win-x64 --self-contained false -p:Version=${{ steps.ver.outputs.version }} -p:AssemblyName=FancyEngine-Setup-${{ steps.ver.outputs.version }} -o setup-out
+          $iscc = (Get-Command iscc.exe -ErrorAction SilentlyContinue)?.Source
+          if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          }
+          $pubDir = (Resolve-Path publish).Path
+          $outDir = Join-Path (Get-Location).Path "setup-out"
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+          & $iscc "/DAppVersion=${{ steps.ver.outputs.version }}" "/DPublishDir=$pubDir" "/O$outDir" "/FFancyEngine-Setup-${{ steps.ver.outputs.version }}" "Installer\FancyEngine.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Artefakte prüfen
         shell: bash
@@ -72,21 +82,17 @@ jobs:
         run: |
           SETUP_EXE="setup-out/FancyEngine-Setup-${VER}.exe"
           cat <<'EOF' > release-notes.md
-          ## FancyEngine v0.6.19
+          ## FancyEngine v0.6.24
 
-          ### Linux Wobbly / Smooth Windows, Win+L Video-Sperrbildschirm, Desktop-Apps-Raster & Ziehen, Startmenü-Live-Editor & Power-Hover-Menü + Smart-Mitteilungslinks
-          - **Linux Wobbly & Smooth-Fenster (`WobblyWindows.cs`):** Jedes Windows-Fenster zieht beim normalen Verschieben an der Titelleiste (und bei Linux-Alt+Ziehen) jetzt GPU-beschleunigt mit weicher 2D-Feder-Masse-Physik mit – wählbar unter *Aussehen* als **Wobbly (KDE / Compiz)**, **Smooth (Hyprland-Trägheit)** oder **Extra-Weich (Jelly)** mit einstellbarer Stärke (0 % CPU/GPU im Leerlauf).
-          - **Animierter Video-Sperrbildschirm auch direkt auf `Win+L`:** Neue Option *Windows-Sperre (Win+L) durch animiertes Live-Video ersetzen* (`WinLockPolicy` + `KeyboardHook`) fängt `Win+L` sauber für FancyEngine ab (mit automatischer Wiederherstellung beim Beenden) und repariert gleichzeitig die WebView2-Vollbildgröße in `WebVideoBackdropWindow`, sodass auch 4K60/HEVC/AV1/WebM-Videos auf dem Sperrbildschirm flüssig laufen.
-          - **Desktop-Apps endlich sauber anordnen & direkt ziehen:** Einheitliches, überlappungsfreies Desktop-Raster bei *Zurücksetzen* / *Sauber im Raster anordnen* (keine übereinander gestapelten Apps mehr!) + direktes Drag-&-Drop aller Desktop-App-Symbole wie beim normalen Windows-Desktop (rastet sauber im freien Rasterfeld ein · `Alt` = pixelgenau frei) und repariertes Widget-Ziehen ohne `DragMove`-Aussetzer.
-          - **Startmenü 1-Klick-Live-Editor, Instant-Open & Power-Hover-Menü:**
-            - Neuer **Bearbeiten**-Button direkt im Startmenü (und *Startmenü direkt live bearbeiten* in den Einstellungen): Widgets/Module mit 1 Klick hinzufügen/ausblenden, rechte Widgets per ▲/▼ verschieben, Spalten tauschen (⇄), Layout/Look/Transparenz & Bild/Video direkt live anpassen.
-            - **Noch schnelleres Instant-Öffnen** (ohne Flackern): gecachtes Layout + vorerstelltes Handle in `Prewarm()`.
-            - **Power-Hover-Menü:** Beim Hovern über die Ausschalten-Taste öffnet sich ein sauberes Flyout mit **Herunterfahren**, **Neu starten**, **Energie sparen**, **Abmelden**, **Sperren**, **Windows-Updates prüfen** und – sobald ein Windows-Update bereitsteht – automatisch **Aktualisieren & neu starten** / **Aktualisieren & herunterfahren**.
-          - **Mitteilungs-Klicks öffnen echte Links & laufende Apps:** Klick auf eine Chrome-/Browser-Benachrichtigung öffnet jetzt direkt den enthaltenen Link bzw. die Website im bestehenden Browser (oder fokussiert die laufende App), statt nur ein leeres neues Chrome-Fenster zu starten.
+          ### Neu in v0.6.24: Multi-Monitor-Verwaltung pro Bildschirm
+          - **Interaktive Bildschirm-Übersicht im Hintergrund-Tab:** Zeigt alle angeschlossenen Monitore im echten Layout mit Auflösung, Vorschau, Status-Badge und „Identifizieren“-Overlay (1, 2, 3 …).
+          - **Alles pro Bildschirm einstellbar:** Jeder Monitor lässt sich frei auf **Vollständig (Wallpaper + Widgets & Apps)**, **Nur animierter Hintergrund** oder **Aus (Windows-Standard)** stellen – inkl. Schnell-Vorlagen (z. B. *Haupt = Voll · Neben = Nur Hintergrund*).
+          - **Eigene Wallpaper, Klonen & Spannen:** Pro Bildschirm eigene Videos, Web-, Szenen-, App-, YouTube- oder Bild-Hintergründe, eigene Zufalls-Playlist und eigener Ton/Lautstärke – oder Klonen/Spannen über alle Monitore.
+          - **Widgets & Desktop-Apps pro Bildschirm:** Jedes Widget und jede Desktop-App kann gezielt einem Bildschirm zugewiesen, verschoben oder per Klick dorthin geholt werden; Pausieren bei Vollbild/Spielen erfolgt jetzt unabhängig pro Bildschirm.
 
           ### Download
-          - **`FancyEngine-Setup-0.6.19.exe`** – Empfohlener 1-Klick-Installer
-          - **`FancyEngine-win-x64.zip`** – Portable / Auto-Updater-Archiv
+          - **`FancyEngine-Setup-0.6.24.exe`** – Empfohlener 1-Klick-Installer (kein Admin, kein .NET nötig)
+          - **`FancyEngine-win-x64.zip`** – Portable / Auto-Updater-Archiv (kein Admin, kein .NET nötig)
           EOF
 
           if gh release view "$TAG" >/dev/null 2>&1; then

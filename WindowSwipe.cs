@@ -244,36 +244,40 @@ public static class WindowSwipeEngine
 
     static void OnWinEvent(IntPtr hook, uint evt, IntPtr hwnd, int idObject, int idChild, uint thread, uint time)
     {
-        if (!_on || idObject != 0 || idChild != 0 || hwnd == IntPtr.Zero) return;
-
-        if (evt is EVENT_OBJECT_HIDE or EVENT_OBJECT_DESTROY)
+        try
         {
-            KnownVisible.Remove(hwnd);
-            ActiveAnims.Remove(hwnd);
-            if (ActiveAnims.Count == 0) StopRendering();
-            return;
+            if (!_on || idObject != 0 || idChild != 0 || hwnd == IntPtr.Zero) return;
+
+            if (evt is EVENT_OBJECT_HIDE or EVENT_OBJECT_DESTROY)
+            {
+                KnownVisible.Remove(hwnd);
+                ActiveAnims.Remove(hwnd);
+                if (ActiveAnims.Count == 0) StopRendering();
+                return;
+            }
+
+            if (!Config.Current.WindowSwipeExternalEnabled || Preview.Active || App.Current.IsCovered) return;
+            if (!Native.IsWindow(hwnd) || !Native.IsWindowVisible(hwnd)) return;
+
+            bool isRestore = evt == EVENT_SYSTEM_MINIMIZEEND;
+            if (!isRestore && KnownVisible.Contains(hwnd)) return;
+            KnownVisible.Add(hwnd);
+
+            // Niemals beim Überfahren der Taskleisten-Tab-Vorschau / Aero Peek Fenster verschieben oder weg-swipen!
+            if (!isRestore && IsTaskbarHoverOrPreviewActive()) return;
+
+            // Cooldown gegen doppelte SHOW+MINIMIZEEND-Events derselben Sekunde
+            long now = Stopwatch.GetTimestamp();
+            if (RecentAnimTicks.TryGetValue(hwnd, out long lastTicks) && (now - lastTicks) < (long)(Stopwatch.Frequency * 0.65))
+                return;
+
+            if (!IsEligibleExternalWindow(hwnd, isRestore, out var rect, out var monitorBounds)) return;
+            RecentAnimTicks[hwnd] = now;
+            if (RecentAnimTicks.Count > 512) RecentAnimTicks.Clear();
+
+            StartExternalSwipe(hwnd, rect, monitorBounds);
         }
-
-        if (!Config.Current.WindowSwipeExternalEnabled || Preview.Active || App.Current.IsCovered) return;
-        if (!Native.IsWindow(hwnd) || !Native.IsWindowVisible(hwnd)) return;
-
-        bool isRestore = evt == EVENT_SYSTEM_MINIMIZEEND;
-        if (!isRestore && KnownVisible.Contains(hwnd)) return;
-        KnownVisible.Add(hwnd);
-
-        // Niemals beim Überfahren der Taskleisten-Tab-Vorschau / Aero Peek Fenster verschieben oder weg-swipen!
-        if (!isRestore && IsTaskbarHoverOrPreviewActive()) return;
-
-        // Cooldown gegen doppelte SHOW+MINIMIZEEND-Events derselben Sekunde
-        long now = Stopwatch.GetTimestamp();
-        if (RecentAnimTicks.TryGetValue(hwnd, out long lastTicks) && (now - lastTicks) < (long)(Stopwatch.Frequency * 0.65))
-            return;
-
-        if (!IsEligibleExternalWindow(hwnd, isRestore, out var rect, out var monitorBounds)) return;
-        RecentAnimTicks[hwnd] = now;
-        if (RecentAnimTicks.Count > 512) RecentAnimTicks.Clear();
-
-        StartExternalSwipe(hwnd, rect, monitorBounds);
+        catch (Exception ex) { Config.Log(ex); }
     }
 
     static bool IsTaskbarHoverOrPreviewActive()

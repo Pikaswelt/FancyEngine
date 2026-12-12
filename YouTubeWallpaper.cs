@@ -127,11 +127,12 @@ public static partial class YouTubeWallpaper
         var existing = FindYtDlp();
         if (existing != null) return existing;
 
+        string? tmp = null;
         try
         {
             Directory.CreateDirectory(ToolsDir);
             var target = Path.Combine(ToolsDir, "yt-dlp.exe");
-            var tmp = target + ".tmp";
+            tmp = target + "." + Guid.NewGuid().ToString("N")[..6] + ".tmp";
             progress?.Report((2, "Lade yt-dlp einmalig herunter …"));
 
             using var resp = await ToolHttp.GetAsync(YtDlpReleaseUrl, HttpCompletionOption.ResponseHeadersRead, ct);
@@ -159,6 +160,11 @@ public static partial class YouTubeWallpaper
         {
             Config.Log(ex);
             return null;
+        }
+        finally
+        {
+            if (!string.IsNullOrEmpty(tmp))
+                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
         }
     }
 
@@ -412,6 +418,8 @@ public static partial class YouTubeWallpaper
 
         try
         {
+            using var procCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            procCts.CancelAfter(TimeSpan.FromSeconds(15));
             var psi = new ProcessStartInfo(ytdlp)
             {
                 UseShellExecute = false,
@@ -426,9 +434,9 @@ public static partial class YouTubeWallpaper
             psi.ArgumentList.Add(url);
             using var p = Process.Start(psi);
             if (p == null) return null;
-            using var reg = ct.Register(() => { try { if (!p.HasExited) p.Kill(true); } catch { } });
-            var output = await p.StandardOutput.ReadToEndAsync();
-            await p.WaitForExitAsync(ct);
+            using var reg = procCts.Token.Register(() => { try { if (!p.HasExited) p.Kill(true); } catch { } });
+            var output = await p.StandardOutput.ReadToEndAsync(procCts.Token);
+            await p.WaitForExitAsync(procCts.Token);
             return output.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim();
         }
         catch { return null; }

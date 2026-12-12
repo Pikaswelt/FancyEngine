@@ -25,6 +25,7 @@ public static class TaskbarHider
     static readonly Dictionary<IntPtr, bool> EmptyDesktop = new();
     static readonly Dictionary<IntPtr, DateTime> PeekUntil = new();
     static readonly HashSet<IntPtr> HiddenByUs = new();
+    static readonly object StateLock = new();
     static bool _running, _renderingHooked, _processExitHooked;
 
     public static void Apply()
@@ -64,21 +65,32 @@ public static class TaskbarHider
     /// <summary>Taskleiste in jedem Fall wieder herstellen (Beenden, Sperren, Ausschalten).</summary>
     public static void ShowAll()
     {
-        StopRendering();
-        foreach (var (tb, sl) in Slides.ToArray())
+        var d = System.Windows.Application.Current?.Dispatcher;
+        if (d == null || d.CheckAccess())
+            StopRendering();
+
+        KeyValuePair<IntPtr, Slide>[] slides;
+        IntPtr[] hidden;
+        lock (StateLock)
+        {
+            slides = Slides.ToArray();
+            Slides.Clear();
+            hidden = HiddenByUs.ToArray();
+            HiddenByUs.Clear();
+        }
+
+        foreach (var (tb, sl) in slides)
         {
             if (Native.IsWindow(tb) && Native.GetWindowRect(tb, out var r))
                 Native.SetWindowPos(tb, IntPtr.Zero, r.left, sl.Home, 0, 0, RestoreFlags);
         }
-        Slides.Clear();
-        foreach (var tb in HiddenByUs.ToArray())
+        foreach (var tb in hidden)
         {
             if (!Native.IsWindow(tb)) continue;
             if (HomeTop.TryGetValue(tb, out var home) && Native.GetWindowRect(tb, out var r))
                 Native.SetWindowPos(tb, IntPtr.Zero, r.left, home, 0, 0, RestoreFlags);
             Native.ShowWindow(tb, SW_SHOWNA);
         }
-        HiddenByUs.Clear();
     }
 
     /// <summary>Nach Fensterereignissen: auf welchem Bildschirm ist gerade kein Fenster offen?</summary>
@@ -86,8 +98,14 @@ public static class TaskbarHider
     {
         if (!_running) return;
         EmptyDesktop.Clear();
+        var active = new HashSet<IntPtr>();
         foreach (var tb in TaskbarEngine.Taskbars())
+        {
+            active.Add(tb);
             EmptyDesktop[tb] = !TaskbarEngine.WindowsOnMonitor(tb).visible;
+        }
+        foreach (var stale in HomeTop.Keys.Where(k => !active.Contains(k)).ToArray()) HomeTop.Remove(stale);
+        foreach (var stale in PeekUntil.Keys.Where(k => !active.Contains(k)).ToArray()) PeekUntil.Remove(stale);
         Tick();
     }
 

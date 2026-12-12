@@ -241,7 +241,9 @@ public static class HomescreenPresets
                     })
             };
             Directory.CreateDirectory(Config.Dir);
-            File.WriteAllText(SnapshotPath, JsonSerializer.Serialize(snap, Json));
+            var tmp = SnapshotPath + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(snap, Json));
+            File.Move(tmp, SnapshotPath, overwrite: true);
         }
         catch (Exception ex) { Config.Log(ex); }
     }

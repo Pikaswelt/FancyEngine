@@ -15,12 +15,13 @@ public static class Install
     public static string InstallDir { get; } =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "FancyEngine");
 
-    static string Exe => Environment.ProcessPath!;
+    static string Exe => Environment.ProcessPath ?? "";
     static string StartMenuLink => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "FancyEngine.lnk");
     const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\FancyEngine";
 
     public static bool IsInstalledCopy =>
-        Path.GetDirectoryName(Exe)!.TrimEnd('\\').Equals(InstallDir.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+        !string.IsNullOrEmpty(Exe) &&
+        (Path.GetDirectoryName(Exe) ?? "").TrimEnd('\\').Equals(InstallDir.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Beim Start aus dem Installationsordner: Einträge anlegen bzw. aktuell halten.</summary>
     public static void EnsureRegistered()
@@ -84,13 +85,19 @@ public static class Install
         catch { }
         foreach (var p in Process.GetProcessesByName("FancyEngine"))
         {
-            if (p.Id == Environment.ProcessId) continue;
-            try { if (!p.WaitForExit(5000)) p.Kill(); } catch { }
+            using (p)
+            {
+                if (p.Id == Environment.ProcessId) continue;
+                try { if (!p.WaitForExit(5000)) p.Kill(); } catch { }
+            }
         }
         foreach (var p in Process.GetProcessesByName("NovaShell"))
         {
-            if (p.Id == Environment.ProcessId) continue;
-            try { if (!p.WaitForExit(5000)) p.Kill(); } catch { }
+            using (p)
+            {
+                if (p.Id == Environment.ProcessId) continue;
+                try { if (!p.WaitForExit(5000)) p.Kill(); } catch { }
+            }
         }
         try { Autostart.Set(false); } catch { }
         try { File.Delete(StartMenuLink); } catch { }
@@ -98,9 +105,9 @@ public static class Install
         try { Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, false); } catch { }
         try { Registry.CurrentUser.DeleteSubKeyTree(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\NovaShell", false); } catch { }
 
-        // Programmordner löschen, sobald dieser Prozess beendet ist
+        // Programmordner löschen, sobald dieser Prozess beendet ist (ping statt timeout, da timeout ohne Konsole sofort abbricht)
         if (IsInstalledCopy)
-            Process.Start(new ProcessStartInfo("cmd.exe", $"/c timeout /t 2 /nobreak >nul & rmdir /s /q \"{InstallDir}\"")
+            Process.Start(new ProcessStartInfo("cmd.exe", $"/c ping -n 3 127.0.0.1 >nul & rmdir /s /q \"{InstallDir}\"")
             { CreateNoWindow = true, UseShellExecute = false })?.Dispose();
         MessageBox.Show("FancyEngine wurde deinstalliert.", "FancyEngine", MessageBoxButton.OK, MessageBoxImage.Information);
     }

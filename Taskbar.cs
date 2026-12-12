@@ -131,7 +131,7 @@ public static class TaskbarEngine
                 if (Appearance(state).Accent == "normal") Restore(tb);
             }
         }
-        foreach (var dead in CurrentState.Keys.Where(k => !live.Contains(k)).ToList())
+        foreach (var dead in CurrentState.Keys.Where(k => !live.Contains(k)).ToArray())
             CurrentState.Remove(dead);
         Reapply();
     }

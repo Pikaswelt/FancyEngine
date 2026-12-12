@@ -19,14 +19,21 @@ public static class VolumeEngine
 
     static Timer? _keep;
     static readonly object EnumLock = new();
+    static readonly object KeepLock = new();
+    static readonly object ApoLock = new();
+    static volatile bool _shuttingDown;
     static MMDeviceEnumerator? _sharedEnum;
 
     static MMDeviceEnumerator GetEnumeratorLocked() => _sharedEnum ??= new MMDeviceEnumerator();
 
     public static void Shutdown()
     {
-        _keep?.Dispose();
-        _keep = null;
+        _shuttingDown = true;
+        lock (KeepLock)
+        {
+            _keep?.Dispose();
+            _keep = null;
+        }
         lock (EnumLock)
         {
             try { _sharedEnum?.Dispose(); } catch { }
@@ -381,6 +388,7 @@ public static class VolumeEngine
         var dir = ApoConfigDir();
         if (dir == null) return "Equalizer APO ist nicht installiert.";
         var s = Config.Current;
+        lock (ApoLock)
         try
         {
             string renderStage = DetectApoStage(DataFlow.Render) ?? "pre-mix";
@@ -471,17 +479,21 @@ public static class VolumeEngine
     /// <summary>Startet/stoppt den Timer, der Ausgabe, Apps und Mikrofon auf Maximum hält, und wendet den Booster an.</summary>
     public static void Apply()
     {
+        _shuttingDown = false;
         var s = Config.Current;
         if (ApoConfigDir() != null) ApplyBoost();
         bool on = s.VolumeKeepMax || s.VolumeKeepMicMax;
-        if (on && _keep == null) _keep = new Timer(_ => Keep(), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(4));
-        else if (!on && _keep != null) { _keep.Dispose(); _keep = null; }
+        lock (KeepLock)
+        {
+            if (on && _keep == null) _keep = new Timer(_ => Keep(), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(4));
+            else if (!on && _keep != null) { _keep.Dispose(); _keep = null; }
+        }
     }
 
     static int _keeping;
     static void Keep()
     {
-        if (Interlocked.Exchange(ref _keeping, 1) == 1) return;
+        if (_shuttingDown || Interlocked.Exchange(ref _keeping, 1) == 1) return;
         try
         {
             var s = Config.Current;

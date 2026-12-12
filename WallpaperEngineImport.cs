@@ -193,7 +193,7 @@ public static class WallpaperEngineImporter
             var directCfg = Path.Combine(customFolder, "config.json");
             if (File.Exists(directCfg)) configJsonPath = directCfg;
         }
-        if (libraries.Count == 0) libraries = DiscoverSteamLibraries();
+        if (includeSteamLibraries && libraries.Count == 0) libraries = DiscoverSteamLibraries();
 
         var existingLookup = BuildExistingLookup();
         var items = new List<WallpaperEngineItem>();
@@ -763,11 +763,13 @@ public static class WallpaperEngineImporter
                 if ((type == "scene" || string.IsNullOrEmpty(type)) &&
                     ((mediaPath != null && Path.GetExtension(mediaPath).Equals(".json", StringComparison.OrdinalIgnoreCase) && LooksLikeScene(mediaPath)) || File.Exists(Path.Combine(folder, "scene.json")) ||
                      Directory.EnumerateFiles(folder, "*.pkg", SearchOption.AllDirectories).Any() ||
-                     Directory.EnumerateFiles(folder, "*.mpkg", SearchOption.AllDirectories).Any()))
+                     Directory.EnumerateFiles(folder, "*.mpkg", SearchOption.AllDirectories).Any() ||
+                     Directory.EnumerateFiles(folder, "*.wepkg", SearchOption.AllDirectories).Any()))
                 {
                     kind = WallpaperEngineItemKind.Scene;
                     mediaPath ??= Directory.EnumerateFiles(folder, "*.pkg", SearchOption.AllDirectories).FirstOrDefault()
                                   ?? Directory.EnumerateFiles(folder, "*.mpkg", SearchOption.AllDirectories).FirstOrDefault()
+                                  ?? Directory.EnumerateFiles(folder, "*.wepkg", SearchOption.AllDirectories).FirstOrDefault()
                                   ?? Path.Combine(folder, "scene.json");
                 }
                 else if (type == "web")
@@ -795,11 +797,13 @@ public static class WallpaperEngineImporter
                 else if (type == "scene" ||
                          File.Exists(Path.Combine(folder, "scene.json")) ||
                          Directory.EnumerateFiles(folder, "*.pkg", SearchOption.AllDirectories).Any() ||
-                         Directory.EnumerateFiles(folder, "*.mpkg", SearchOption.AllDirectories).Any())
+                         Directory.EnumerateFiles(folder, "*.mpkg", SearchOption.AllDirectories).Any() ||
+                         Directory.EnumerateFiles(folder, "*.wepkg", SearchOption.AllDirectories).Any())
                 {
                     kind = WallpaperEngineItemKind.Scene;
                     mediaPath ??= Directory.EnumerateFiles(folder, "*.pkg", SearchOption.AllDirectories).FirstOrDefault()
                                   ?? Directory.EnumerateFiles(folder, "*.mpkg", SearchOption.AllDirectories).FirstOrDefault()
+                                  ?? Directory.EnumerateFiles(folder, "*.wepkg", SearchOption.AllDirectories).FirstOrDefault()
                                   ?? (File.Exists(Path.Combine(folder, "scene.json")) ? Path.Combine(folder, "scene.json") : jsonPath);
                 }
                 else if (type == "video")
@@ -896,7 +900,10 @@ public static class WallpaperEngineImporter
         try
         {
             var cleaned = rel.Replace('/', '\\').TrimStart('\\');
-            var p = Path.Combine(folder, cleaned);
+            if (Path.IsPathRooted(cleaned)) return null;
+            var baseDir = Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            var p = Path.GetFullPath(Path.Combine(folder, cleaned));
+            if (!p.StartsWith(baseDir, StringComparison.OrdinalIgnoreCase)) return null;
             return File.Exists(p) ? p : null;
         }
         catch { return null; }
@@ -1115,7 +1122,10 @@ public static class WallpaperEngineImporter
         var stem = BuildSafeFileStem(item);
         var path = Path.Combine(Config.WallpaperDir, stem + ext);
         if (File.Exists(path))
-            return Path.Combine(Config.WallpaperDir, $"{stem} [{item.Id}]{ext}");
+        {
+            var safeId = SceneWallpaper.SanitizeDirName(string.IsNullOrWhiteSpace(item.Id) ? "id" : item.Id);
+            return Path.Combine(Config.WallpaperDir, $"{stem} [{safeId}]{ext}");
+        }
         return path;
     }
 
@@ -1477,7 +1487,10 @@ public static class WallpaperEngineImporter
 
     static async Task<string?> DownloadUrlToLibraryAsync(string url, string rawTitle, string? idSuffix, CancellationToken ct)
     {
-        using var resp = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var dlUri) ||
+            (dlUri.Scheme != Uri.UriSchemeHttp && dlUri.Scheme != Uri.UriSchemeHttps))
+            return null;
+        using var resp = await Http.GetAsync(dlUri, HttpCompletionOption.ResponseHeadersRead, ct);
         if (!resp.IsSuccessStatusCode) return null;
 
         var contentType = resp.Content.Headers.ContentType?.MediaType?.ToLowerInvariant() ?? "";
