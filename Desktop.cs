@@ -667,6 +667,103 @@ public abstract class WidgetWindow : Window
     /// <summary>True direkt nach einem Ziehvorgang, damit ein Klick-Handler die App nicht versehentlich startet.</summary>
     protected bool WasDragged => _dragMoved;
 
+    // ---------- Individuelle & globale Widget-Farben ----------
+    protected bool TryResolveTextColor(out Color color)
+    {
+        var raw = !string.IsNullOrWhiteSpace(Cfg.TextColor) ? Cfg.TextColor : Config.Current.WidgetTextColor;
+        if (!string.IsNullOrWhiteSpace(raw) && Theme.TryParse(raw, out color))
+            return true;
+        color = default;
+        return false;
+    }
+
+    protected Brush TextBrush(Brush fallback, byte? alphaOverride = null)
+    {
+        if (!TryResolveTextColor(out var c)) return fallback;
+        byte a = alphaOverride is byte ov ? (byte)((c.A * ov + 127) / 255) : c.A;
+        return Theme.Frozen(new SolidColorBrush(Color.FromArgb(a, c.R, c.G, c.B)));
+    }
+
+    protected bool TryResolveBackgroundColor(out Color color, out bool isExplicitAlpha)
+    {
+        var raw = !string.IsNullOrWhiteSpace(Cfg.BackgroundColor) ? Cfg.BackgroundColor : Config.Current.WidgetBackgroundColor;
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            color = default;
+            isExplicitAlpha = false;
+            return false;
+        }
+        var trimmed = raw.Trim();
+        if (trimmed.Equals("transparent", StringComparison.OrdinalIgnoreCase))
+        {
+            color = Colors.Transparent;
+            isExplicitAlpha = true;
+            return true;
+        }
+        if (Theme.TryParse(trimmed, out color))
+        {
+            isExplicitAlpha = trimmed.StartsWith('#') && trimmed.Length == 9;
+            return true;
+        }
+        isExplicitAlpha = false;
+        return false;
+    }
+
+    protected static byte ResolveBackgroundAlpha(Color bg, bool explicitAlpha) =>
+        explicitAlpha ? bg.A : (byte)Math.Round(Math.Clamp(Config.Current.WidgetBackgroundOpacity, 0, 1) * 255);
+
+    protected static bool IsLightColor(Color c) => (0.299 * c.R + 0.587 * c.G + 0.114 * c.B) > 165;
+
+    protected static Brush MakeBackgroundBorderBrush(Color bg, byte bgAlpha)
+    {
+        if (bgAlpha == 0) return Brushes.Transparent;
+        return IsLightColor(bg)
+            ? Theme.Frozen(new SolidColorBrush(Color.FromArgb(0x2A, 0, 0, 0)))
+            : Theme.Frozen(new SolidColorBrush(Color.FromArgb(0x38, 255, 255, 255)));
+    }
+
+    protected static double ContrastRatio(Color a, Color b)
+    {
+        static double Lin(byte ch)
+        {
+            double s = ch / 255.0;
+            return s <= 0.03928 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4);
+        }
+        double la = 0.2126 * Lin(a.R) + 0.7152 * Lin(a.G) + 0.0722 * Lin(a.B);
+        double lb = 0.2126 * Lin(b.R) + 0.7152 * Lin(b.G) + 0.0722 * Lin(b.B);
+        return (Math.Max(la, lb) + 0.05) / (Math.Min(la, lb) + 0.05);
+    }
+
+    /// <summary>
+    /// Wendet die konfigurierte Hintergrundfarbe (pro Widget oder global) auf eine Widget-Karte an.
+    /// Gibt true zurück, wenn ein sichtbarer Hintergrund gezeichnet wird.
+    /// </summary>
+    protected bool ApplyCardBackground(Border card, bool hasDefaultGlass = true)
+    {
+        if (TryResolveBackgroundColor(out var bg, out bool explicitAlpha))
+        {
+            byte a = ResolveBackgroundAlpha(bg, explicitAlpha);
+            if (a == 0)
+            {
+                card.Background = Brushes.Transparent;
+                card.BorderBrush = Brushes.Transparent;
+                return false;
+            }
+            card.Background = Theme.Frozen(new SolidColorBrush(Color.FromArgb(a, bg.R, bg.G, bg.B)));
+            card.BorderBrush = MakeBackgroundBorderBrush(bg, a);
+            return true;
+        }
+        if (hasDefaultGlass)
+        {
+            card.SetResourceReference(Border.BackgroundProperty, "CardGlassBrush");
+            card.SetResourceReference(Border.BorderBrushProperty, "CardEdgeBrush");
+            return true;
+        }
+        card.Background = Brushes.Transparent;
+        card.BorderBrush = Brushes.Transparent;
+        return false;
+    }
+
     bool _dragCandidate;
     bool _dragMoved;
     Point _dragStartScreen;

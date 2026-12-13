@@ -34,15 +34,17 @@ public sealed class CountdownWidget : WidgetWindow
         Effect = InfoCard.CardShadow,
     };
     readonly Border _image = new() { CornerRadius = new CornerRadius(19) };
+    readonly Border _shade = new() { CornerRadius = new CornerRadius(19), Background = ShadeBrush };
     readonly Border _chip = new() { CornerRadius = new CornerRadius(10), Padding = new Thickness(10, 3, 10, 4), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
     readonly TextBlock _chipText = new() { FontSize = 9.5, FontWeight = FontWeights.Bold, Foreground = Brushes.White };
     readonly TextBlock _title = new() { FontSize = 26, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, TextTrimming = TextTrimming.CharacterEllipsis };
     readonly TextBlock _date = new() { FontSize = 12, Foreground = InfoCard.Dim, Margin = new Thickness(0, 1, 0, 10) };
     readonly StackPanel _units = new() { Orientation = Orientation.Horizontal };
     readonly TextBlock _message = new() { FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap };
-    readonly (TextBlock Value, TextBlock Label)[] _cells = new (TextBlock, TextBlock)[4];
+    readonly (TextBlock Value, TextBlock Label, Border Box)[] _cells = new (TextBlock, TextBlock, Border)[4];
     readonly DispatcherTimer _timer = new(DispatcherPriority.Background);
     string? _loadedImage;
+    bool _hasLoadedImageFile;
 
     public CountdownWidget() : base("countdown")
     {
@@ -53,25 +55,23 @@ public sealed class CountdownWidget : WidgetWindow
             System.Windows.Documents.Typography.SetNumeralAlignment(v, FontNumeralAlignment.Tabular);
             var l = new TextBlock { FontSize = 8.5, FontWeight = FontWeights.Bold, Foreground = InfoCard.Dim, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, -2, 0, 0) };
             l.Text = Txt.Spaced(labels[i]);
-            _cells[i] = (v, l);
-            _units.Children.Add(new Border
+            var box = new Border
             {
                 Width = 72, Padding = new Thickness(0, 5, 0, 7), Margin = new Thickness(0, 0, 8, 0), CornerRadius = new CornerRadius(12),
                 Background = CellFill,
                 BorderBrush = CellEdge, BorderThickness = new Thickness(1),
                 Child = new StackPanel { Children = { v, l } }
-            });
+            };
+            _cells[i] = (v, l, box);
+            _units.Children.Add(box);
         }
         _card.SetResourceReference(Border.BorderBrushProperty, "CardEdgeBrush");
         _chip.Child = _chipText;
         _chip.SetResourceReference(Border.BackgroundProperty, "AccentSoftBrush");
 
-        // Dunkler Verlauf von unten, damit die Schrift auf jedem Bild lesbar bleibt
-        var shade = new Border { CornerRadius = new CornerRadius(19), Background = ShadeBrush };
-
         var bottom = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom, Children = { _title, _date, _units, _message } };
         var content = new Grid { Margin = new Thickness(20, 16, 20, 16), Children = { _chip, bottom } };
-        _card.Child = new Grid { Children = { _image, shade, content } };
+        _card.Child = new Grid { Children = { _image, _shade, content } };
         SetBody(_card);
 
         _card.Cursor = System.Windows.Input.Cursors.Hand;
@@ -93,29 +93,104 @@ public sealed class CountdownWidget : WidgetWindow
     {
         var s = Config.Current;
         var f = Txt.Font;
+        var primary = TextBrush(Brushes.White);
+        var dim = TextBrush(InfoCard.Dim, 0xA8);
         _title.FontFamily = _date.FontFamily = _message.FontFamily = _chipText.FontFamily = f;
-        foreach (var (v, l) in _cells) { v.FontFamily = f; l.FontFamily = f; }
+        _title.Foreground = _message.Foreground = _chipText.Foreground = primary;
+        _date.Foreground = dim;
+        foreach (var (v, l, _) in _cells)
+        {
+            v.FontFamily = f;
+            l.FontFamily = f;
+            v.Foreground = primary;
+            l.Foreground = dim;
+        }
 
         _title.Text = string.IsNullOrWhiteSpace(s.CountdownTitle) ? "Release" : s.CountdownTitle.Trim();
         LoadImage(s.CountdownImage);
+        ApplyBackgroundStyle();
         Tick();
         base.ApplyConfig();
     }
 
+    void ApplyBackgroundStyle()
+    {
+        if (TryResolveBackgroundColor(out var bg, out bool explicitAlpha))
+        {
+            byte a = ResolveBackgroundAlpha(bg, explicitAlpha);
+            bool light = a > 0 && IsLightColor(bg);
+            _card.BorderBrush = MakeBackgroundBorderBrush(bg, a);
+            if (_hasLoadedImageFile)
+            {
+                if (a == 0)
+                {
+                    _shade.Visibility = Visibility.Collapsed;
+                }
+                else
+                {
+                    _shade.Visibility = Visibility.Visible;
+                    _shade.Background = Theme.Frozen(new LinearGradientBrush(new GradientStopCollection
+                    {
+                        new(Color.FromArgb((byte)(a * 0.14), bg.R, bg.G, bg.B), 0),
+                        new(Color.FromArgb((byte)(a * 0.45), bg.R, bg.G, bg.B), 0.45),
+                        new(Color.FromArgb((byte)Math.Min(255, a * 0.95), bg.R, bg.G, bg.B), 1),
+                    }, new Point(0, 0), new Point(0, 1)));
+                }
+            }
+            else
+            {
+                _image.Background = a == 0
+                    ? Brushes.Transparent
+                    : Theme.Frozen(new SolidColorBrush(Color.FromArgb(a, bg.R, bg.G, bg.B)));
+                _shade.Visibility = Visibility.Collapsed;
+            }
+
+            var cellFill = a == 0
+                ? Theme.Frozen(new SolidColorBrush(Color.FromArgb(0x36, 0x10, 0x0C, 0x1A)))
+                : (light
+                    ? Theme.Frozen(new SolidColorBrush(Color.FromArgb(0x20, 0, 0, 0)))
+                    : Theme.Frozen(new SolidColorBrush(Color.FromArgb(0x48, 0, 0, 0))));
+            var cellEdge = light
+                ? Theme.Frozen(new SolidColorBrush(Color.FromArgb(0x28, 0, 0, 0)))
+                : CellEdge;
+            foreach (var (_, _, box) in _cells)
+            {
+                box.Background = cellFill;
+                box.BorderBrush = cellEdge;
+            }
+            return;
+        }
+
+        _card.SetResourceReference(Border.BorderBrushProperty, "CardEdgeBrush");
+        _shade.Background = ShadeBrush;
+        _shade.Visibility = Visibility.Visible;
+        if (!_hasLoadedImageFile) ApplyDefaultAccentBackdrop();
+        foreach (var (_, _, box) in _cells)
+        {
+            box.Background = CellFill;
+            box.BorderBrush = CellEdge;
+        }
+    }
+
+    void ApplyDefaultAccentBackdrop()
+    {
+        var a = Theme.Accent;
+        _image.Background = new RadialGradientBrush(
+            new GradientStopCollection
+            {
+                new(Color.FromArgb(0xC0, a.R, a.G, a.B), 0),
+                new(Color.FromArgb(0xD8, 0x16, 0x12, 0x22), 1),
+            }) { Center = new Point(0.85, 0.1), GradientOrigin = new Point(0.85, 0.1), RadiusX = 0.9, RadiusY = 1.2 };
+    }
+
     void LoadImage(string? path)
     {
-        if (path == _loadedImage) return;
+        if (path == _loadedImage && (_hasLoadedImageFile || string.IsNullOrWhiteSpace(path))) return;
         _loadedImage = path;
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
         {
-            // Ohne Bild: Glas mit Leuchten in der Akzentfarbe
-            var a = Theme.Accent;
-            _image.Background = new RadialGradientBrush(
-                new GradientStopCollection
-                {
-                    new(Color.FromArgb(0xC0, a.R, a.G, a.B), 0),
-                    new(Color.FromArgb(0xD8, 0x16, 0x12, 0x22), 1),
-                }) { Center = new Point(0.85, 0.1), GradientOrigin = new Point(0.85, 0.1), RadiusX = 0.9, RadiusY = 1.2 };
+            _hasLoadedImageFile = false;
+            ApplyDefaultAccentBackdrop();
             return;
         }
         try
@@ -129,12 +204,14 @@ public sealed class CountdownWidget : WidgetWindow
             bmp.EndInit();
             bmp.Freeze();
             _image.Background = new ImageBrush(bmp) { Stretch = Stretch.UniformToFill, AlignmentY = AlignmentY.Center };
+            _hasLoadedImageFile = true;
         }
         catch (Exception ex)
         {
             Config.Log(ex);
             _loadedImage = null;
-            LoadImage(null);
+            _hasLoadedImageFile = false;
+            ApplyDefaultAccentBackdrop();
         }
     }
 

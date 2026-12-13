@@ -82,16 +82,15 @@ jobs:
         run: |
           SETUP_EXE="setup-out/FancyEngine-Setup-${VER}.exe"
           cat <<'EOF' > release-notes.md
-          ## FancyEngine v0.6.24
+          ## FancyEngine v0.6.25
 
-          ### Neu in v0.6.24: Multi-Monitor-Verwaltung pro Bildschirm
-          - **Interaktive Bildschirm-Übersicht im Hintergrund-Tab:** Zeigt alle angeschlossenen Monitore im echten Layout mit Auflösung, Vorschau, Status-Badge und „Identifizieren“-Overlay (1, 2, 3 …).
-          - **Alles pro Bildschirm einstellbar:** Jeder Monitor lässt sich frei auf **Vollständig (Wallpaper + Widgets & Apps)**, **Nur animierter Hintergrund** oder **Aus (Windows-Standard)** stellen – inkl. Schnell-Vorlagen (z. B. *Haupt = Voll · Neben = Nur Hintergrund*).
-          - **Eigene Wallpaper, Klonen & Spannen:** Pro Bildschirm eigene Videos, Web-, Szenen-, App-, YouTube- oder Bild-Hintergründe, eigene Zufalls-Playlist und eigener Ton/Lautstärke – oder Klonen/Spannen über alle Monitore.
-          - **Widgets & Desktop-Apps pro Bildschirm:** Jedes Widget und jede Desktop-App kann gezielt einem Bildschirm zugewiesen, verschoben oder per Klick dorthin geholt werden; Pausieren bei Vollbild/Spielen erfolgt jetzt unabhängig pro Bildschirm.
+          ### Neu in v0.6.25: Eigene Schrift- & Hintergrundfarben für alle Widgets
+          - **Schrift- & Hintergrundfarbe pro Widget anpassbar:** Jedes Desktop-Widget (Text-Banner, Uhr & Datum, Kalender, Audio-Visualizer, Spotify / Musik, Wetter, System-Monitor, Release-Countdown, Discord & Dock) lässt sich jetzt einzeln einfärben – mit Schnellfarben, nativem Windows-Farbwähler, Hex-Code und 1-Klick-Reset auf Standard.
+          - **Globale Widget-Farben & Transparenz:** Unter *Desktop & Widgets* gibt es jetzt zentrale Standard-Farben für alle Widgets sowie einen Regler für die **Hintergrund-Deckkraft** (0 % transparent bis 100 % voll deckend) und eine **Transparent**-Auswahl.
+          - **Stabilitäts- & Performance-Fixes:** Verhindert Einfrieren/Abstürze bei mehreren gleichzeitigen Popups und beseitigt Toast-Verzögerungen im UI-Thread.
 
           ### Download
-          - **`FancyEngine-Setup-0.6.24.exe`** – Empfohlener 1-Klick-Installer (kein Admin, kein .NET nötig)
+          - **`FancyEngine-Setup-0.6.25.exe`** – Empfohlener 1-Klick-Installer (kein Admin, kein .NET nötig)
           - **`FancyEngine-win-x64.zip`** – Portable / Auto-Updater-Archiv (kein Admin, kein .NET nötig)
           EOF
 

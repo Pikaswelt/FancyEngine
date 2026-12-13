@@ -208,6 +208,9 @@ public static class HomescreenPresets
         public bool ClockShowSeconds { get; set; }
         public string VisualizerStyle { get; set; } = "flow";
         public double VisualizerWidth { get; set; } = 300;
+        public string? WidgetTextColor { get; set; }
+        public string? WidgetBackgroundColor { get; set; }
+        public double WidgetBackgroundOpacity { get; set; } = 0.85;
         public string? ActivePreset { get; set; }
         public Dictionary<string, WidgetConfig> Widgets { get; set; } = new();
     }
@@ -228,6 +231,9 @@ public static class HomescreenPresets
                 ClockShowSeconds = s.ClockShowSeconds,
                 VisualizerStyle = s.VisualizerStyle,
                 VisualizerWidth = s.VisualizerWidth,
+                WidgetTextColor = s.WidgetTextColor,
+                WidgetBackgroundColor = s.WidgetBackgroundColor,
+                WidgetBackgroundOpacity = s.WidgetBackgroundOpacity,
                 ActivePreset = s.ActivePreset,
                 Widgets = s.Widgets
                     .Where(kv => !kv.Key.StartsWith("icon:"))
@@ -237,7 +243,10 @@ public static class HomescreenPresets
                         X = kv.Value.X,
                         Y = kv.Value.Y,
                         Scale = kv.Value.Scale,
-                        Opacity = kv.Value.Opacity
+                        Opacity = kv.Value.Opacity,
+                        MonitorId = kv.Value.MonitorId,
+                        TextColor = kv.Value.TextColor,
+                        BackgroundColor = kv.Value.BackgroundColor
                     })
             };
             Directory.CreateDirectory(Config.Dir);
@@ -265,6 +274,9 @@ public static class HomescreenPresets
             s.ClockShowSeconds = snap.ClockShowSeconds;
             s.VisualizerStyle = snap.VisualizerStyle;
             s.VisualizerWidth = snap.VisualizerWidth;
+            s.WidgetTextColor = snap.WidgetTextColor;
+            s.WidgetBackgroundColor = snap.WidgetBackgroundColor;
+            s.WidgetBackgroundOpacity = snap.WidgetBackgroundOpacity;
             s.ActivePreset = snap.ActivePreset;
             foreach (var key in AllWidgetKeys)
             {

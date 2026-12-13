@@ -74,6 +74,7 @@ public sealed class WeatherWidget : WidgetWindow
 {
     static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(12) };
 
+    readonly Border _card;
     readonly TextBlock _place = InfoCard.Caption();
     readonly TextBlock _glyph = new() { FontSize = 34, Foreground = Brushes.White, FontFamily = new FontFamily("Segoe UI Symbol"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
     readonly TextBlock _temp = new() { FontSize = 40, FontWeight = FontWeights.Light, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center };
@@ -88,7 +89,8 @@ public sealed class WeatherWidget : WidgetWindow
     {
         var head = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 0), Children = { _glyph, _temp } };
         var body = new StackPanel { MinWidth = 220, Children = { _place, head, _desc, _range, _days } };
-        SetBody(InfoCard.Make(body));
+        _card = InfoCard.Make(body);
+        SetBody(_card);
         _refresh.Tick += (_, _) => _ = Load();
         DesktopLayer.CoveredChanged += OnCovered;
         Closed += (_, _) => { _refresh.Stop(); DesktopLayer.CoveredChanged -= OnCovered; };
@@ -112,6 +114,20 @@ public sealed class WeatherWidget : WidgetWindow
     {
         var f = Txt.Font;
         _place.FontFamily = _temp.FontFamily = _desc.FontFamily = _range.FontFamily = f;
+        var primary = TextBrush(Brushes.White);
+        var dim = TextBrush(InfoCard.Dim, 0xA8);
+        _glyph.Foreground = _temp.Foreground = _desc.Foreground = primary;
+        _place.Foreground = _range.Foreground = dim;
+        foreach (var sp in _days.Children)
+        {
+            if (sp is StackPanel dayCol && dayCol.Children.Count >= 3)
+            {
+                if (dayCol.Children[0] is TextBlock t0) { t0.FontFamily = f; t0.Foreground = dim; }
+                if (dayCol.Children[1] is TextBlock t1) t1.Foreground = primary;
+                if (dayCol.Children[2] is TextBlock t2) { t2.FontFamily = f; t2.Foreground = dim; }
+            }
+        }
+        ApplyCardBackground(_card, hasDefaultGlass: true);
         var s = Config.Current;
         if (IsLoaded && $"{s.WeatherLat},{s.WeatherLon}" != _loadedFor) _ = Load();
         base.ApplyConfig();
@@ -144,6 +160,8 @@ public sealed class WeatherWidget : WidgetWindow
 
             _days.Children.Clear();
             var dates = daily.GetProperty("time");
+            var primaryFg = TextBrush(Brushes.White);
+            var dimFg = TextBrush(InfoCard.Dim, 0xA8);
             for (int i = 1; i < dates.GetArrayLength() && i <= 3; i++)
             {
                 var date = DateTime.Parse(dates[i].GetString()!, CultureInfo.InvariantCulture);
@@ -153,9 +171,9 @@ public sealed class WeatherWidget : WidgetWindow
                     Margin = new Thickness(0, 0, i < 3 ? 22 : 0, 0),
                     Children =
                     {
-                        new TextBlock { Text = date.ToString("ddd", CultureInfo.CurrentCulture).TrimEnd('.').ToUpper(), FontSize = 9.5, FontWeight = FontWeights.Bold, Foreground = InfoCard.Dim, FontFamily = Txt.Font },
-                        new TextBlock { Text = g, FontSize = 16, Foreground = Brushes.White, FontFamily = new FontFamily("Segoe UI Symbol"), Margin = new Thickness(0, 2, 0, 0) },
-                        new TextBlock { Text = $"{Math.Round(daily.GetProperty("temperature_2m_max")[i].GetDouble()):0}° / {Math.Round(daily.GetProperty("temperature_2m_min")[i].GetDouble()):0}°", FontSize = 11, Foreground = InfoCard.Dim, FontFamily = Txt.Font },
+                        new TextBlock { Text = date.ToString("ddd", CultureInfo.CurrentCulture).TrimEnd('.').ToUpper(), FontSize = 9.5, FontWeight = FontWeights.Bold, Foreground = dimFg, FontFamily = Txt.Font },
+                        new TextBlock { Text = g, FontSize = 16, Foreground = primaryFg, FontFamily = new FontFamily("Segoe UI Symbol"), Margin = new Thickness(0, 2, 0, 0) },
+                        new TextBlock { Text = $"{Math.Round(daily.GetProperty("temperature_2m_max")[i].GetDouble()):0}° / {Math.Round(daily.GetProperty("temperature_2m_min")[i].GetDouble()):0}°", FontSize = 11, Foreground = dimFg, FontFamily = Txt.Font },
                     }
                 });
             }
@@ -207,8 +225,9 @@ public sealed class WeatherWidget : WidgetWindow
 // ======================================================================
 public sealed class SystemWidget : WidgetWindow
 {
+    readonly Border _card;
     readonly DispatcherTimer _timer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(2) };
-    readonly (TextBlock Value, Border Fill, FrameworkElement Row) _cpu, _ram, _bat;
+    readonly (TextBlock Label, TextBlock Value, Border Track, Border Fill, FrameworkElement Row) _cpu, _ram, _bat;
     long _idle, _total;
     const double BarWidth = 180;
 
@@ -217,7 +236,8 @@ public sealed class SystemWidget : WidgetWindow
         _cpu = Meter("CPU");
         _ram = Meter("RAM");
         _bat = Meter("AKKU");
-        SetBody(InfoCard.Make(new StackPanel { Children = { _cpu.Row, _ram.Row, _bat.Row } }));
+        _card = InfoCard.Make(new StackPanel { Children = { _cpu.Row, _ram.Row, _bat.Row } });
+        SetBody(_card);
         _timer.Tick += (_, _) => Tick();
         DesktopLayer.CoveredChanged += OnCovered;
         Closed += (_, _) => { _timer.Stop(); DesktopLayer.CoveredChanged -= OnCovered; };
@@ -231,27 +251,35 @@ public sealed class SystemWidget : WidgetWindow
         else { Tick(); _timer.Start(); }
     }
 
-    (TextBlock, Border, FrameworkElement) Meter(string name)
+    (TextBlock, TextBlock, Border, Border, FrameworkElement) Meter(string name)
     {
         var label = InfoCard.Caption();
         label.Text = Txt.Spaced(name);
         var value = new TextBlock { FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Right };
         System.Windows.Documents.Typography.SetNumeralAlignment(value, FontNumeralAlignment.Tabular);
+        var track = new Border { Height = 5, CornerRadius = new CornerRadius(2.5), Background = InfoCard.Faint };
         var fill = new Border { Height = 5, CornerRadius = new CornerRadius(2.5), HorizontalAlignment = HorizontalAlignment.Left, Width = 0 };
         fill.SetResourceReference(Border.BackgroundProperty, "AccentBarBrush");
         var top = new Grid { Children = { label, value } };
-        var bar = new Grid { Margin = new Thickness(0, 7, 0, 0), Children = { new Border { Height = 5, CornerRadius = new CornerRadius(2.5), Background = InfoCard.Faint }, fill } };
+        var bar = new Grid { Margin = new Thickness(0, 7, 0, 0), Children = { track, fill } };
         var row = new StackPanel { Width = BarWidth, Margin = new Thickness(0, 4, 0, 6), Children = { top, bar } };
-        return (value, fill, row);
+        return (label, value, track, fill, row);
     }
 
     public override void ApplyConfig()
     {
+        var primary = TextBrush(Brushes.White);
+        var dim = TextBrush(InfoCard.Dim, 0xA8);
+        var trackBrush = TextBrush(InfoCard.Faint, 0x36);
         foreach (var m in new[] { _cpu, _ram, _bat })
         {
             m.Value.FontFamily = Txt.Font;
-            ((TextBlock)((Grid)((StackPanel)m.Row).Children[0]).Children[0]).FontFamily = Txt.Font;
+            m.Value.Foreground = primary;
+            m.Label.FontFamily = Txt.Font;
+            m.Label.Foreground = dim;
+            m.Track.Background = trackBrush;
         }
+        ApplyCardBackground(_card, hasDefaultGlass: true);
         base.ApplyConfig();
     }
 
@@ -284,7 +312,7 @@ public sealed class SystemWidget : WidgetWindow
         }
     }
 
-    static void Set((TextBlock Value, Border Fill, FrameworkElement Row) m, double v, string? text)
+    static void Set((TextBlock Label, TextBlock Value, Border Track, Border Fill, FrameworkElement Row) m, double v, string? text)
     {
         m.Value.Text = text ?? $"{v * 100:0} %";
         m.Fill.Width = BarWidth * v;

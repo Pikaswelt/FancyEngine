@@ -22,7 +22,7 @@ public partial class SettingsWindow : Window
         ("os",        "\uE770", "OS",                 null,                 "os zentrale betriebssystem shell desktop modus"),
         ("presets",   "",      "Vorlagen",           null,                 "presets homescreens layouts themes designs"),
 
-        ("desktop",   "",      "Desktop & Widgets",  "DESKTOP & MENÜS",    "widgets uhr kalender wetter spotify musik discord countdown visualizer banner anordnen"),
+        ("desktop",   "",      "Desktop & Widgets",  "DESKTOP & MENÜS",    "widgets uhr kalender wetter spotify musik discord countdown visualizer banner anordnen schriftfarbe hintergrundfarbe farbe textfarbe"),
         ("apps",      "",      "Desktop-Apps",       null,                 "symbole icons verknüpfungen website shortcuts"),
         ("dock",      "",      "Dock",               null,                 "leiste angeheftet programme schnellstart"),
         ("startmenu", "\uE71D", "Startmenü",          null,                 "windows taste start button symbol launcher angeheftet menü"),
@@ -1186,6 +1186,31 @@ public partial class SettingsWindow : Window
             Row("Taskleiste & Ausblenden", "Transparenz, Acryl und automatisches Ausblenden findest du gebündelt unter „Taskleiste“",
                 Btn("Zur Taskleiste →", () => ShowPage("taskbar")), "")));
 
+        // ---- Globale Widget-Farben (Standard für alle Widgets, pro Widget überschreibbar) ----
+        p.Children.Add(Section("Widget-Farben (Standard für alle Widgets)"));
+        p.Children.Add(Card(
+            WidgetColorRow(
+                "Schriftfarbe (Alle Widgets)",
+                string.IsNullOrWhiteSpace(s.WidgetTextColor)
+                    ? "Standard (Weiß) – kann unten pro Widget einzeln überschrieben werden"
+                    : $"Aktiv für alle Widgets: {s.WidgetTextColor} (einzeln pro Widget überschreibbar)",
+                s.WidgetTextColor,
+                isBackground: false,
+                v => { s.WidgetTextColor = v; Changed(); RefreshPage("desktop"); },
+                glyph: "\uE8D2"),
+            WidgetColorRow(
+                "Hintergrundfarbe (Alle Widgets)",
+                string.IsNullOrWhiteSpace(s.WidgetBackgroundColor)
+                    ? "Standard-Glas – kann unten pro Widget einzeln überschrieben werden"
+                    : $"Aktiv für alle Widgets: {s.WidgetBackgroundColor} (einzeln pro Widget überschreibbar)",
+                s.WidgetBackgroundColor,
+                isBackground: true,
+                v => { s.WidgetBackgroundColor = v; Changed(); RefreshPage("desktop"); },
+                glyph: "\uE790"),
+            Row("Hintergrund-Deckkraft",
+                "Transparenz für eigene Widget-Hintergrundfarben (0 % = transparent · 85 % = Glas · 100 % = voll deckend)",
+                SliderBox(0.0, 1.0, s.WidgetBackgroundOpacity, v => v <= 0.005 ? "Aus (0 %)" : $"{v * 100:0} %", v => s.WidgetBackgroundOpacity = Math.Round(v, 2), snap: 0.05))));
+
         // ---- Kompakte Schnell-Übersicht aller 10 Widgets (sofort erkennbar, was an/aus ist) ----
         p.Children.Add(Section("Widgets ein- & ausschalten"));
         var quickGrid = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2, Margin = new Thickness(0, 6, 0, 8) };
@@ -1289,6 +1314,26 @@ public partial class SettingsWindow : Window
             Row(name, desc, Toggle(c.Enabled, v => { c.Enabled = v; RefreshPage("desktop"); }), glyph),
             Row("Größe", null, SliderBox(0.5, 2.5, c.Scale, v => $"{v * 100:0} %", v => c.Scale = v)),
             Row("Deckkraft", null, SliderBox(0.2, 1, c.Opacity, v => $"{v * 100:0} %", v => c.Opacity = v)),
+            WidgetColorRow(
+                key == "visualizer" ? "Wellenfarbe" : "Schriftfarbe",
+                string.IsNullOrWhiteSpace(c.TextColor)
+                    ? (string.IsNullOrWhiteSpace(s.WidgetTextColor)
+                        ? (key == "visualizer" ? "Standard (Akzentfarbe)" : "Standard (Weiß)")
+                        : $"Standard (übernimmt global: {s.WidgetTextColor})")
+                    : $"Eigene Farbe: {c.TextColor}",
+                c.TextColor,
+                isBackground: false,
+                v => { c.TextColor = v; Changed(); RefreshPage("desktop"); }),
+            WidgetColorRow(
+                "Hintergrundfarbe",
+                string.IsNullOrWhiteSpace(c.BackgroundColor)
+                    ? (string.IsNullOrWhiteSpace(s.WidgetBackgroundColor)
+                        ? (key is "clock" or "visualizer" ? "Standard (ohne Hintergrund)" : "Standard-Glas")
+                        : $"Standard (übernimmt global: {s.WidgetBackgroundColor})")
+                    : $"Eigener Hintergrund: {c.BackgroundColor}",
+                c.BackgroundColor,
+                isBackground: true,
+                v => { c.BackgroundColor = v; Changed(); RefreshPage("desktop"); }),
         };
         switch (key)
         {
@@ -5619,6 +5664,137 @@ public partial class SettingsWindow : Window
         box.LostFocus += (_, _) => { if (Theme.TryParse(box.Text, out Color _)) onPick(box.Text.Trim()); };
         box.KeyDown += (_, e) => { if (e.Key == Key.Enter && Theme.TryParse(box.Text, out Color _)) onPick(box.Text.Trim()); };
         return new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Children = { wrap, box } };
+    }
+
+    FrameworkElement WidgetColorRow(string title, string desc, string? currentHex, bool isBackground, Action<string?> onPick, string? glyph = null)
+    {
+        string[] palette = isBackground
+            ? ["transparent", "#141220", "#000000", "#0D1B2A", "#221238", "#0E241C", "#2B1018", "#2B2E3B", "#ECEFF4", "#FFFFFF"]
+            : ["#FFFFFF", "#E2F4FF", "#38C6F4", "#FFD60A", "#FF9F0A", "#FF453A", "#FF6FAE", "#BF5AF2", "#30D158", "#181822"];
+
+        bool hasCustom = !string.IsNullOrWhiteSpace(currentHex);
+        bool isTransparent = isBackground && string.Equals(currentHex?.Trim(), "transparent", StringComparison.OrdinalIgnoreCase);
+
+        // Rechte Aktionsleiste: Vorschau + nativer Farbwähler + Standard-Reset
+        var preview = new Border
+        {
+            Width = 22, Height = 22, CornerRadius = new CornerRadius(11),
+            Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center,
+            BorderThickness = new Thickness(1),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(0x55, 255, 255, 255)),
+            ToolTip = hasCustom ? currentHex : "Standard"
+        };
+        if (isTransparent)
+        {
+            preview.Background = new SolidColorBrush(Color.FromArgb(0x20, 255, 255, 255));
+            preview.Child = new Line { X1 = 3, Y1 = 17, X2 = 17, Y2 = 3, Stroke = new SolidColorBrush(Color.FromRgb(0xFF, 0x5A, 0x5F)), StrokeThickness = 2 };
+        }
+        else if (hasCustom && Theme.TryParse(currentHex!, out var parsedCol))
+        {
+            preview.Background = Theme.Frozen(new SolidColorBrush(parsedCol));
+        }
+        else
+        {
+            preview.Background = new SolidColorBrush(Color.FromArgb(0x18, 255, 255, 255));
+            preview.Child = new TextBlock { Text = "–", FontSize = 11, Foreground = Subtle, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        }
+
+        var pickBtn = Btn("Farbwähler …", () =>
+        {
+            using var dlg = new System.Windows.Forms.ColorDialog { FullOpen = true };
+            if (hasCustom && !isTransparent && Theme.TryParse(currentHex!, out var cur))
+                dlg.Color = System.Drawing.Color.FromArgb(cur.R, cur.G, cur.B);
+            if (dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK)
+                onPick($"#{dlg.Color.R:X2}{dlg.Color.G:X2}{dlg.Color.B:X2}");
+        });
+        pickBtn.Padding = new Thickness(10, 5, 10, 5);
+        pickBtn.FontSize = 12;
+
+        var resetBtn = Btn("Standard", () => onPick(null));
+        resetBtn.Padding = new Thickness(10, 5, 10, 5);
+        resetBtn.FontSize = 12;
+        resetBtn.Margin = new Thickness(6, 0, 0, 0);
+        resetBtn.IsEnabled = hasCustom;
+        resetBtn.Opacity = hasCustom ? 1.0 : 0.45;
+
+        var rightBar = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children = { preview, pickBtn, resetBtn }
+        };
+
+        // Schnell-Swatches + Hex-Eingabe direkt darunter
+        var swatches = new WrapPanel { Margin = new Thickness(0, 8, 0, 2), VerticalAlignment = VerticalAlignment.Center };
+        foreach (var entry in palette)
+        {
+            bool entryTrans = entry == "transparent";
+            bool sel = hasCustom && string.Equals(currentHex!.Trim(), entry, StringComparison.OrdinalIgnoreCase);
+            Border dot;
+            if (entryTrans)
+            {
+                dot = new Border
+                {
+                    Width = 22, Height = 22, CornerRadius = new CornerRadius(11), Margin = new Thickness(0, 2, 6, 2),
+                    Background = new SolidColorBrush(Color.FromArgb(0x22, 255, 255, 255)),
+                    Cursor = Cursors.Hand, ToolTip = "Transparent (kein Hintergrund)",
+                    BorderThickness = new Thickness(sel ? 2.2 : 1),
+                    BorderBrush = sel ? (Brush)Application.Current.Resources["AccentBrush"] : new SolidColorBrush(Color.FromArgb(0x55, 255, 255, 255)),
+                    Child = new Line { X1 = 4, Y1 = 16, X2 = 16, Y2 = 4, Stroke = new SolidColorBrush(Color.FromRgb(0xFF, 0x5A, 0x5F)), StrokeThickness = 2 }
+                };
+            }
+            else
+            {
+                Theme.TryParse(entry, out var col);
+                dot = new Border
+                {
+                    Width = 22, Height = 22, CornerRadius = new CornerRadius(11), Margin = new Thickness(0, 2, 6, 2),
+                    Background = Theme.Frozen(new SolidColorBrush(col)),
+                    Cursor = Cursors.Hand, ToolTip = entry,
+                    BorderThickness = new Thickness(sel ? 2.2 : 1),
+                    BorderBrush = sel
+                        ? (Brush)Application.Current.Resources["AccentBrush"]
+                        : new SolidColorBrush(Color.FromArgb(0x55, 255, 255, 255))
+                };
+            }
+            var captured = entry;
+            dot.MouseLeftButtonUp += (_, _) => onPick(captured);
+            swatches.Children.Add(dot);
+        }
+
+        var hexBox = new TextBox
+        {
+            Text = currentHex ?? "",
+            Width = 98,
+            FontSize = 12,
+            Padding = new Thickness(7, 4, 7, 4),
+            Margin = new Thickness(4, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            ToolTip = isBackground
+                ? "Hex-Farbe (z. B. #141220, #80000000, transparent) oder leer = Standard"
+                : "Hex-Farbe (z. B. #FFFFFF, #38C6F4) oder leer = Standard"
+        };
+        void CommitHex()
+        {
+            var raw = hexBox.Text.Trim();
+            if (raw.Length == 0)
+            {
+                if (hasCustom) onPick(null);
+                return;
+            }
+            if (isBackground && raw.Equals("transparent", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!isTransparent) onPick("transparent");
+                return;
+            }
+            if (Theme.TryParse(raw, out _) && !string.Equals(raw, currentHex?.Trim(), StringComparison.OrdinalIgnoreCase))
+                onPick(raw);
+        }
+        hexBox.LostFocus += (_, _) => CommitHex();
+        hexBox.KeyDown += (_, e) => { if (e.Key == Key.Enter) CommitHex(); };
+        swatches.Children.Add(hexBox);
+
+        return Row(title, desc, rightBar, glyph, swatches);
     }
 
     static bool TryParseScheduleDate(string raw, out DateTime date)

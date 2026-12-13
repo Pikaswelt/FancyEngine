@@ -310,6 +310,10 @@ public sealed class WidgetConfig
     public double Opacity { get; set; } = 1.0;
     /// <summary>Ziel-Monitor (DeviceName wie "\\.\DISPLAY1"; null/leer = Hauptmonitor).</summary>
     public string? MonitorId { get; set; }
+    /// <summary>Optionale eigene Schriftfarbe (Hex #RRGGBB oder #AARRGGBB; null/leer = Standard).</summary>
+    public string? TextColor { get; set; }
+    /// <summary>Optionale eigene Hintergrundfarbe (Hex #RRGGBB, #AARRGGBB oder "transparent"; null/leer = Standard).</summary>
+    public string? BackgroundColor { get; set; }
 }
 
 public sealed class ShellSettings
@@ -327,6 +331,12 @@ public sealed class ShellSettings
 
     // Desktop-Widgets
     public Dictionary<string, WidgetConfig> Widgets { get; set; } = new();
+    /// <summary>Optionale Standard-Schriftfarbe für alle Desktop-Widgets (Hex #RRGGBB; leer = Standard Weiß).</summary>
+    public string? WidgetTextColor { get; set; }
+    /// <summary>Optionale Standard-Hintergrundfarbe für alle Desktop-Widgets (Hex #RRGGBB, #AARRGGBB oder "transparent"; leer = Standard-Glas).</summary>
+    public string? WidgetBackgroundColor { get; set; }
+    /// <summary>Deckkraft für eigene Widget-Hintergrundfarben (0.0 = transparent bis 1.0 = voll deckend, Standard 0.85).</summary>
+    public double WidgetBackgroundOpacity { get; set; } = 0.85;
     public string LabelText { get; set; } = "KANSO / SAKURA NIGHT";
     public bool Clock24h { get; set; } = true;
     public bool ClockShowSeconds { get; set; }

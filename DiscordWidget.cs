@@ -41,8 +41,13 @@ public sealed class DiscordWidget : WidgetWindow
     readonly WebView2 _web = new() { DefaultBackgroundColor = System.Drawing.Color.FromArgb(0x1E, 0x1F, 0x22) };
     readonly System.Windows.Shapes.Ellipse _statusDot = new() { Width = 7, Height = 7, Fill = BlurpleBrush, Margin = new Thickness(0, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center };
     readonly TextBlock _statusLabel = new() { Text = "Discord", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center };
+    readonly Button _dmBtn;
+    readonly Button _pinCurBtn;
     readonly Button _compactBtn;
     readonly Button _pinTopBtn;
+    readonly Button _openAppBtn;
+    readonly Button _reloadBtn;
+    readonly Border _headerBar;
     readonly WrapPanel _quickBar = new() { Margin = new Thickness(8, 4, 8, 5) };
     readonly Border _quickBarHost;
     readonly Border _outerFrame;
@@ -81,29 +86,29 @@ public sealed class DiscordWidget : WidgetWindow
         Height = Math.Clamp(s.DiscordHeight, 340, 1000);
 
         // ---- Header-Leiste ----
-        var dmBtn = HeaderPill("💬 DMs", "Direktnachrichten & Freunde öffnen", () => Navigate("https://discord.com/channels/@me"));
-        var pinCurBtn = HeaderPill("+ Pin", "Aktuellen Call / Kanal als Schnell-Button anheften", PinCurrentChannel);
+        _dmBtn = HeaderPill("💬 DMs", "Direktnachrichten & Freunde öffnen", () => Navigate("https://discord.com/channels/@me"));
+        _pinCurBtn = HeaderPill("+ Pin", "Aktuellen Call / Kanal als Schnell-Button anheften", PinCurrentChannel);
         _compactBtn = HeaderPill("Kompakt", "Kompakt- / Vollansicht umschalten", ToggleCompactMode);
         _pinTopBtn = HeaderIcon("\uE718", "Immer im Vordergrund an/aus (praktisch bei Calls)", ToggleTopmost);
-        var openAppBtn = HeaderIcon("\uE8A7", "Aktuellen Kanal in der Discord-Desktop-App öffnen", OpenInNativeDiscord);
-        var reloadBtn = HeaderIcon("\uE72C", "Discord neu laden (falls etwas hängt)", ReloadDiscord);
+        _openAppBtn = HeaderIcon("\uE8A7", "Aktuellen Kanal in der Discord-Desktop-App öffnen", OpenInNativeDiscord);
+        _reloadBtn = HeaderIcon("\uE72C", "Discord neu laden (falls etwas hängt)", ReloadDiscord);
 
         var leftHeader = new StackPanel
         {
             Orientation = Orientation.Horizontal,
             VerticalAlignment = VerticalAlignment.Center,
-            Children = { _statusDot, _statusLabel, dmBtn, pinCurBtn }
+            Children = { _statusDot, _statusLabel, _dmBtn, _pinCurBtn }
         };
         var rightHeader = new StackPanel
         {
             Orientation = Orientation.Horizontal,
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center,
-            Children = { _compactBtn, _pinTopBtn, openAppBtn, reloadBtn }
+            Children = { _compactBtn, _pinTopBtn, _openAppBtn, _reloadBtn }
         };
 
         var headerGrid = new Grid { Children = { leftHeader, rightHeader } };
-        var headerBar = new Border
+        _headerBar = new Border
         {
             Background = BarBg,
             Padding = new Thickness(10, 6, 6, 6),
@@ -147,7 +152,7 @@ public sealed class DiscordWidget : WidgetWindow
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        layout.Children.Add(headerBar);
+        layout.Children.Add(_headerBar);
         Grid.SetRow(_quickBarHost, 1);
         layout.Children.Add(_quickBarHost);
         Grid.SetRow(webHost, 2);
@@ -480,6 +485,7 @@ public sealed class DiscordWidget : WidgetWindow
             return;
         }
         _quickBarHost.Visibility = Visibility.Visible;
+        var chipFg = TextBrush(Brushes.White);
         foreach (var q in links.ToList())
         {
             var prefix = q.IsVoice ? "🎙️ " : "💬 ";
@@ -487,7 +493,7 @@ public sealed class DiscordWidget : WidgetWindow
             {
                 Content = prefix + q.Name,
                 ToolTip = $"{q.Url}\nLinksklick = öffnen · Rechtsklick = entfernen",
-                Foreground = Brushes.White,
+                Foreground = chipFg,
                 Background = q.IsVoice ? VoicePillBg : PillBg,
                 FontSize = 11,
                 Padding = new Thickness(8, 3, 8, 3),
@@ -510,14 +516,48 @@ public sealed class DiscordWidget : WidgetWindow
         }
     }
 
+    static readonly Brush DefaultQuickBarBg = Theme.Frozen(new SolidColorBrush(Color.FromRgb(0x11, 0x13, 0x1D)));
+    static readonly Brush DefaultFallbackBg = Theme.Frozen(new SolidColorBrush(Color.FromRgb(0x18, 0x1A, 0x24)));
+    static readonly Brush DefaultWindowBg = Theme.Frozen(new SolidColorBrush(Color.FromRgb(0x12, 0x13, 0x1C)));
+
     void UpdateHeaderVisuals()
     {
+        var primary = TextBrush(Brushes.White);
+        var subtle = TextBrush(SubtleBrush, 0xA8);
+        _statusLabel.Foreground = primary;
+        _fallbackTitle.Foreground = primary;
+        _fallbackSub.Foreground = subtle;
+        _dmBtn.Foreground = primary;
+        _pinCurBtn.Foreground = primary;
+        _compactBtn.Foreground = primary;
+        _openAppBtn.Foreground = primary;
+        _reloadBtn.Foreground = primary;
         _compactBtn.Background = Config.Current.DiscordCompactMode
             ? (Brush)Application.Current.Resources["AccentSoftBrush"]
             : PillBg;
         _pinTopBtn.Foreground = _isTopmost
             ? (Brush)Application.Current.Resources["AccentBrush"]
-            : Brushes.White;
+            : primary;
+
+        if (TryResolveBackgroundColor(out var bg, out bool explicitAlpha) && ResolveBackgroundAlpha(bg, explicitAlpha) > 0)
+        {
+            var barColor = Color.FromRgb(bg.R, bg.G, bg.B);
+            var barBrush = Theme.Frozen(new SolidColorBrush(barColor));
+            byte qR = (byte)Math.Max(0, bg.R - 8), qG = (byte)Math.Max(0, bg.G - 8), qB = (byte)Math.Max(0, bg.B - 8);
+            _headerBar.Background = barBrush;
+            _quickBarHost.Background = Theme.Frozen(new SolidColorBrush(Color.FromRgb(qR, qG, qB)));
+            _fallbackOverlay.Background = barBrush;
+            Background = barBrush;
+            _outerFrame.BorderBrush = MakeBackgroundBorderBrush(barColor, 255);
+        }
+        else
+        {
+            _headerBar.Background = BarBg;
+            _quickBarHost.Background = DefaultQuickBarBg;
+            _fallbackOverlay.Background = DefaultFallbackBg;
+            Background = DefaultWindowBg;
+            _outerFrame.SetResourceReference(Border.BorderBrushProperty, "CardEdgeBrush");
+        }
     }
 
     protected override void OnScaleChanged(double scale)

@@ -75,8 +75,13 @@ public sealed class MediaWidget : WidgetWindow
     };
     readonly TextBlock _volPct = new() { FontSize = 9.5, Foreground = Dimmer, Width = 30, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
 
+    readonly Button _prev;
     readonly Button _play;
+    readonly Button _next;
+    readonly Border _trackBg;
+    readonly Border _volBg;
     readonly Border _root = new();
+    bool _isSpotifySource = true;
     readonly DispatcherTimer _progress = new() { Interval = TimeSpan.FromSeconds(1) };
 
     GlobalSystemMediaTransportControlsSessionManager? _mgr;
@@ -104,7 +109,7 @@ public sealed class MediaWidget : WidgetWindow
         _cover.Cursor = Cursors.Hand;
         _cover.MouseLeftButtonUp += (_, _) => { if (!App.Current.EditMode) Launch.Start("spotify:"); };
 
-        var prev = SkipCtrl("", () => _session?.TrySkipPreviousAsync());
+        _prev = SkipCtrl("", () => _session?.TrySkipPreviousAsync());
         _play = new Button
         {
             Content = "",
@@ -113,17 +118,17 @@ public sealed class MediaWidget : WidgetWindow
             Effect = InfoCard.MakeShadow(10, 2, 0.35)
         };
         _play.Click += (_, _) => { try { _session?.TryTogglePlayPauseAsync(); } catch (Exception ex) { Config.Log(ex); } };
-        var next = SkipCtrl("", () => _session?.TrySkipNextAsync());
+        _next = SkipCtrl("", () => _session?.TrySkipNextAsync());
 
         var header = new StackPanel { Orientation = Orientation.Horizontal, Children = { _liveDot, _source } };
 
         // ---- Song-Leiste mit Klick-/Zieh-Spulen ----
-        var trackBg = new Border { Height = 3.5, CornerRadius = new CornerRadius(1.75), Background = InfoCard.Faint, VerticalAlignment = VerticalAlignment.Center };
+        _trackBg = new Border { Height = 3.5, CornerRadius = new CornerRadius(1.75), Background = InfoCard.Faint, VerticalAlignment = VerticalAlignment.Center };
         _barHost = new Grid
         {
             Width = BarWidth, Height = 14, Margin = new Thickness(0, 6, 0, 0),
             Background = Brushes.Transparent,
-            Children = { trackBg, _barFill, _seekThumb }
+            Children = { _trackBg, _barFill, _seekThumb }
         };
         _barHost.MouseEnter += (_, _) => UpdateSeekThumbVisibility();
         _barHost.MouseLeave += (_, _) => UpdateSeekThumbVisibility();
@@ -138,7 +143,7 @@ public sealed class MediaWidget : WidgetWindow
             Orientation = Orientation.Horizontal,
             HorizontalAlignment = HorizontalAlignment.Center,
             Margin = new Thickness(0, 1, 0, -2),
-            Children = { prev, _play, next }
+            Children = { _prev, _play, _next }
         };
 
         // ---- Optionale Lautstärke-Bar ----
@@ -164,13 +169,13 @@ public sealed class MediaWidget : WidgetWindow
             RenderVolumeBar();
         };
 
-        var volBg = new Border { Height = 3.5, CornerRadius = new CornerRadius(1.75), Background = InfoCard.Faint, VerticalAlignment = VerticalAlignment.Center };
+        _volBg = new Border { Height = 3.5, CornerRadius = new CornerRadius(1.75), Background = InfoCard.Faint, VerticalAlignment = VerticalAlignment.Center };
         _volTrackHost = new Grid
         {
             Width = VolTrackWidth, Height = 14, Margin = new Thickness(4, 0, 6, 0),
             Background = Brushes.Transparent, Cursor = Cursors.Hand,
             VerticalAlignment = VerticalAlignment.Center,
-            Children = { volBg, _volFill, _volThumb }
+            Children = { _volBg, _volFill, _volThumb }
         };
         _volTrackHost.MouseLeftButtonDown += OnVolMouseDown;
         _volTrackHost.MouseMove += OnVolMouseMove;
@@ -374,10 +379,46 @@ public sealed class MediaWidget : WidgetWindow
         return b;
     }
 
+    void ApplyCustomColors()
+    {
+        bool hasText = TryResolveTextColor(out _);
+        var primary = TextBrush(Brushes.White);
+        var dim = TextBrush(Dim, 0xB8);
+        var dimmer = TextBrush(Dimmer, 0x86);
+        var track = TextBrush(InfoCard.Faint, 0x36);
+
+        _title.Foreground = primary;
+        _artist.Foreground = dim;
+        _coverGlyph.Foreground = dim;
+        _volMuteBtn.Foreground = dim;
+        _timeCur.Foreground = dimmer;
+        _timeDur.Foreground = dimmer;
+        _volPct.Foreground = dimmer;
+        _trackBg.Background = track;
+        _volBg.Background = track;
+        _seekThumb.Fill = primary;
+        _volThumb.Fill = primary;
+        _source.Foreground = hasText ? primary : (_isSpotifySource ? SpotifyGreen : Dim);
+
+        if (hasText)
+        {
+            _prev.Foreground = TextBrush(Brushes.White, 0xDC);
+            _next.Foreground = TextBrush(Brushes.White, 0xDC);
+        }
+        else
+        {
+            _prev.ClearValue(Control.ForegroundProperty);
+            _next.ClearValue(Control.ForegroundProperty);
+        }
+
+        ApplyCardBackground(_root, hasDefaultGlass: true);
+    }
+
     public override void ApplyConfig()
     {
         var f = Txt.Font;
         _title.FontFamily = _artist.FontFamily = _source.FontFamily = _timeCur.FontFamily = _timeDur.FontFamily = _volPct.FontFamily = f;
+        ApplyCustomColors();
         _volRow.Visibility = Config.Current.MediaShowVolumeBar ? Visibility.Visible : Visibility.Collapsed;
         if (Config.Current.MediaShowVolumeBar) SyncVolumeFromSystem();
         UpdateSeekThumbVisibility();
@@ -452,8 +493,9 @@ public sealed class MediaWidget : WidgetWindow
             var p = await s.TryGetMediaPropertiesAsync();
             if (s != _session || p == null) return;
             bool isSpotify = s.SourceAppUserModelId.Contains("Spotify", StringComparison.OrdinalIgnoreCase);
+            _isSpotifySource = isSpotify;
             _source.Text = Txt.Spaced(isSpotify ? "SPOTIFY" : "WIRD ABGESPIELT");
-            _source.Foreground = isSpotify ? SpotifyGreen : Dim;
+            _source.Foreground = TryResolveTextColor(out _) ? TextBrush(Brushes.White) : (isSpotify ? SpotifyGreen : Dim);
             _title.Text = string.IsNullOrWhiteSpace(p.Title) ? "Unbekannter Titel" : p.Title;
             _artist.Text = string.IsNullOrWhiteSpace(p.Artist) ? p.AlbumArtist : p.Artist;
             _root.Visibility = Visibility.Visible;
@@ -560,8 +602,9 @@ public sealed class MediaWidget : WidgetWindow
 
     void ShowIdle()
     {
+        _isSpotifySource = true;
         _source.Text = Txt.Spaced("SPOTIFY");
-        _source.Foreground = SpotifyGreen;
+        _source.Foreground = TryResolveTextColor(out _) ? TextBrush(Brushes.White) : SpotifyGreen;
         _liveDot.Visibility = Visibility.Collapsed;
         _title.Text = "Gerade läuft nichts";
         _artist.Text = "Starte Spotify, um hier den Song zu sehen";

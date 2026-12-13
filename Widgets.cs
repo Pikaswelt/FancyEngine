@@ -21,12 +21,14 @@ namespace FancyEngine;
 // ======================================================================
 public sealed class LabelWidget : WidgetWindow
 {
+    static readonly Brush DefaultText = Theme.Frozen(new SolidColorBrush(Color.FromArgb(0xD8, 0xF0, 0xF0, 0xF8)));
+    readonly Border _pill;
     readonly TextBlock _text = new()
     {
         FontFamily = new FontFamily("Cascadia Mono, Consolas"),
         FontSize = 10.5,
         FontWeight = FontWeights.SemiBold,
-        Foreground = new SolidColorBrush(Color.FromArgb(0xD8, 0xF0, 0xF0, 0xF8)),
+        Foreground = DefaultText,
         VerticalAlignment = VerticalAlignment.Center
     };
 
@@ -34,7 +36,7 @@ public sealed class LabelWidget : WidgetWindow
     {
         var dot = new Ellipse { Width = 6, Height = 6, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
         dot.SetResourceReference(Shape.FillProperty, "AccentBrush");
-        var pill = new Border
+        _pill = new Border
         {
             Margin = new Thickness(20, 16, 20, 22),
             Padding = new Thickness(12, 6, 13, 6),
@@ -43,14 +45,16 @@ public sealed class LabelWidget : WidgetWindow
             Effect = InfoCard.MakeShadow(14, 3, 0.34),
             Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { dot, _text } }
         };
-        pill.SetResourceReference(Border.BackgroundProperty, "CardGlassBrush");
-        pill.SetResourceReference(Border.BorderBrushProperty, "CardEdgeBrush");
-        SetBody(pill);
+        _pill.SetResourceReference(Border.BackgroundProperty, "CardGlassBrush");
+        _pill.SetResourceReference(Border.BorderBrushProperty, "CardEdgeBrush");
+        SetBody(_pill);
     }
 
     public override void ApplyConfig()
     {
         _text.Text = Txt.Spaced(Config.Current.LabelText.ToUpperInvariant());
+        _text.Foreground = TextBrush(DefaultText, 0xEB);
+        ApplyCardBackground(_pill, hasDefaultGlass: true);
         base.ApplyConfig();
     }
 
@@ -62,12 +66,15 @@ public sealed class LabelWidget : WidgetWindow
 // ======================================================================
 public sealed class ClockWidget : WidgetWindow
 {
+    static readonly Brush DefaultDay = Theme.Frozen(new SolidColorBrush(Color.FromArgb(0xE8, 0xEA, 0xEA, 0xF4)));
+    static readonly Brush DefaultDate = Theme.Frozen(new SolidColorBrush(Color.FromArgb(0xB8, 0xD8, 0xDA, 0xE6)));
+    readonly Border _card;
     readonly TextBlock _day = new() { FontSize = 14, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Right,
-        Foreground = new SolidColorBrush(Color.FromArgb(0xE8, 0xEA, 0xEA, 0xF4)) };
+        Foreground = DefaultDay };
     readonly TextBlock _time = new() { FontSize = 76, FontWeight = FontWeights.Light, HorizontalAlignment = HorizontalAlignment.Right,
         Foreground = Brushes.White, Margin = new Thickness(0, -10, -4, -10) };
     readonly TextBlock _date = new() { FontSize = 11, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Right,
-        Foreground = new SolidColorBrush(Color.FromArgb(0xB8, 0xD8, 0xDA, 0xE6)), Margin = new Thickness(0, 2, 0, 0) };
+        Foreground = DefaultDate, Margin = new Thickness(0, 2, 0, 0) };
     readonly Border _accentRule = new() { Width = 38, Height = 2.5, CornerRadius = new CornerRadius(1.25), HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 6, 1, 5) };
     readonly DispatcherTimer _timer = new();
 
@@ -76,13 +83,15 @@ public sealed class ClockWidget : WidgetWindow
         System.Windows.Documents.Typography.SetNumeralAlignment(_time, FontNumeralAlignment.Tabular);
         _accentRule.SetResourceReference(Border.BackgroundProperty, "AccentBarBrush");
         var panel = new StackPanel { Children = { _day, _time, _accentRule, _date } };
-        SetBody(new Border
+        _card = new Border
         {
             Margin = new Thickness(20, 14, 20, 20),
             Padding = new Thickness(6, 4, 6, 6),
+            CornerRadius = new CornerRadius(18),
             Child = panel,
             Effect = InfoCard.MakeShadow(16, 3, 0.45)
-        });
+        };
+        SetBody(_card);
         _timer.Tick += (_, _) => Tick();
         Closed += (_, _) => _timer.Stop();
     }
@@ -91,6 +100,13 @@ public sealed class ClockWidget : WidgetWindow
     {
         var f = Txt.Font;
         _day.FontFamily = _time.FontFamily = _date.FontFamily = f;
+        _time.Foreground = TextBrush(Brushes.White);
+        _day.Foreground = TextBrush(DefaultDay, 0xE8);
+        _date.Foreground = TextBrush(DefaultDate, 0xB8);
+        bool hasBg = ApplyCardBackground(_card, hasDefaultGlass: false);
+        _card.BorderThickness = new Thickness(hasBg ? 1 : 0);
+        _card.Padding = hasBg ? new Thickness(20, 12, 20, 14) : new Thickness(6, 4, 6, 6);
+        _card.Effect = hasBg ? InfoCard.CardShadow : InfoCard.MakeShadow(16, 3, 0.45);
         Tick();
         base.ApplyConfig();
     }
@@ -118,6 +134,9 @@ public sealed class ClockWidget : WidgetWindow
 // ======================================================================
 public sealed class CalendarWidget : WidgetWindow
 {
+    static readonly Brush DefaultDim = Theme.Frozen(new SolidColorBrush(Color.FromArgb(0x88, 0xFF, 0xFF, 0xFF)));
+    static readonly Brush DefaultWeekend = Theme.Frozen(new SolidColorBrush(Color.FromArgb(0xB8, 0xFF, 0xFF, 0xFF)));
+    readonly Border _card;
     readonly Grid _grid = new();
     readonly TextBlock _header = new() { FontSize = 11, FontWeight = FontWeights.Bold, Foreground = Brushes.White, Margin = new Thickness(2, 0, 0, 10) };
     readonly DispatcherTimer _midnight = new();
@@ -125,13 +144,15 @@ public sealed class CalendarWidget : WidgetWindow
     public CalendarWidget() : base("calendar")
     {
         for (int i = 0; i < 7; i++) _grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
-        SetBody(InfoCard.Glass(new StackPanel { Children = { _header, _grid } }, new Thickness(15, 13, 15, 13), radius: 18));
+        _card = InfoCard.Glass(new StackPanel { Children = { _header, _grid } }, new Thickness(15, 13, 15, 13), radius: 18);
+        SetBody(_card);
         _midnight.Tick += (_, _) => Build();
         Closed += (_, _) => _midnight.Stop();
     }
 
     public override void ApplyConfig()
     {
+        ApplyCardBackground(_card, hasDefaultGlass: true);
         Build();
         base.ApplyConfig();
     }
@@ -140,7 +161,19 @@ public sealed class CalendarWidget : WidgetWindow
     {
         var today = DateTime.Today;
         var font = Txt.Font;
+        var primary = TextBrush(Brushes.White);
+        var dim = TextBrush(DefaultDim, 0x88);
+        var weekend = TextBrush(DefaultWeekend, 0xB8);
+        Brush todayFg = Brushes.White;
+        if (TryResolveTextColor(out var tc))
+        {
+            todayFg = ContrastRatio(tc, Theme.Accent) >= 2.6
+                ? primary
+                : (IsLightColor(Theme.Accent) ? Theme.Frozen(new SolidColorBrush(Color.FromRgb(0x12, 0x12, 0x1A))) : Brushes.White);
+        }
+
         _header.FontFamily = font;
+        _header.Foreground = primary;
         _header.Text = Txt.Spaced(today.ToString("MMMM yyyy").ToUpper());
         _grid.Children.Clear();
         _grid.RowDefinitions.Clear();
@@ -152,8 +185,6 @@ public sealed class CalendarWidget : WidgetWindow
         for (int r = 0; r < rows; r++) _grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(r == 0 ? 19 : 20) });
 
         string[] heads = ["M", "D", "M", "D", "F", "S", "S"];
-        var dim = Theme.Frozen(new SolidColorBrush(Color.FromArgb(0x88, 0xFF, 0xFF, 0xFF)));
-        var weekend = Theme.Frozen(new SolidColorBrush(Color.FromArgb(0xB8, 0xFF, 0xFF, 0xFF)));
         for (int c = 0; c < 7; c++) Add(Cell(heads[c], 7.8, dim, font, FontWeights.Bold), 0, c);
 
         for (int d = 1; d <= days; d++)
@@ -165,10 +196,10 @@ public sealed class CalendarWidget : WidgetWindow
                 var pill = new Ellipse { Width = 19, Height = 19 };
                 pill.SetResourceReference(Shape.FillProperty, "AccentBrush");
                 g.Children.Add(pill);
-                g.Children.Add(Cell(d.ToString(), 8.8, Brushes.White, font, FontWeights.Bold));
+                g.Children.Add(Cell(d.ToString(), 8.8, todayFg, font, FontWeights.Bold));
                 Add(g, row, col);
             }
-            else Add(Cell(d.ToString(), 8.8, col >= 5 ? weekend : Brushes.White, font, FontWeights.Medium), row, col);
+            else Add(Cell(d.ToString(), 8.8, col >= 5 ? weekend : primary, font, FontWeights.Medium), row, col);
         }
 
         _midnight.Interval = today.AddDays(1) - DateTime.Now + TimeSpan.FromSeconds(1);
@@ -196,6 +227,7 @@ public sealed class CalendarWidget : WidgetWindow
 // ======================================================================
 public sealed class VisualizerWidget : WidgetWindow
 {
+    readonly Border _card;
     readonly WaveView _wave = new();
     readonly DispatcherTimer _watch = new() { Interval = TimeSpan.FromMilliseconds(250) };
     bool _rendering;
@@ -203,7 +235,8 @@ public sealed class VisualizerWidget : WidgetWindow
 
     public VisualizerWidget() : base("visualizer")
     {
-        SetBody(new Border { Padding = new Thickness(4), Child = _wave });
+        _card = new Border { Padding = new Thickness(4), CornerRadius = new CornerRadius(16), Child = _wave };
+        SetBody(_card);
         _watch.Tick += (_, _) => UpdateRendering();
         Loaded += (_, _) =>
         {
@@ -225,7 +258,13 @@ public sealed class VisualizerWidget : WidgetWindow
         var s = Config.Current;
         _wave.Width = Math.Clamp(s.VisualizerWidth, 120, 1200);
         _wave.Height = 46;
-        _wave.Configure(Math.Clamp(s.VisualizerPoints, 24, 300), s.VisualizerSensitivity, Theme.Accent, s.VisualizerStyle);
+        var waveColor = TryResolveTextColor(out var tc) ? tc : Theme.Accent;
+        _wave.Configure(Math.Clamp(s.VisualizerPoints, 24, 300), s.VisualizerSensitivity, waveColor, s.VisualizerStyle);
+        bool hasBg = ApplyCardBackground(_card, hasDefaultGlass: false);
+        _card.BorderThickness = new Thickness(hasBg ? 1 : 0);
+        _card.Padding = hasBg ? new Thickness(14, 10, 14, 10) : new Thickness(4);
+        _card.Margin = hasBg ? new Thickness(20, 14, 20, 20) : new Thickness(0);
+        _card.Effect = hasBg ? InfoCard.CardShadow : null;
         base.ApplyConfig();
     }
 
@@ -683,6 +722,9 @@ public sealed class AudioMonitor : IMMNotificationClient
 // ======================================================================
 public sealed class DockWidget : WidgetWindow
 {
+    static readonly Brush DefaultSep = Theme.Frozen(new SolidColorBrush(Color.FromArgb(0x33, 255, 255, 255)));
+    readonly Border _frame;
+    readonly Rectangle _sep = new() { Width = 1, Margin = new Thickness(5, 8, 5, 8), Fill = DefaultSep };
     readonly StackPanel _items = new() { Orientation = Orientation.Horizontal };
     readonly StackPanel _start = new() { Orientation = Orientation.Horizontal };
 
@@ -696,9 +738,9 @@ public sealed class DockWidget : WidgetWindow
         startBtn.Content = face;
         startBtn.Click += (_, _) => App.Current.ToggleLauncher();
         _start.Children.Add(startBtn);
-        _start.Children.Add(new Rectangle { Width = 1, Margin = new Thickness(5, 8, 5, 8), Fill = new SolidColorBrush(Color.FromArgb(0x33, 255, 255, 255)) });
+        _start.Children.Add(_sep);
 
-        var dockFrame = new Border
+        _frame = new Border
         {
             Margin = new Thickness(32, 28, 32, 36), // Platz für Vergrößerung beim Überfahren + weichen Schatten ohne Kante
             Padding = new Thickness(9, 5, 9, 5),
@@ -708,19 +750,22 @@ public sealed class DockWidget : WidgetWindow
             UseLayoutRounding = true,
             Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { _start, _items } }
         };
-        dockFrame.SetResourceReference(Border.BackgroundProperty, "CardGlassBrush");
-        dockFrame.SetResourceReference(Border.BorderBrushProperty, "CardEdgeBrush");
-        SetBody(dockFrame);
+        _frame.SetResourceReference(Border.BackgroundProperty, "CardGlassBrush");
+        _frame.SetResourceReference(Border.BorderBrushProperty, "CardEdgeBrush");
+        SetBody(_frame);
     }
 
     public override void ApplyConfig()
     {
+        ApplyCardBackground(_frame, hasDefaultGlass: true);
+        _sep.Fill = TextBrush(DefaultSep, 0x44);
+        var fallbackFg = TextBrush(Brushes.White);
         _start.Visibility = Config.Current.DockShowStart ? Visibility.Visible : Visibility.Collapsed;
         _items.Children.Clear();
         var style = (Style)Application.Current.FindResource("DockButton");
         foreach (var item in Config.Current.DockItems.ToList())
         {
-            var b = new Button { Style = style, ToolTip = item.Name, Content = DockIcon(item, 36, withShadow: true) };
+            var b = new Button { Style = style, ToolTip = item.Name, Content = DockIcon(item, 36, withShadow: true, fallbackTextBrush: fallbackFg) };
             b.Click += (_, _) => Launch.Start(item.Path, item.Args);
             var unpin = new MenuItem { Header = "Vom Dock lösen" };
             unpin.Click += (_, _) => App.Current.UnpinFromDock(item);
@@ -734,7 +779,7 @@ public sealed class DockWidget : WidgetWindow
 
     static readonly DropShadowEffect IconShadow = InfoCard.MakeShadow(9, 2, 0.42);
 
-    public static FrameworkElement DockIcon(DockItem item, double size, bool withShadow = false)
+    public static FrameworkElement DockIcon(DockItem item, double size, bool withShadow = false, Brush? fallbackTextBrush = null)
     {
         var g = new Grid { Width = size, Height = size, UseLayoutRounding = true, SnapsToDevicePixels = true };
         var icon = IconLoader.Load(item.Path, 256);
@@ -759,7 +804,7 @@ public sealed class DockWidget : WidgetWindow
             b.Child = new TextBlock
             {
                 Text = item.Name.Length > 0 ? char.ToUpperInvariant(item.Name[0]).ToString() : "?",
-                Foreground = Brushes.White, FontSize = size * 0.45, FontWeight = FontWeights.SemiBold,
+                Foreground = fallbackTextBrush ?? Brushes.White, FontSize = size * 0.45, FontWeight = FontWeights.SemiBold,
                 HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
             };
             g.Children.Add(b);

@@ -540,8 +540,8 @@ public static class FancyMcpServer
             """{"type":"object","properties":{"presetId":{"type":"string","description":"Preset-ID aus fancyengine_list_presets (oder 'restore' zum Zurücksetzen)"}},"required":["presetId"]}"""),
 
         new("fancyengine_configure_widgets",
-            "Aktiviert, deaktiviert, positioniert, skaliert oder ordnet Desktop-Widgets automatisch an (label, clock, calendar, visualizer, media, weather, system, countdown, discord, dock).",
-            """{"type":"object","properties":{"autoLayout":{"type":"string","enum":["clean_corners","minimal","gaming_hud","left_rail"],"description":"Optionales automatisches Komplett-Layout für alle aktivierten Widgets"},"widgets":{"type":"array","description":"Einzelne Widget-Änderungen","items":{"type":"object","properties":{"key":{"type":"string","description":"label|clock|calendar|visualizer|media|weather|system|countdown|discord|dock"},"enabled":{"type":"boolean"},"x":{"type":"number","description":"X in Pixeln ODER normalisiert 0.0..1.0 (wenn <= 1.0)"},"y":{"type":"number","description":"Y in Pixeln ODER normalisiert 0.0..1.0 (wenn <= 1.0)"},"scale":{"type":"number","description":"Skalierung 0.5..2.0"},"opacity":{"type":"number","description":"Transparenz 0.15..1.0"}},"required":["key"]}}}}"""),
+            "Aktiviert, deaktiviert, positioniert, skaliert, färbt (Schrift- & Hintergrundfarbe) oder ordnet Desktop-Widgets automatisch an (label, clock, calendar, visualizer, media, weather, system, countdown, discord, dock).",
+            """{"type":"object","properties":{"autoLayout":{"type":"string","enum":["clean_corners","minimal","gaming_hud","left_rail"],"description":"Optionales automatisches Komplett-Layout für alle aktivierten Widgets"},"widgetTextColor":{"type":"string","description":"Globale Standard-Schriftfarbe für alle Widgets (Hex #RRGGBB oder leer zum Zurücksetzen)"},"widgetBackgroundColor":{"type":"string","description":"Globale Standard-Hintergrundfarbe für alle Widgets (Hex #RRGGBB, 'transparent' oder leer zum Zurücksetzen)"},"widgetBackgroundOpacity":{"type":"number","description":"Deckkraft für eigene Widget-Hintergrundfarben (0.0..1.0)"},"widgets":{"type":"array","description":"Einzelne Widget-Änderungen","items":{"type":"object","properties":{"key":{"type":"string","description":"label|clock|calendar|visualizer|media|weather|system|countdown|discord|dock"},"enabled":{"type":"boolean"},"x":{"type":"number","description":"X in Pixeln ODER normalisiert 0.0..1.0 (wenn <= 1.0)"},"y":{"type":"number","description":"Y in Pixeln ODER normalisiert 0.0..1.0 (wenn <= 1.0)"},"scale":{"type":"number","description":"Skalierung 0.5..2.0"},"opacity":{"type":"number","description":"Transparenz 0.15..1.0"},"textColor":{"type":"string","description":"Eigene Schriftfarbe (#RRGGBB oder leer für Standard)"},"backgroundColor":{"type":"string","description":"Eigene Hintergrundfarbe (#RRGGBB, 'transparent' oder leer für Standard)"}},"required":["key"]}}}}"""),
 
         new("fancyengine_configure_look",
             "Passt Design & Desktop-Optik an: Akzentfarbe, Schriftart, Label-Text, Titelleisten, Taskleiste, Custom-Mauszeiger, Fenster-Swipe, Desktop-Symbole, Verankerung & Uhr-Optionen.",
@@ -697,7 +697,7 @@ public static class FancyMcpServer
         var widgets = App.WidgetTypes.Select(w =>
         {
             var cfg = s.Widget(w.Key);
-            return new { key = w.Key, name = w.Name, enabled = cfg.Enabled, x = cfg.X, y = cfg.Y, scale = cfg.Scale, opacity = cfg.Opacity };
+            return new { key = w.Key, name = w.Name, enabled = cfg.Enabled, x = cfg.X, y = cfg.Y, scale = cfg.Scale, opacity = cfg.Opacity, textColor = cfg.TextColor, backgroundColor = cfg.BackgroundColor };
         }).ToArray();
 
         var curSched = s.WallpaperEnabled ? WallpaperEngine.ActiveScheduleEntry() : null;
@@ -939,6 +939,21 @@ public static class FancyMcpServer
             ApplyAutoWidgetLayout(s, wa, auto);
         }
 
+        if (args.ContainsKey("widgetTextColor"))
+        {
+            var tc = GetStr(args, "widgetTextColor")?.Trim();
+            s.WidgetTextColor = string.IsNullOrEmpty(tc) ? null : (Theme.TryParse(tc, out _) ? tc : s.WidgetTextColor);
+        }
+        if (args.ContainsKey("widgetBackgroundColor"))
+        {
+            var bc = GetStr(args, "widgetBackgroundColor")?.Trim();
+            s.WidgetBackgroundColor = string.IsNullOrEmpty(bc)
+                ? null
+                : (bc.Equals("transparent", StringComparison.OrdinalIgnoreCase) || Theme.TryParse(bc, out _) ? bc : s.WidgetBackgroundColor);
+        }
+        if (GetDouble(args, "widgetBackgroundOpacity") is double bOp)
+            s.WidgetBackgroundOpacity = Math.Clamp(bOp, 0.0, 1.0);
+
         if (args["widgets"] is JsonArray arr)
         {
             foreach (var item in arr.OfType<JsonObject>())
@@ -951,6 +966,18 @@ public static class FancyMcpServer
                 if (GetDouble(item, "y") is double y) w.Y = y <= 1.0 && y >= 0 ? wa.Top + wa.Height * y : Math.Clamp(y, wa.Top, wa.Bottom - 60);
                 if (GetDouble(item, "scale") is double sc) w.Scale = Math.Clamp(sc, 0.5, 2.0);
                 if (GetDouble(item, "opacity") is double op) w.Opacity = Math.Clamp(op, 0.15, 1.0);
+                if (item.ContainsKey("textColor"))
+                {
+                    var tc = GetStr(item, "textColor")?.Trim();
+                    w.TextColor = string.IsNullOrEmpty(tc) ? null : (Theme.TryParse(tc, out _) ? tc : w.TextColor);
+                }
+                if (item.ContainsKey("backgroundColor"))
+                {
+                    var bc = GetStr(item, "backgroundColor")?.Trim();
+                    w.BackgroundColor = string.IsNullOrEmpty(bc)
+                        ? null
+                        : (bc.Equals("transparent", StringComparison.OrdinalIgnoreCase) || Theme.TryParse(bc, out _) ? bc : w.BackgroundColor);
+                }
             }
         }
 
