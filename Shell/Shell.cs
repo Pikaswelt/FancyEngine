@@ -78,16 +78,20 @@ public static class Launch
         try
         {
             var t = Environment.ExpandEnvironmentVariables(target).Trim();
-            if (Config.Current.TaskManagerEnabled && string.IsNullOrWhiteSpace(args))
+            if (Config.Current.TaskManagerEnabled)
             {
                 string app = t;
-                if (t.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) && File.Exists(t))
+                string? launchArgs = args;
+                if (string.IsNullOrWhiteSpace(args) && t.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) && File.Exists(t))
                 {
                     var link = ReadShortcut(t);
-                    if (string.IsNullOrWhiteSpace(link.Arguments) && link.TargetPath != null)
+                    if (link.TargetPath != null)
+                    {
                         app = Environment.ExpandEnvironmentVariables(link.TargetPath);
+                        launchArgs = link.Arguments;
+                    }
                 }
-                if (ShellActions.IsTaskManager(app, Environment.SystemDirectory))
+                if (ShellActions.IsTaskManager(app, Environment.SystemDirectory, launchArgs))
                 {
                     App.Current.Dispatcher.InvokeAsync(() => App.Current.OpenTaskManager());
                     return;
@@ -745,7 +749,22 @@ public static class AppIndex
                             dynamic it = itObj;
                             string name = it.Name, path = it.Path;
                             if (string.IsNullOrWhiteSpace(name) || path.StartsWith("http", StringComparison.OrdinalIgnoreCase)) continue;
-                            list.Add(new AppEntry(name, @"shell:AppsFolder\" + path));
+                            // AppsFolder kann eine undurchsichtige App-ID statt des Systempfads liefern.
+                            // Nur tatsächliche Task-Manager-Verknüpfungen normalisieren.
+                            string target = @"shell:AppsFolder\" + path;
+                            if (name.Contains("Task", StringComparison.OrdinalIgnoreCase))
+                            {
+                                try
+                                {
+                                    string? exe = it.ExtendedProperty("System.Link.TargetParsingPath") as string;
+                                    string? arguments = it.ExtendedProperty("System.Link.Arguments") as string;
+                                    if (exe != null && ShellActions.IsTaskManager(Environment.ExpandEnvironmentVariables(exe),
+                                            Environment.SystemDirectory, arguments))
+                                        target = Environment.ExpandEnvironmentVariables(exe);
+                                }
+                                catch (COMException) { /* AppsFolder-Ziel beibehalten */ }
+                            }
+                            list.Add(new AppEntry(name, target));
                         }
                         finally
                         {

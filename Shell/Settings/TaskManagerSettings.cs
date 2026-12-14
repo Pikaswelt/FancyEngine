@@ -32,13 +32,13 @@ public partial class SettingsWindow
                 "Für FancyEngine-Suche, Startmenü, Dock, Kontrollzentrum und Tray. Das Tastenkürzel lässt sich separat einstellen.",
                 Toggle(s.TaskManagerEnabled, v => { s.TaskManagerEnabled = v; RefreshPage("taskmgr"); }), "\uE9D9"),
             Row("Direkt starten",
-                "Öffnet das FancyEngine Task-Manager-Fenster sofort oder startet als Fallback den originalen Windows Task-Manager",
+                "Öffnet die Vorschau. Das Windows-Original ist bei aktivem systemweitem Ersatz nicht direkt verfügbar.",
                 Buttons(origBtn, openBtn), "\uE768")));
 
         p.Children.Add(Section("Integration & Verhalten"));
         p.Children.Add(Card(
             Row("Strg + Shift + Esc abfangen",
-                "Öffnet beim Drücken von Strg+Shift+Esc direkt das minimalistische FancyEngine-Design (ohne Adminrechte)",
+                "Gilt nur bei aktiviertem Custom Task-Manager. Der Aufruf über die Windows-Taskleiste ist davon unabhängig.",
                 Toggle(s.TaskManagerInterceptShortcut, v => s.TaskManagerInterceptShortcut = v), "\uE765"),
             Row("Windows Task-Manager systemweit ersetzen (optional)",
                 ifeoActive
@@ -51,8 +51,11 @@ public partial class SettingsWindow
                     {
                         if (target) s.TaskManagerEnabled = true;
                         Changed();
-                        RefreshPage("taskmgr");
                     }
+                    else
+                        MessageBox.Show(this, "Die Änderung wurde abgebrochen oder konnte nicht bestätigt werden. Bitte prüfe den angezeigten Status.",
+                            "FancyEngine", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    RefreshPage("taskmgr");
                 }, accent: !ifeoActive), "\uE7EF"),
             Row("Immer im Vordergrund",
                 "Hält das Task-Manager-Fenster über anderen Programmen",

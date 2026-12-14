@@ -37,6 +37,7 @@ public partial class LauncherWindow : Window
     string? _loadedBgMedia;
     const int DWMWA_CLOAK = 13;
     int _openSeq;
+    Action? _cancelReveal;
     bool _customizationDirty = true;
     Rect _lastWorkArea;
     bool _editMode;
@@ -82,6 +83,9 @@ public partial class LauncherWindow : Window
     public LauncherWindow()
     {
         InitializeComponent();
+        // Das vorbereitete, noch verdeckte Fenster darf dem aktuellen Programm
+        // erst beim tatsächlichen Einblenden den Fokus nehmen.
+        ShowActivated = false;
         var name = Environment.UserName;
         UserText.Text = name;
         PcText.Text = Environment.MachineName;
@@ -224,7 +228,7 @@ public partial class LauncherWindow : Window
             int seq = ++_openSeq;
             var scr = Native.PrimaryScreenBounds();
             var cfg = Config.Current.Launcher;
-            _openingGuardUntil = Environment.TickCount64 + 280;
+            _cancelReveal?.Invoke();
 
             // 0) Im DWM unsichtbar halten, damit Show() niemals das alte 100%-Layer-Bitmap blitzt!
             SetCloaked(true);
@@ -308,37 +312,48 @@ public partial class LauncherWindow : Window
             }
 
             _clock.Start();
-            Native.ForceForeground(this);
-            if (cfg.ShowSearch)
+            // Rendering wird VOR der Übergabe an den Compositor ausgelöst. Erst
+            // beim nächsten unterschiedlichen Frame ist die alte Oberfläche ersetzt.
+            TimeSpan? firstFrame = null;
+            var timeout = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(150) };
+            void CancelReveal()
             {
-                Search.Focus();
-                Search.CaretIndex = Search.Text.Length;
+                AnimationEngine.Frame -= OnRender;
+                timeout.Stop();
+                timeout.Tick -= Reveal;
+                _cancelReveal = null;
             }
-
-            // 4) Sauberen Startframe an DWM übergeben -> danach sofort ent-cloaken & einblenden (instant + 0 Flackern!)
-            int waitFrames = (firstShow || needLayout) ? 2 : 1;
-            void RevealAfterCleanFrame()
+            void OnRender(object? sender, EventArgs e)
             {
-                int frames = 0;
-                void OnRender(object? s, EventArgs e)
+                if (e is not RenderingEventArgs frame) return;
+                firstFrame ??= frame.RenderingTime;
+                if (frame.RenderingTime != firstFrame) Reveal(sender, e);
+            }
+            void Reveal(object? sender, EventArgs e)
+            {
+                CancelReveal();
+                if (seq != _openSeq || !IsVisible) return;
+                try
                 {
-                    if (++frames < waitFrames) return;
-                    AnimationEngine.Frame -= OnRender;
-                    if (seq != _openSeq || !IsVisible) return;
                     if (_usingWebBgVideo) SyncWebBgBackdrop(show: true);
                     PlayOpenAnimation(anim);
-                    SetCloaked(false);
-                    if (Native.GetForegroundWindow() != Native.Handle(this))
-                        Native.ForceForeground(this);
-                    if (cfg.ShowSearch)
-                    {
-                        Search.Focus();
-                        Search.CaretIndex = Search.Text.Length;
-                    }
                 }
-                AnimationEngine.Frame += OnRender;
+                catch (Exception ex) { Config.Log(ex); Root.Opacity = 1; }
+                finally { SetCloaked(false); }
+                _openingGuardUntil = Environment.TickCount64 + 280;
+                if (Native.GetForegroundWindow() != Native.Handle(this))
+                    Native.ForceForeground(this);
+                if (cfg.ShowSearch)
+                {
+                    Search.Focus();
+                    Search.CaretIndex = Search.Text.Length;
+                }
             }
-            RevealAfterCleanFrame();
+            _cancelReveal = CancelReveal;
+            AnimationEngine.Frame += OnRender;
+            timeout.Tick += Reveal;
+            timeout.Start();
+            InvalidateVisual();
 
             if (_all.Count == 0 && cfg.ShowAllApps)
             {
@@ -362,6 +377,7 @@ public partial class LauncherWindow : Window
     public void HideLauncher()
     {
         ++_openSeq;
+        _cancelReveal?.Invoke();
         _clock.Stop();
         _powerHideTimer.Stop();
         HidePowerFlyout();

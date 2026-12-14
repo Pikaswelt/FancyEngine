@@ -2114,20 +2114,22 @@ public static class TaskManagerSystemHook
     {
         if (IsSystemReplaced())
         {
-            var res = MessageBox.Show(
-                owner,
-                "FancyEngine ersetzt den Windows Task-Manager aktuell systemweit (IFEO).\n\nMöchtest du den systemweiten Ersatz kurz aufheben und den originalen Windows Task-Manager starten?",
-                "Original Windows Task-Manager",
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Question);
-            if (res != MessageBoxResult.Yes) return;
-            SetSystemReplaced(false);
+            // Ein Fensteraufruf darf eine systemweite Einstellung nicht dauerhaft ändern.
+            const string text = "Der systemweite Ersatz ist aktiv. Um das Windows-Original zu öffnen, hebe den Ersatz unter Einstellungen → Task-Manager ausdrücklich auf.";
+            if (owner == null) MessageBox.Show(text, "FancyEngine", MessageBoxButton.OK, MessageBoxImage.Information);
+            else MessageBox.Show(owner, text, "FancyEngine", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
         }
         try
         {
             var path = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "taskmgr.exe");
             Process.Start(new ProcessStartInfo(path) { UseShellExecute = true })?.Dispose();
         }
-        catch { }
+        catch (Exception ex)
+        {
+            Config.Log(ex);
+            MessageBox.Show("Der Windows Task-Manager konnte nicht gestartet werden.", "FancyEngine",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
     }
 }

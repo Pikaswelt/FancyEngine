@@ -98,7 +98,11 @@ public partial class App : Application
         TraceBegin();
 
         _kb = new KeyboardHook();
-        _kb.WinKeyTapped += () => Dispatcher.BeginInvoke(ToggleLauncher);
+        _kb.WinKeyTapped += () =>
+        {
+            TaskbarShellHook.NoteStartRequest();
+            Dispatcher.BeginInvoke(ToggleLauncher);
+        };
         _kb.TaskManagerRequested += () => Dispatcher.BeginInvoke(() => OpenTaskManager());
         _kb.WinLTapped += () => Dispatcher.BeginInvoke(Lock);
         _kb.WinSTapped += () => Dispatcher.BeginInvoke(() => ToggleSearch());
@@ -809,11 +813,12 @@ public partial class App : Application
             var failed = _taskMgr;
             _taskMgr = null;
             try { failed?.Close(); } catch { }
-            if (!TaskManagerSystemHook.IsSystemReplaced())
+            string error = $"Der FancyEngine Task-Manager konnte nicht geöffnet werden.\n{ex.Message}";
+            if (TaskManagerSystemHook.IsSystemReplaced())
+                MessageBox.Show(error, "FancyEngine", MessageBoxButton.OK, MessageBoxImage.Warning);
+            else if (MessageBox.Show(error + "\n\nStattdessen den Windows Task-Manager öffnen?", "FancyEngine",
+                         MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes)
                 TaskManagerSystemHook.LaunchOriginalWindowsTaskManager(_settings);
-            else
-                MessageBox.Show($"Der Task-Manager konnte nicht geöffnet werden.\n{ex.Message}", "FancyEngine",
-                    MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
