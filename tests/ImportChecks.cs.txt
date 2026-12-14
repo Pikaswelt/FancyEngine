@@ -1,8 +1,55 @@
 using FancyEngine;
 using System.IO;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 var temp=Directory.CreateTempSubdirectory();
 Environment.SetEnvironmentVariable("FANCYENGINE_CONFIG_DIR",temp.FullName);
 Console.WriteLine(temp.FullName);
+// Exercise the same byte-copy path used by the file picker and schedule.
+var images=temp.CreateSubdirectory("images").FullName;
+foreach(var ext in new[]{"JPG","jpeg","PNG","bmp","GiF"})
+{
+    BitmapEncoder encoder=ext.ToLowerInvariant() switch
+    {
+        "png"=>new PngBitmapEncoder(),
+        "bmp"=>new BmpBitmapEncoder(),
+        "gif"=>new GifBitmapEncoder(),
+        _=>new JpegBitmapEncoder{QualityLevel=79}
+    };
+    int frames=encoder is GifBitmapEncoder ? 2 : 1;
+    for(int i=0;i<frames;i++)
+    {
+        var pixels=new byte[]{0,0,255,255,255,(byte)(i*255),0,128};
+        var bitmap=BitmapSource.Create(2,1,96,96,PixelFormats.Bgra32,null,pixels,8);
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+    }
+    var source=Path.Combine(images,"Grüße #50% & Bild."+ext);
+    using(var stream=File.Create(source)) encoder.Save(stream);
+    var original=File.ReadAllBytes(source);
+    var target=WallpaperEngine.Import(source);
+    if(!WallpaperEngine.IsDirectImage(target) || WallpaperEngine.GetPreviewPath(target)!=target)
+        throw new Exception("Image routing: "+ext);
+    if(!original.SequenceEqual(File.ReadAllBytes(target)) || !original.SequenceEqual(File.ReadAllBytes(source)))
+        throw new Exception("Image bytes changed: "+ext);
+    if(WallpaperEngine.Import(source)!=target) throw new Exception("Duplicate image");
+    if(ext=="PNG")
+    {
+        var other=Path.Combine(temp.FullName,Path.GetFileName(source));
+        var alternate=new PngBitmapEncoder();
+        alternate.Frames.Add(BitmapFrame.Create(BitmapSource.Create(1,1,96,96,PixelFormats.Bgra32,null,new byte[]{0,255,0,255},4)));
+        using(var stream=File.Create(other)) alternate.Save(stream);
+        var second=WallpaperEngine.Import(other);
+        if(second==target || WallpaperEngine.Import(other)!=second ||
+           !original.SequenceEqual(File.ReadAllBytes(target)) ||
+           !File.ReadAllBytes(other).SequenceEqual(File.ReadAllBytes(second)))
+            throw new Exception("Filename collision");
+    }
+    using var input=File.OpenRead(target);
+    if(BitmapDecoder.Create(input,BitmapCreateOptions.None,BitmapCacheOption.OnLoad).Frames.Count!=frames)
+        throw new Exception("Frame count: "+ext);
+    Console.WriteLine($"{ext}: identical bytes, {frames} frame(s)");
+}
+if(WallpaperEngine.IsDirectImage("movie.mp4")) throw new Exception("Video routed as image");
 var f=temp.CreateSubdirectory("fixture").FullName;
 WallpaperEngineItem Scan(string json){
  File.WriteAllText(Path.Combine(f,"project.json"),json);

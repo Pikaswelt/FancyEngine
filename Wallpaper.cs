@@ -14,7 +14,7 @@ using WF = System.Windows.Forms;
 namespace FancyEngine;
 
 /// <summary>
-/// Hintergrund: Bilder werden direkt als Windows-Hintergrund gesetzt (kostet nichts),
+/// Bilder und GIFs werden direkt aus der Originaldatei hinter den Desktopsymbolen angezeigt.
 /// Videos laufen in einem Fenster hinter den Desktopsymbolen (wie Lively) und pausieren,
 /// sobald ein Fenster den Desktop verdeckt.
 /// </summary>
@@ -41,6 +41,10 @@ public static class WallpaperEngine
     public static bool IsVideo(string path) => VideoExt.Contains(Path.GetExtension(path).ToLowerInvariant());
     public static bool IsWebVideo(string path) => WebVideoExt.Contains(Path.GetExtension(path).ToLowerInvariant()) || WebFallbackVideos.Contains(path);
     public static bool IsImage(string path) => ImageExt.Contains(Path.GetExtension(path).ToLowerInvariant());
+    // Render original bytes in the existing image surface, bypassing the Windows JPEG cache.
+    public static bool IsDirectImage(string path) =>
+        IsImage(path) || path.EndsWith(".gif", StringComparison.OrdinalIgnoreCase);
+
     public static bool IsApplicationWallpaper(string? path)
     {
         if (string.IsNullOrWhiteSpace(path)) return false;
@@ -138,6 +142,7 @@ public static class WallpaperEngine
             }
             return null;
         }
+        if (IsDirectImage(path) && File.Exists(path)) return path;
         return IsWebOrScene(path) ? null : path;
     }
 
@@ -369,7 +374,8 @@ public static class WallpaperEngine
             return;
         }
 
-        if (IsWebOrScene(file))
+        bool directImage = IsDirectImage(file) && File.Exists(file);
+        if (directImage || IsWebOrScene(file))
         {
             if (_window is not WebWallpaperWindow)
             {
@@ -378,23 +384,13 @@ public static class WallpaperEngine
                 _window.Closed += OnWindowClosed;
                 if (_window is Window w) w.Show();
             }
-            _window.Play(file, EffectiveMuted(), Math.Clamp(Config.Current.WallpaperVolume, 0, 1));
+            bool changed = !string.Equals(_applied, file, StringComparison.OrdinalIgnoreCase);
+            _window.Play(file, directImage || EffectiveMuted(), Math.Clamp(Config.Current.WallpaperVolume, 0, 1));
             _applied = file;
-            WallpaperAudioDucking.Sync(hasVideo: true);
-            return;
-        }
-
-        if (IsImage(file))
-        {
-            StopVideo();
-            if (!string.Equals(_applied, file, StringComparison.OrdinalIgnoreCase))
-            {
-                // SPI_SETDESKWALLPAPER, dauerhaft speichern + Änderung melden
-                Native.SystemParametersInfo(0x0014, 0, file, 0x01 | 0x02);
-                _applied = file;
-                if (Config.Current.SyncWindowsLockScreen && string.IsNullOrWhiteSpace(Config.Current.WallpaperPath))
-                    _ = WindowsLockScreen.ApplyAsync(file);
-            }
+            WallpaperAudioDucking.Sync(hasVideo: !directImage);
+            if (changed && directImage && IsImage(file) && Config.Current.SyncWindowsLockScreen &&
+                string.IsNullOrWhiteSpace(Config.Current.WallpaperPath))
+                _ = WindowsLockScreen.ApplyAsync(file);
             return;
         }
 
@@ -429,6 +425,7 @@ public static class WallpaperEngine
     public static void UpdateAudio()
     {
         if (_window == null) return;
+        if (_applied != null && IsDirectImage(_applied) && File.Exists(_applied)) return;
         _window.SetAudio(EffectiveMuted(), Math.Clamp(Config.Current.WallpaperVolume, 0, 1));
         WallpaperAudioDucking.Sync(hasVideo: true);
     }
@@ -502,9 +499,35 @@ public static class WallpaperEngine
     {
         Directory.CreateDirectory(Config.WallpaperDir);
         var target = Path.Combine(Config.WallpaperDir, Path.GetFileName(source));
-        if (!string.Equals(Path.GetFullPath(source), Path.GetFullPath(target), StringComparison.OrdinalIgnoreCase))
-            File.Copy(source, target, true);
+        if (string.Equals(Path.GetFullPath(source), Path.GetFullPath(target), StringComparison.OrdinalIgnoreCase))
+            return target;
+
+        if (IsDirectImage(source))
+        {
+            // Preserve different originals with identical filenames. Reuse identical imports.
+            string stem = Path.GetFileNameWithoutExtension(source);
+            string ext = Path.GetExtension(source);
+            byte[]? sourceHash = null;
+            for (int suffix = 2; File.Exists(target); suffix++)
+            {
+                if (new FileInfo(source).Length == new FileInfo(target).Length)
+                {
+                    sourceHash ??= HashFile(source);
+                    if (sourceHash.AsSpan().SequenceEqual(HashFile(target))) return target;
+                }
+                target = Path.Combine(Config.WallpaperDir, $"{stem} ({suffix}){ext}");
+            }
+            File.Copy(source, target);
+            return target;
+        }
+        File.Copy(source, target, true);
         return target;
+    }
+
+    static byte[] HashFile(string path)
+    {
+        using var stream = File.OpenRead(path);
+        return System.Security.Cryptography.SHA256.HashData(stream);
     }
 
     public static string[] Library()
