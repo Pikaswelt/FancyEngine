@@ -31,9 +31,12 @@ public partial class SettingsWindow
         var p = Page("Store",
             "Lade zusätzliche Widgets (z. B. Spotify, Countdown, Discord oder Community-Widgets) und komplette Layouts direkt von GitHub herunter. Eigene Pakete kannst du per Pull Request einreichen.");
 
-        // Katalog beim ersten Öffnen automatisch live laden
+        // Katalog beim ersten Öffnen automatisch live laden (ohne Re-Entrancy während StorePage() noch baut)
         if (_storeCatalog == null && !_storeLoading)
-            _ = LoadStoreCatalogAsync(forceRefresh: false);
+        {
+            _storeLoading = true;
+            Dispatcher.BeginInvoke(() => _ = LoadStoreCatalogAsync(forceRefresh: false, skipInitialRefresh: true));
+        }
 
         // ---- Kopfzeile: Status, Aktualisieren, GitHub PR ----
         string catalogInfo;
@@ -145,13 +148,31 @@ public partial class SettingsWindow
             }
         }
 
-        // ---- Filter & Suche ----
+        // ---- Filter & Suche (reine UI-Filter ohne Config.Save/ApplySettings) ----
         var filterBar = new DockPanel { Margin = new Thickness(0, 8, 0, 8) };
-        var seg = Segmented(
-            [("all", "Alle"), ("widgets", "Widgets"), ("layouts", "Layouts"), ("installed", "Installiert")],
-            _storeFilter, v => { _storeFilter = v; RefreshPage("store"); }, "store");
-        DockPanel.SetDock(seg, Dock.Left);
-        filterBar.Children.Add(seg);
+        var filterWrap = new WrapPanel();
+        var filterButtons = new List<(string Key, Button Btn)>();
+        void SyncFilterStyles()
+        {
+            foreach (var (k, b) in filterButtons)
+                b.Style = (Style)Application.Current.FindResource(k == _storeFilter ? "AccentButton" : "FlatButton");
+        }
+        foreach (var (fk, fl) in new (string, string)[] { ("all", "Alle"), ("widgets", "Widgets"), ("layouts", "Layouts"), ("installed", "Installiert") })
+        {
+            var captured = fk;
+            var fb = Btn(fl, () =>
+            {
+                _storeFilter = captured;
+                SyncFilterStyles();
+                RenderStoreItems();
+            }, accent: fk == _storeFilter);
+            fb.Padding = new Thickness(14, 6, 14, 6);
+            fb.Margin = new Thickness(0, 2, 4, 2);
+            filterButtons.Add((fk, fb));
+            filterWrap.Children.Add(fb);
+        }
+        DockPanel.SetDock(filterWrap, Dock.Left);
+        filterBar.Children.Add(filterWrap);
 
         var searchBox = new TextBox
         {
@@ -172,17 +193,31 @@ public partial class SettingsWindow
         RenderStoreItems();
         p.Children.Add(listHost);
 
-        // ---- Eigenes Layout für PR exportieren ----
+        // ---- Eigenes Layout für PR exportieren (Formularfelder ohne Config.Save/ApplySettings) ----
+        TextBox FormInput(string value, Action<string> set, double width = 260)
+        {
+            var tb = new TextBox { Text = value, Width = width };
+            tb.TextChanged += (_, _) => set(tb.Text);
+            return tb;
+        }
+        CheckBox FormToggle(bool value, Action<bool> set)
+        {
+            var cb = new CheckBox { IsChecked = value, Margin = new Thickness(0) };
+            cb.Checked += (_, _) => set(true);
+            cb.Unchecked += (_, _) => set(false);
+            return cb;
+        }
+
         p.Children.Add(Section("Eigenes Layout teilen (Pull Request)"));
         p.Children.Add(Card(
             Row("Layout-Name", "Wird im Store angezeigt und als Ordnername verwendet",
-                Input(_exportName, v => _exportName = v, 240)),
+                FormInput(_exportName, v => _exportName = v, 240)),
             Row("Autor / GitHub-Name", null,
-                Input(_exportAuthor, v => _exportAuthor = v, 240)),
+                FormInput(_exportAuthor, v => _exportAuthor = v, 240)),
             Row("Kurzbeschreibung", null,
-                Input(_exportDesc, v => _exportDesc = v, 300)),
+                FormInput(_exportDesc, v => _exportDesc = v, 300)),
             Row("Aktuelles Hintergrundbild beilegen", "Kopiert dein aktuelles Bild/Video mit in den Layout-Ordner (falls lokal oder HTTPS)",
-                Toggle(_exportIncludeWallpaper, v => _exportIncludeWallpaper = v)),
+                FormToggle(_exportIncludeWallpaper, v => _exportIncludeWallpaper = v)),
             Row("PR-Paket erzeugen",
                 "Exportiert Widgets, Positionen (%), Farben, Schrift und optional das Wallpaper als fertigen Ordner für layouts/<id>/ im Store-Repo.",
                 Buttons(
@@ -304,14 +339,32 @@ public partial class SettingsWindow
         }
         else
         {
-            actions = Buttons(
-                Btn(active ? "Neu anwenden" : "Anwenden", () => _ = InstallLayoutFromStoreAsync(entry, catalog), accent: !active),
-                Btn("Deinstallieren", () =>
+            bool hasUpdate = inst != null && !string.Equals(inst.Version, entry.Version, StringComparison.OrdinalIgnoreCase);
+            bool hasLocal = File.Exists(Path.Combine(StoreManager.LayoutInstallDir(entry.Id), "layout.json"));
+            var btns = new List<Button>();
+            if (hasUpdate || !hasLocal)
+            {
+                btns.Add(Btn(hasUpdate ? $"Aktualisieren (v{entry.Version})" : "Herunterladen & Anwenden",
+                    () => _ = InstallLayoutFromStoreAsync(entry, catalog), accent: true));
+            }
+            if (hasLocal)
+            {
+                btns.Add(Btn(active ? "Neu anwenden" : "Anwenden", () =>
                 {
-                    StoreManager.UninstallLayout(entry.Id);
-                    _storeStatusText = $"Layout „{entry.Name}“ entfernt.";
+                    if (StoreManager.ReapplyInstalledLayout(entry.Id))
+                        _storeStatusText = $"✓ Layout „{entry.Name}“ lokal angewendet.";
+                    else
+                        _storeStatusText = $"Layout „{entry.Name}“ konnte nicht lokal geladen werden.";
                     RefreshPage("store");
-                }));
+                }, accent: !active && !hasUpdate));
+            }
+            btns.Add(Btn("Deinstallieren", () =>
+            {
+                StoreManager.UninstallLayout(entry.Id);
+                _storeStatusText = $"Layout „{entry.Name}“ entfernt.";
+                RefreshPage("store");
+            }));
+            actions = Buttons(btns.ToArray());
         }
 
         var g = new Grid { MinHeight = 76, Margin = new Thickness(0, 8, 0, 8) };
@@ -347,14 +400,14 @@ public partial class SettingsWindow
         Child = new TextBlock { Text = text, FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White }
     };
 
-    async Task LoadStoreCatalogAsync(bool forceRefresh)
+    async Task LoadStoreCatalogAsync(bool forceRefresh, bool skipInitialRefresh = false)
     {
         try { _storeCts?.Cancel(); } catch { }
         _storeCts = new CancellationTokenSource();
         var ct = _storeCts.Token;
 
         _storeLoading = true;
-        if (_page == "store") RefreshPage("store");
+        if (!skipInitialRefresh && _page == "store") RefreshPage("store");
         try
         {
             _storeCatalog = await StoreManager.GetCatalogAsync(forceRefresh, ct);

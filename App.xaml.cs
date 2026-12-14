@@ -345,6 +345,15 @@ public partial class App : Application
         if (_workStarted) { ProfileManager.Evaluate(); UsageTracker.Apply(); }
     }
 
+    internal void CloseWidget(string key)
+    {
+        if (_widgets.TryGetValue(key, out var w))
+        {
+            w.CloseByApp();
+            _widgets.Remove(key);
+        }
+    }
+
     internal void ApplyWidgets()
     {
         var s = Config.Current;

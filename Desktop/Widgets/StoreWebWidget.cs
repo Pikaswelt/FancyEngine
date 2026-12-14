@@ -29,6 +29,7 @@ public sealed class StoreWebWidget : WidgetWindow
     readonly Border _frame;
     readonly string _virtualHost;
     readonly string _widgetDir;
+    readonly byte _slotSeed;
 
     bool _ready;
     bool _initializing;
@@ -38,7 +39,9 @@ public sealed class StoreWebWidget : WidgetWindow
     {
         _meta = meta;
         _widgetDir = StoreManager.WidgetInstallDir(meta.Id);
-        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(meta.Id))).ToLowerInvariant()[..12];
+        var hashBytes = SHA256.HashData(Encoding.UTF8.GetBytes(meta.Id));
+        _slotSeed = hashBytes[0];
+        var hash = Convert.ToHexString(hashBytes).ToLowerInvariant()[..12];
         _virtualHost = $"store-{hash}.fancyengine.local";
 
         Width = Math.Clamp(meta.Width, 120, 1200);
@@ -107,7 +110,7 @@ public sealed class StoreWebWidget : WidgetWindow
 
     protected override Point DefaultPosition(Rect wa, Size s)
     {
-        int slot = Math.Abs(_meta.Id.GetHashCode()) % 4;
+        int slot = _slotSeed % 4;
         return new(wa.Right - Width - 36, wa.Top + 140 + slot * 46);
     }
 

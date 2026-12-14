@@ -308,11 +308,15 @@ public static class HomescreenPresets
             s.WidgetTextColor = snap.WidgetTextColor;
             s.WidgetBackgroundColor = snap.WidgetBackgroundColor;
             s.WidgetBackgroundOpacity = snap.WidgetBackgroundOpacity;
+            bool wasStorePreset = s.ActivePreset?.StartsWith("store:", StringComparison.OrdinalIgnoreCase) == true;
             s.ActivePreset = snap.ActivePreset;
             s.DockShowStart = snap.DockStart ?? s.DockShowStart;
             s.DockShowTools = snap.DockTools ?? s.DockShowTools;
-            if (snap.DockTools.HasValue && s.WallpaperFile == AppBackdrops.ResolvePath(AppBackdrops.DefaultFileName))
+            if (wasStorePreset || (snap.DockTools.HasValue && s.WallpaperFile == AppBackdrops.ResolvePath(AppBackdrops.DefaultFileName)))
+            {
                 s.WallpaperFile = snap.PreviousWallpaper;
+                s.SyncPrimaryMonitorFromLegacy();
+            }
             foreach (var key in s.Widgets.Keys.Where(k => !k.StartsWith("icon:", StringComparison.Ordinal)).ToList())
                 s.Widgets[key].Enabled = false;
             foreach (var (key, wc) in snap.Widgets)

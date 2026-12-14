@@ -14,7 +14,6 @@ namespace FancyEngine;
 public static class StoreManager
 {
     static readonly HttpClient Http = CreateHttpClient();
-    static readonly JsonSerializerOptions WriteJson = new() { WriteIndented = true };
 
     static StoreCatalog? _memoryCatalog;
     static DateTime _lastFetchUtc = DateTime.MinValue;
@@ -146,9 +145,17 @@ public static class StoreManager
         {
             var bytes = await Http.GetByteArrayAsync(StoreCatalogRules.RawBaseUrl + EscapeUrlPath(repoRelPath), ct);
             if (bytes.Length == 0 || bytes.Length > 8 * 1024 * 1024) return null;
-            var tmp = local + ".tmp";
-            await File.WriteAllBytesAsync(tmp, bytes, ct);
-            File.Move(tmp, local, overwrite: true);
+            var tmp = local + "." + Guid.NewGuid().ToString("N")[..8] + ".tmp";
+            try
+            {
+                await File.WriteAllBytesAsync(tmp, bytes, ct);
+                File.Move(tmp, local, overwrite: true);
+            }
+            catch
+            {
+                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+                throw;
+            }
             return local;
         }
         catch { return null; }
@@ -161,6 +168,10 @@ public static class StoreManager
             throw new InvalidOperationException($"Ungültige Widget-ID: {entry.Id}");
 
         var targetDir = WidgetInstallDir(entry.Id);
+        // Laufendes Web-Widget vorher schließen, damit Dateien beim Update frei sind und neu geladen werden
+        if (string.Equals(entry.Kind, "web", StringComparison.OrdinalIgnoreCase))
+            Application.Current.Dispatcher.Invoke(() => App.Current.CloseWidget("store:" + entry.Id));
+
         if (entry.Files != null && entry.Files.Count > 0)
         {
             await DownloadFilesVerifiedAsync(entry.Files, targetDir, progress, ct);
@@ -213,12 +224,16 @@ public static class StoreManager
             s.InstalledStoreWidgets?.RemoveAll(w => string.Equals(w.Id, id, StringComparison.OrdinalIgnoreCase));
         }
 
-        try
+        var targetId = existing?.Id ?? id;
+        if (StoreCatalogRules.IsValidStoreId(targetId))
         {
-            var dir = WidgetInstallDir(id);
-            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+            try
+            {
+                var dir = WidgetInstallDir(targetId);
+                if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+            }
+            catch (Exception ex) { Config.Log(ex); }
         }
-        catch (Exception ex) { Config.Log(ex); }
 
         Config.Save();
         Application.Current.Dispatcher.Invoke(() => App.Current.ApplySettings());
@@ -258,15 +273,17 @@ public static class StoreManager
         Application.Current.Dispatcher.Invoke(() => ApplyDownloadedLayout(entry, manifest, targetDir));
     }
 
-    public static void ReapplyInstalledLayout(string id)
+    public static bool ReapplyInstalledLayout(string id)
     {
+        if (!StoreCatalogRules.IsValidStoreId(id)) return false;
         var dir = LayoutInstallDir(id);
         var manifestPath = Path.Combine(dir, "layout.json");
-        if (!File.Exists(manifestPath)) return;
+        if (!File.Exists(manifestPath)) return false;
         var manifest = StoreCatalogRules.ParseLayoutManifest(File.ReadAllText(manifestPath));
-        if (manifest == null) return;
+        if (manifest == null) return false;
         var entry = new StoreLayoutEntry { Id = id, Name = manifest.Name, Version = manifest.Version, Author = manifest.Author, Description = manifest.Description };
         ApplyDownloadedLayout(entry, manifest, dir);
+        return true;
     }
 
     static void ApplyDownloadedLayout(StoreLayoutEntry entry, StoreLayoutManifest manifest, string layoutDir)
@@ -294,7 +311,8 @@ public static class StoreManager
             if (t.DockShowTools.HasValue) s.DockShowTools = t.DockShowTools.Value;
         }
 
-        // Wallpaper übernehmen (falls im Layout enthalten)
+        // Wallpaper übernehmen (falls im Layout enthalten) und Hauptmonitor-Profil synchronisieren
+        bool wallpaperChanged = false;
         if (manifest.Wallpaper != null)
         {
             if (!string.IsNullOrWhiteSpace(manifest.Wallpaper.File) && StoreCatalogRules.IsSafeRelativePath(manifest.Wallpaper.File))
@@ -306,6 +324,7 @@ public static class StoreManager
                     s.WallpaperEnabled = true;
                     s.WallpaperRandomEnabled = false;
                     s.WallpaperFile = imported;
+                    wallpaperChanged = true;
                 }
             }
             else if (StoreCatalogRules.IsAllowedHttpsUrl(manifest.Wallpaper.Url))
@@ -313,7 +332,15 @@ public static class StoreManager
                 s.WallpaperEnabled = true;
                 s.WallpaperRandomEnabled = false;
                 s.WallpaperFile = manifest.Wallpaper.Url;
+                wallpaperChanged = true;
             }
+        }
+        if (wallpaperChanged)
+        {
+            var prim = MonitorHelper.PrimaryMonitor();
+            var primProf = s.Monitor(prim.DeviceName, isPrimary: true);
+            if (primProf.IsOff) primProf.Mode = "full";
+            s.SyncPrimaryMonitorFromLegacy();
         }
 
         // Erst alle verfügbaren Widgets deaktivieren, dann Layout-Widgets anwenden
@@ -355,12 +382,15 @@ public static class StoreManager
     public static void UninstallLayout(string id)
     {
         Config.Current.InstalledStoreLayouts?.RemoveAll(l => string.Equals(l.Id, id, StringComparison.OrdinalIgnoreCase));
-        try
+        if (StoreCatalogRules.IsValidStoreId(id))
         {
-            var dir = LayoutInstallDir(id);
-            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+            try
+            {
+                var dir = LayoutInstallDir(id);
+                if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+            }
+            catch (Exception ex) { Config.Log(ex); }
         }
-        catch (Exception ex) { Config.Log(ex); }
         Config.Save();
     }
 
