@@ -82,15 +82,17 @@ jobs:
         run: |
           SETUP_EXE="setup-out/FancyEngine-Setup-${VER}.exe"
           cat <<'EOF' > release-notes.md
-          ## FancyEngine v0.6.25
+          ## FancyEngine v0.6.26
 
-          ### Neu in v0.6.25: Eigene Schrift- & Hintergrundfarben für alle Widgets
-          - **Schrift- & Hintergrundfarbe pro Widget anpassbar:** Jedes Desktop-Widget (Text-Banner, Uhr & Datum, Kalender, Audio-Visualizer, Spotify / Musik, Wetter, System-Monitor, Release-Countdown, Discord & Dock) lässt sich jetzt einzeln einfärben – mit Schnellfarben, nativem Windows-Farbwähler, Hex-Code und 1-Klick-Reset auf Standard.
-          - **Globale Widget-Farben & Transparenz:** Unter *Desktop & Widgets* gibt es jetzt zentrale Standard-Farben für alle Widgets sowie einen Regler für die **Hintergrund-Deckkraft** (0 % transparent bis 100 % voll deckend) und eine **Transparent**-Auswahl.
-          - **Stabilitäts- & Performance-Fixes:** Verhindert Einfrieren/Abstürze bei mehreren gleichzeitigen Popups und beseitigt Toast-Verzögerungen im UI-Thread.
+          ### Neu in v0.6.26: Nutzungszeit, Alpenlicht, Fensterübersicht, Profile & verlustfreie Bilder/GIFs
+          - **Nutzungszeit & Statistik:** Erfasst aktive App- und Spielzeiten getrennt von Leerlauf und Laufzeit, inklusive 30-Tage-Übersicht und Kategorie-Steuerung.
+          - **Profile & Regeln:** Automatische und manuelle Profile (z. B. Arbeit, Spiel, Kino, Stromsparmodus) nach Vordergrund-App, Akku, Uhrzeit und Audio-Gerät sowie Profil-Steuerung für Lautstärke und Fenster.
+          - **Kontrollzentrum, Fensterübersicht & Suche:** Überarbeitetes Kontrollzentrum, übersichtliche Fensterverwaltung und modulare Struktur (`Core/`, `Desktop/`, `Extensions/`, `Hardware/`, `Shell/`).
+          - **Alpenlicht:** Neues eingebautes Standard-Design mit eigenem Hintergrundbild.
+          - **Verlustfreie Bilder & GIFs (PR #4):** JPG, JPEG, PNG, BMP, WebP und GIF werden direkt aus den Originaldateien ohne Windows-JPEG-Neukomprimierung angezeigt; animierte GIFs behalten alle Frames, gleichnamige unterschiedliche Bilder überschreiben sich nicht mehr und das ursprüngliche Windows-Hintergrundbild bleibt unangetastet.
 
           ### Download
-          - **`FancyEngine-Setup-0.6.25.exe`** – Empfohlener 1-Klick-Installer (kein Admin, kein .NET nötig)
+          - **`FancyEngine-Setup-0.6.26.exe`** – Empfohlener 1-Klick-Installer (kein Admin, kein .NET nötig)
           - **`FancyEngine-win-x64.zip`** – Portable / Auto-Updater-Archiv (kein Admin, kein .NET nötig)
           EOF
 
