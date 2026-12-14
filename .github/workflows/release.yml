@@ -82,17 +82,16 @@ jobs:
         run: |
           SETUP_EXE="setup-out/FancyEngine-Setup-${VER}.exe"
           cat <<'EOF' > release-notes.md
-          ## FancyEngine v0.6.26
+          ## FancyEngine v0.6.27
 
-          ### Neu in v0.6.26: Nutzungszeit, Alpenlicht, Fensterübersicht, Profile & verlustfreie Bilder/GIFs
-          - **Nutzungszeit & Statistik:** Erfasst aktive App- und Spielzeiten getrennt von Leerlauf und Laufzeit, inklusive 30-Tage-Übersicht und Kategorie-Steuerung.
-          - **Profile & Regeln:** Automatische und manuelle Profile (z. B. Arbeit, Spiel, Kino, Stromsparmodus) nach Vordergrund-App, Akku, Uhrzeit und Audio-Gerät sowie Profil-Steuerung für Lautstärke und Fenster.
-          - **Kontrollzentrum, Fensterübersicht & Suche:** Überarbeitetes Kontrollzentrum, übersichtliche Fensterverwaltung und modulare Struktur (`Core/`, `Desktop/`, `Extensions/`, `Hardware/`, `Shell/`).
-          - **Alpenlicht:** Neues eingebautes Standard-Design mit eigenem Hintergrundbild.
-          - **Verlustfreie Bilder & GIFs (PR #4):** JPG, JPEG, PNG, BMP, WebP und GIF werden direkt aus den Originaldateien ohne Windows-JPEG-Neukomprimierung angezeigt; animierte GIFs behalten alle Frames, gleichnamige unterschiedliche Bilder überschreiben sich nicht mehr und das ursprüngliche Windows-Hintergrundbild bleibt unangetastet.
+          ### Neu in v0.6.27: Store-Tab (Widgets & Layouts per GitHub PR), 7 Standard-Widgets & UI-Fixes
+          - **Neuer Tab „Store“:** Lade zusätzliche Widgets (inkl. *Spotify / Musik*, *Release-Countdown*, *Discord*, *Pomodoro-Timer* & *Desktop-Notizen*) sowie komplette Community-Layouts (inkl. Widgets, Farben, Schrift & Wallpaper) direkt aus [`Pikaswelt/FancyEngine-Store`](https://github.com/Pikaswelt/FancyEngine-Store) herunter – mit SHA-256-Prüfung, automatischem Backup und eigenem Layout-Export für Pull Requests.
+          - **7 schlanke Standard-Widgets:** Standardmäßig sind *Dock*, *System-Monitor*, *Kalender*, *Text-Banner*, *Uhr & Datum*, *Audio-Visualizer* und *Wetter* enthalten; alle weiteren Widgets lassen sich bei Bedarf im Store nachinstallieren (bei bestehenden Nutzern bleiben aktivierte Widgets automatisch erhalten).
+          - **Bugfix Hintergründe-Tab:** Behebt die große leere Fläche durch überlaufende Button-Leisten im Hintergründe-Tab und sichert die Textspalten-Breite in den Einstellungen ab.
+          - **Schnellere Update-Prüfung:** Der Auto-Updater prüft jetzt alle **2 Minuten** leichtgewichtig über den GitHub-Redirect (ohne API-Rate-Limit).
 
           ### Download
-          - **`FancyEngine-Setup-0.6.26.exe`** – Empfohlener 1-Klick-Installer (kein Admin, kein .NET nötig)
+          - **`FancyEngine-Setup-0.6.27.exe`** – Empfohlener 1-Klick-Installer (kein Admin, kein .NET nötig)
           - **`FancyEngine-win-x64.zip`** – Portable / Auto-Updater-Archiv (kein Admin, kein .NET nötig)
           EOF
 

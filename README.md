@@ -110,7 +110,7 @@ Ein manuell gewähltes Profil hat Vorrang. **Standard** setzt die Profileffekte 
 - PC- und Tastatur-RGB teilen für bis zu 32 ms das letzte verkleinerte Bildschirmbild. Deaktivierte RGB-Worker warten auf ein Signal.
 - Die Taskleiste prüft den Rand je nach Mausbewegung und Randnähe alle 16 bis 100 ms. Benachrichtigungen nutzen Ereignisse mit einer regelmäßigen Kontrollabfrage und einem Fallback bei fehlender Unterstützung.
 - Im Akkubetrieb oder bei reduzierten Effekten kann der Szenenrenderer die Auflösung je Achse auf 75 % und die Bildrate auf 30 FPS begrenzen. Bereits importierte Szenen benötigen dafür eine aktuelle Konvertierung.
-- Automatische Updateprüfungen beginnen 20 Sekunden nach dem Start und wiederholen sich alle sechs Stunden.
+- Automatische Updateprüfungen beginnen 20 Sekunden nach dem Start und wiederholen sich alle 2 Minuten.
 
 ## Bauen & Starten
 

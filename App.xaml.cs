@@ -234,7 +234,7 @@ public partial class App : Application
         NotificationCenter.Apply();                         // eigene Benachrichtigungen
         PrewarmLauncher();                                  // Startmenü + Bild/Video im Hintergrund vorwärmen (0 ms Öffnen)
         PrewarmSearch();                                    // Custom Windows-Suche im Hintergrund vorwärmen (0 ms Öffnen)
-        AutoUpdater.ScheduleAutoCheck();                    // prüft beim Start und alle sechs Stunden auf GitHub-Updates (einmaliges Popup pro Sitzung)
+        AutoUpdater.ScheduleAutoCheck();                    // prüft beim Start und alle 2 Minuten auf GitHub-Updates (einmaliges Popup pro Sitzung)
         if (!_booting) Native.TrimMemory();
     }
 

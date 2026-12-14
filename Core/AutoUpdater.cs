@@ -22,7 +22,7 @@ using System.Xml.Linq;
 namespace FancyEngine;
 
 /// <summary>
-/// Prüft 20 Sekunden nach dem Start und danach alle sechs Stunden automatisch auf neue GitHub-Releases
+/// Prüft 20 Sekunden nach dem Start und danach alle 2 Minuten automatisch auf neue GitHub-Releases
 /// (Pikaswelt/FancyEngine) und fragt einmalig pro Sitzung per Popup, ob aktualisiert werden soll.
 /// 3-stufige Erkennung: GitHub-Redirect (/releases/latest) + Releases-Atom-Feed (ohne API-Rate-Limit) + REST-API-Fallback.
 /// </summary>
@@ -51,7 +51,7 @@ public static class AutoUpdater
     public static Version CurrentVersion { get; } = ReadAssemblyVersion();
     public static string CurrentVersionText => FormatVersion(CurrentVersion);
 
-    public static string Status { get; private set; } = "Bereit (prüft alle sechs Stunden automatisch)";
+    public static string Status { get; private set; } = "Bereit (prüft alle 2 Minuten automatisch)";
     public static bool LastCheckFailed { get; private set; }
     public static bool IsBusy => Volatile.Read(ref _busy) != 0;
     public static string? LatestFoundTag { get; private set; }
@@ -126,7 +126,7 @@ public static class AutoUpdater
         catch { }
     }
 
-    /// <summary>Plant automatische Update-Prüfungen: 20 s nach Start und danach alle sechs Stunden (Popup einmalig pro Sitzung).</summary>
+    /// <summary>Plant automatische Update-Prüfungen: 20 s nach Start und danach alle 2 Minuten (Popup einmalig pro Sitzung).</summary>
     public static void ScheduleAutoCheck()
     {
         if (_scheduled || Preview.Active) return;
@@ -170,7 +170,7 @@ public static class AutoUpdater
                         }
                     }
 
-                    await Task.Delay(TimeSpan.FromHours(6), ct);
+                    await Task.Delay(TimeSpan.FromMinutes(2), ct);
                 }
             }
             catch (OperationCanceledException) { }
