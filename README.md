@@ -1,19 +1,40 @@
 # FancyEngine
 
-Eine eigene, ressourcenschonende Desktop-Oberfläche für Windows (C# / WPF, .NET 9).
-Alle Widgets liegen **direkt auf dem Desktop**, also über dem Hintergrundbild und unter allen Fenstern.
-Apps und Spiele laufen ganz normal im Vollbild. Systemdateien werden nicht verändert.
+Ein persönlicher Desktop für Windows. Wechsle zwischen Spielen und Arbeit, ordne deine Fenster an und sieh nach, wie viel Zeit du in deinen Apps verbringst.
+
+![Alpenlicht mit Uhr, Datum und einem Dock vor einer Alpenstraße bei Sonnenuntergang](docs/images/alpenlicht.jpg)
+
+*Designvorschau von Alpenlicht. Die Apps im Dock hängen von deinen angehefteten Programmen ab.*
+
+## Dein erster Desktop
+
+**Alpenlicht** zeigt beim ersten Start nur Uhr, Datum und Dock. Das mitgelieferte Alpenbild liegt auf der FancyEngine-Ebene. Dein Windows-Hintergrund bleibt erhalten. Bei einer vorhandenen Einrichtung bleiben deine gespeicherten Widgets und Positionen bestehen. Du findest das neue Layout unter **Vorlagen**.
+
+- **Offene Fenster** zeigt deine geöffneten Apps. Aktiviere ein Fenster oder platziere es links, rechts oder über die gesamte Arbeitsfläche eines Monitors.
+- **Kontrollzentrum** öffnet sich mit `Strg+Alt+K`. Wechsle das Profil, regle die Lautstärke und steuere deine Musik.
+- **Dock** öffnet über die Systemwerkzeuge die Suche, die Fensterübersicht, die Nutzungszeit und das Kontrollzentrum.
+
+## Wie lange hast du gespielt?
+
+![Nutzungszeit mit Wochenbalken, Spielzeit, Laufzeit und der Liste aktiver Apps](docs/images/nutzung.jpg)
+
+*Designvorschau mit Beispieldaten. Die Erfassung beginnt beim ersten Start dieser Version.*
+
+Unter **Nutzungszeit** kannst du zwischen heute, sieben Tagen, 30 Tagen und Gesamtwerten wechseln. Die Ansicht zeigt die aktive Zeit pro Programm, den Spielanteil und die Laufzeit von FancyEngine. Die Spielerkennung nutzt Vollbild als Hinweis. Bei einem Spiel im Fenster kannst du die Kategorie selbst ändern.
+
+Die App-Zeit gilt nur für das Vordergrundfenster. Sie pausiert bei gesperrtem Bildschirm und nach fünf Minuten ohne erkannte Eingabe. Bei reiner Controller-Nutzung kann die Zeit deshalb zu niedrig ausfallen. FancyEngine zählt seine Laufzeit auch im Leerlauf, aber ohne Standby.
+
+Die Statistik ist standardmäßig aktiv. FancyEngine verwendet Fensterwechsel und prüft alle 30 Sekunden den Leerlauf. Es speichert Prozessnamen, Kategorien und Zeitwerte in `usage.json` im Einstellungsordner. Fenstertitel und Dateipfade landen nicht in der Statistik. Die Tageswerte bleiben 30 Tage erhalten, die Gesamtsummen bis zum Löschen. Du kannst die Erfassung ausschalten und den Verlauf unter **Nutzungszeit** löschen.
 
 ## Desktop-Widgets
 
 | Widget | Beschreibung |
 |---|---|
 | **Label** | Kleiner Schriftzug oben links (z. B. `KANSO / SAKURA NIGHT`) |
-| **Uhr** | Wochentag, große dünne Uhrzeit und Datum, oben rechts |
+| **Uhr** | Wochentag, Uhrzeit und Datum |
 | **Kalender** | Monatsübersicht, der heutige Tag in der Akzentfarbe |
 | **Audio-Welle** | Reagiert live auf den Sound deines PCs (WASAPI-Loopback) |
-| **Dock** | Deine Apps; beim ersten Start werden die Taskleisten-Apps übernommen |
-
+| **Dock** | Deine Apps. Beim ersten Start werden die Taskleisten-Apps übernommen |
 | **Desktop-Apps** | Einzelne Apps als Symbol-Widgets, statt der normalen Windows-Desktopsymbole |
 | **Release-Countdown** | Countdown mit eigenem Wallpaper (z. B. Silver Palace): Tage, Stunden, Minuten, Sekunden |
 
@@ -31,10 +52,7 @@ Abschaltbar unter Einstellungen → Desktop → **Fest im Desktop verankern** (d
   Die Windows-Banner schaltest du selbst unter Einstellungen → System → Benachrichtigungen aus („Banner anzeigen“) –
   die Mitteilungszentrale bleibt an, damit FancyEngine sie sieht.
 
-### Bauen
-
-GitHub Actions baut bei jedem Push (`.github/workflows/build.yml`), Ergebnis als Artefakt `FancyEngine-win-x64`.
-Lokal: `dotnet publish -c Release -r win-x64 --self-contained false -o publish` (.NET 9 SDK).
+### Widgets anordnen
 
 Jedes Widget lässt sich **ein- und ausschalten, verschieben, in der Größe ändern und transparenter machen**.
 Dazu Einstellungen → **Widgets anordnen** (oder Tray-Menü). Dann gilt:
@@ -71,19 +89,32 @@ Einstellungen → **Lautstärke**: Headset/Lautsprecher, jede App einzeln und da
 |---|---|
 | `Strg+Alt+L` | Sperren |
 | `Strg+Alt+Leertaste` | Startmenü |
+| `Strg+Alt+K` | Kontrollzentrum, alternativ über das Tray-Menü |
+| `Strg+Umschalt+Esc` | FancyEngine-Task-Manager bei aktiviertem Modul und Tastenkürzel |
+
+## Profile und Kontrollzentrum
+
+Unter **Einstellungen · Profile & Kontrolle** stehen Gaming, Arbeiten, Kino und Energie sparen zur Auswahl. Die Automatik ist beim ersten Start aus. Die erste passende Regel bestimmt das Profil. Du kannst Vollbildspiele, aktive Programme, den Akkustand ohne Netzstrom, Zeiträume über Mitternacht und verbundene Audioausgänge als Auslöser verwenden.
+
+Ein manuell gewähltes Profil hat Vorrang. **Standard** setzt die Profileffekte aus. **Freigeben** gibt die Auswahl an die Automatik zurück. Beim Beenden verwirft FancyEngine die manuelle Auswahl. Profile und Regeln bleiben gespeichert.
+
+- Hintergründe, Widgets, Dock, Fenstereffekte und Banner lassen sich pro Profil pausieren. Die Desktop-Symbole bleiben erreichbar.
+- Die Audioausgabe betrifft die Multimedia-Rolle. Der Gerätewechsel ist von der Windows-Unterstützung abhängig. Manuell geänderte Lautstärken bleiben beim Wechsel erhalten.
+- Fenster werden über Prozessnamen zugeordnet. Die ursprüngliche Position wird beim Verlassen des Profils für noch vorhandene, normal angezeigte Fenster wiederhergestellt. Gestartete Programme bleiben offen.
+- Das Kontrollzentrum bietet verstellbare Kachelgrößen, Reihenfolge und Sichtbarkeit. Die Helligkeitssteuerung benötigt einen kompatiblen Monitor. Bei fehlender Unterstützung öffnet die Beschriftung die Anzeigeeinstellungen. WLAN, Bluetooth und Aufzeichnung öffnen ihre Windows-Einstellungen.
+- Die Task-Manager-Auswahl gilt für die Aufrufe in FancyEngine. Unter **Einstellungen · Task-Manager** kannst du beide Fenster einzeln öffnen. Die systemweite Windows-Integration bleibt eine gesonderte Einstellung.
 
 ## Performance
 
-- Rein ereignisgesteuert, kein Polling. Im Leerlauf liegt die CPU bei etwa 0,1 %.
-- Die Uhren wachen nur einmal pro Minute auf.
-- Die Audio-Welle zeichnet nur, solange Ton läuft. Verdeckt ein Fenster den Desktop (maximiert oder Vollbild), stoppt sie mitsamt der Audio-Aufnahme.
-- Jedes Widget ist ein kleines eigenes Fenster statt eines großen transparenten Overlays.
-- Icons werden zwischengespeichert, der Sperrbildschirm-Blur wird nur einmal berechnet, und nach Animationen gibt FancyEngine Arbeitsspeicher frei.
-- Das Intro-Fenster wird **einmal** aufgebaut und bleibt bereit (Video geöffnet, angehalten). Deshalb steht die Start-Animation schon rund 0,7 s nach dem Programmstart auf dem Bildschirm und kommt danach in etwa 30 ms – ein zweiter Start von FancyEngine.exe reagiert in unter 100 ms, ohne dass die App neu hochfährt. Ein laufender FancyEngine-Prozess hält dafür Fenster und Video im Speicher.
+- Startmenü und Suche teilen sich einen Index. Exakte Treffer, Präfixe und Wortanfänge haben Vorrang.
+- PC- und Tastatur-RGB teilen für bis zu 32 ms das letzte verkleinerte Bildschirmbild. Deaktivierte RGB-Worker warten auf ein Signal.
+- Die Taskleiste prüft den Rand je nach Mausbewegung und Randnähe alle 16 bis 100 ms. Benachrichtigungen nutzen Ereignisse mit einer regelmäßigen Kontrollabfrage und einem Fallback bei fehlender Unterstützung.
+- Im Akkubetrieb oder bei reduzierten Effekten kann der Szenenrenderer die Auflösung je Achse auf 75 % und die Bildrate auf 30 FPS begrenzen. Bereits importierte Szenen benötigen dafür eine aktuelle Konvertierung.
+- Automatische Updateprüfungen beginnen 20 Sekunden nach dem Start und wiederholen sich alle sechs Stunden.
 
 ## Bauen & Starten
 
-Voraussetzung ist das [.NET 9 SDK](https://dotnet.microsoft.com/download).
+FancyEngine verwendet C# und WPF unter Windows. Voraussetzung ist das [.NET 9 SDK](https://dotnet.microsoft.com/download).
 
 ```bash
 dotnet run -c Release
@@ -109,13 +140,21 @@ Der Sperrbildschirm ist ein **Komfort-Schutz** und ersetzt nicht die Windows-Anm
 
 ## Struktur
 
-| Datei | Inhalt |
+| Bereich | Aufgaben |
 |---|---|
-| `App.xaml(.cs)` | Ablauf, Widgets, Tray, Hotkeys, Auto-Sperre, Styles |
-| `Desktop.cs` | Desktop-Ebene (Z-Reihenfolge, Erkennung von Vollbild-Fenstern) + Basis aller Widgets |
-| `Widgets.cs` | Label, Uhr, Kalender, Audio-Welle, Dock |
-| `SettingsWindow` | Einstellungen |
-| `BootWindow` / `LockWindow` / `LauncherWindow` | Start-Animation, Sperrbildschirm, Startmenü |
-| `Config.cs` | Einstellungen (JSON), PIN-Hash (PBKDF2), Autostart |
-| `Shell.cs` | Theme, App-Liste, Icons, Hintergrund |
-| `KeyboardHook.cs` / `Native.cs` | Win32-Schnittstellen |
+| `App.xaml.cs` | Start, Tray, Hotkeys und Lebenszyklus |
+| `Core/` | Konfiguration, Ereignisse, Profile, Leistung und Animationen |
+| `Shell/` | Startmenü, Suche, Kontrollzentrum, Taskleiste, Fenster, Task-Manager und Einstellungsseiten |
+| `Desktop/` | Desktop-Ebene, Widgets, Designs und Wallpaper mit eigenem Szenenrenderer |
+| `Hardware/` | Audio, RGB, Monitore und Helligkeit |
+| `Extensions/` | Automatisierungsregeln, interne Shell-Aktionen und KI-Anbindung |
+
+## Prüfungen
+
+```bash
+dotnet run --project tests/CoreChecks.csproj -c Release
+node tests/SceneChecks.mjs
+dotnet build FancyEngine.csproj -c Release -p:EnableWindowsTargeting=true
+```
+
+Auf Windows zusätzlich die Zeiterfassung beim Fensterwechsel und nach dem Entsperren prüfen. Danach das Öffnen, Minimieren und erneute Öffnen des Task-Managers prüfen. Beim Wechsel zwischen Profil und Standard die Fensterpositionen, die Audioausgabe und das Fortsetzen der Hintergründe kontrollieren. Für Leistungsvergleiche dieselbe Windows-Installation, Monitorbelegung und Szene verwenden.

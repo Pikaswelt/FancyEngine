@@ -22,7 +22,7 @@
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     <SatelliteResourceLanguages>de;en</SatelliteResourceLanguages>
     <NoWarn>$(NoWarn);WFO0003</NoWarn>
-    <DefaultItemExcludes>$(DefaultItemExcludes);Installer\**;TaskbarTap\**</DefaultItemExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);Installer\**;TaskbarTap\**;tests\**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>

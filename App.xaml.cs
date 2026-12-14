@@ -225,10 +225,12 @@ public partial class App : Application
         KeyboardRgbEngine.Init();
         FancyMcpServer.Apply();
         _workStarted = true;
+        UsageTracker.Apply();
+        ProfileManager.Evaluate();
         NotificationCenter.Apply();                         // eigene Benachrichtigungen
         PrewarmLauncher();                                  // Startmenü + Bild/Video im Hintergrund vorwärmen (0 ms Öffnen)
         PrewarmSearch();                                    // Custom Windows-Suche im Hintergrund vorwärmen (0 ms Öffnen)
-        AutoUpdater.ScheduleAutoCheck();                    // prüft alle 20 s auf GitHub-Updates (einmaliges Popup pro Sitzung)
+        AutoUpdater.ScheduleAutoCheck();                    // prüft beim Start und alle sechs Stunden auf GitHub-Updates (einmaliges Popup pro Sitzung)
         if (!_booting) Native.TrimMemory();
     }
 
@@ -269,26 +271,7 @@ public partial class App : Application
         // Verankern gewünscht, aber Explorer noch nicht bereit -> jetzt als Fenster, gleich danach eingehängt
         if (DesktopLayer.CanEmbed && !DesktopLayer.HostReady) WaitForDesktopHost();
 
-        foreach (var (key, _, create) in WidgetTypes)
-        {
-            var wc = s.Widget(key);
-            var mon = MonitorHelper.ResolveMonitor(wc.MonitorId);
-            var prof = s.Monitor(mon.DeviceName, mon.IsPrimary);
-            bool on = wc.Enabled && prof.AllowsWidgets;
-            _widgets.TryGetValue(key, out var w);
-            if (on && w == null)
-            {
-                w = create();
-                _widgets[key] = w;
-                w.Show();
-            }
-            else if (!on && w != null)
-            {
-                w.CloseByApp();
-                _widgets.Remove(key);
-            }
-            else w?.ApplyConfig();
-        }
+        ApplyWidgets();
 
         // Desktop-Apps: ein Symbol-Widget pro App (nur auf Monitoren, die Desktop-Apps erlauben)
         var wanted = s.DesktopApps
@@ -337,6 +320,7 @@ public partial class App : Application
         _kb.ExtraMenuKeyCtrl = s.Launcher.ExtraMenuKeyCtrl;
         _kb.ExtraMenuKeyAlt = s.Launcher.ExtraMenuKeyAlt;
         _kb.ExtraMenuKeyShift = s.Launcher.ExtraMenuKeyShift;
+        _taskMgr?.UpdateOptions();
         _kb.InterceptTaskManagerShortcut = s.TaskManagerEnabled && s.TaskManagerInterceptShortcut;
         _kb.Update();
         if (_workStarted) NotificationCenter.Apply();
@@ -354,6 +338,33 @@ public partial class App : Application
         _settings?.ApplyAppBackdrop();
         _launcher?.RefreshLiveCustomization();
         _search?.RefreshLiveCustomization();
+        if (_workStarted) { ProfileManager.Evaluate(); UsageTracker.Apply(); }
+    }
+
+    internal void ApplyWidgets()
+    {
+        var s = Config.Current;
+        foreach (var (key, _, create) in WidgetTypes)
+        {
+            var wc = s.Widget(key);
+            var mon = MonitorHelper.ResolveMonitor(wc.MonitorId);
+            var prof = s.Monitor(mon.DeviceName, mon.IsPrimary);
+            bool on = wc.Enabled && prof.AllowsWidgets && (EditMode ||
+                (key == "dock" ? !ProfileManager.Current.HideDock : !ProfileManager.Current.PauseWidgets));
+            _widgets.TryGetValue(key, out var w);
+            if (on && w == null)
+            {
+                w = create();
+                _widgets[key] = w;
+                w.Show();
+            }
+            else if (!on && w != null)
+            {
+                w.CloseByApp();
+                _widgets.Remove(key);
+            }
+            else w?.ApplyConfig();
+        }
     }
 
     bool? _embedApplied;
@@ -378,6 +389,7 @@ public partial class App : Application
     {
         if (EditMode == on) return;
         EditMode = on;
+        if (ProfileManager.Current.PauseWidgets || ProfileManager.Current.HideDock) ApplyWidgets();
         foreach (var w in _widgets.Values) w.UpdateEditVisual();
         if (_editItem != null) _editItem.Checked = on;
         if (on) ShowEditBar();
@@ -478,6 +490,7 @@ public partial class App : Application
         if (_lock != null || _booting) return;
         _launcher?.HideLauncher();
         _search?.HideSearch();
+        center?.Close();
         SetEditMode(false);
 
         foreach (var scr in WF.Screen.AllScreens.Where(s => !s.Primary))
@@ -488,6 +501,7 @@ public partial class App : Application
         }
 
         _lock = new LockWindow();
+        UsageTracker.Focus();
         _lock.Unlocked += OnUnlocked;
         _lock.Show();
         Native.ForceForeground(_lock);
@@ -509,7 +523,9 @@ public partial class App : Application
     {
         _kb!.BlockSystemKeys = false;
         _kb.Update();
+        Dispatcher.BeginInvoke(ProfileManager.Evaluate, DispatcherPriority.Background);
         _lock = null; // die PIN-Ebene schließt sich gleich selbst
+        UsageTracker.Focus();
         bool boot = _bootPending;
         _bootPending = false;
         bool openTaskMgr = _taskMgrPending;
@@ -572,6 +588,7 @@ public partial class App : Application
     public void PlayBoot(Action? then)
     {
         if (IsLocked || _booting) return;
+        center?.Close();
         _booting = true;
         _bootThen = then;
 
@@ -741,22 +758,41 @@ public partial class App : Application
 
     public void OpenTaskManager(bool force = false)
     {
-        if (IsLocked) return;
-        if (!force && !Config.Current.TaskManagerEnabled) return;
-        bool wasMinimized = false;
-        if (_taskMgr == null)
+        if (Exiting) return;
+        if (IsLocked) { _taskMgrPending = true; return; }
+        if (!ShellActions.UseCustomTaskManager(Config.Current.TaskManagerEnabled, force))
         {
-            _taskMgr = new FancyTaskManagerWindow();
-            _taskMgr.Closed += (_, _) => _taskMgr = null;
-            _taskMgr.Show();
+            TaskManagerSystemHook.LaunchOriginalWindowsTaskManager(_settings);
+            return;
         }
-        else if (_taskMgr.WindowState == WindowState.Minimized)
+
+        try
         {
-            _taskMgr.WindowState = WindowState.Normal;
-            wasMinimized = true;
+            _launcher?.HideLauncher();
+            _search?.HideSearch();
+            center?.Close();
+            if (_taskMgr == null)
+            {
+                var window = new FancyTaskManagerWindow();
+                window.Closed += (_, _) => { if (_taskMgr == window) _taskMgr = null; };
+                _taskMgr = window;
+            }
+            if (!_taskMgr.IsVisible) _taskMgr.Show();
+            if (_taskMgr.WindowState == WindowState.Minimized) _taskMgr.WindowState = WindowState.Normal;
+            Native.ForceForeground(_taskMgr);
         }
-        if (wasMinimized) _taskMgr.PlaySlideIn();
-        Native.ForceForeground(_taskMgr);
+        catch (Exception ex)
+        {
+            Config.Log(ex);
+            var failed = _taskMgr;
+            _taskMgr = null;
+            try { failed?.Close(); } catch { }
+            if (!TaskManagerSystemHook.IsSystemReplaced())
+                TaskManagerSystemHook.LaunchOriginalWindowsTaskManager(_settings);
+            else
+                MessageBox.Show($"Der Task-Manager konnte nicht geöffnet werden.\n{ex.Message}", "FancyEngine",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
     }
 
     // ---------- Hotkeys (Strg+Alt+L sperren, Strg+Alt+Leertaste Startmenü) ----------
@@ -770,21 +806,25 @@ public partial class App : Application
             {
                 if ((int)w == 1) Lock();
                 else if ((int)w == 2) ToggleLauncher();
+                else if ((int)w == 3) ToggleControlCenter();
                 handled = true;
             }
             return IntPtr.Zero;
         });
         const uint mods = Native.MOD_CONTROL | Native.MOD_ALT | Native.MOD_NOREPEAT;
         Native.RegisterHotKey(_msg.Handle, 1, mods, 0x4C /* L */);
+        centerShortcut = Native.RegisterHotKey(_msg.Handle, 3, mods, 0x4B /* K */);
         Native.RegisterHotKey(_msg.Handle, 2, mods, 0x20 /* Leertaste */);
     }
 
     // ---------- Tray ----------
+    bool centerShortcut;
     void CreateTray()
     {
         var menu = new WF.ContextMenuStrip();
+        menu.Items.Add(centerShortcut ? "Kontrollzentrum   (Strg+Alt+K)" : "Kontrollzentrum", null, (_, _) => ToggleControlCenter());
         menu.Items.Add("Einstellungen", null, (_, _) => OpenSettings());
-        menu.Items.Add("Task-Manager öffnen", null, (_, _) => OpenTaskManager(force: true));
+        menu.Items.Add("Task-Manager öffnen", null, (_, _) => OpenTaskManager());
         menu.Items.Add("PC-Beleuchtung (RGB)", null, (_, _) => OpenSettings(page: "rgb"));
         menu.Items.Add("Tastatur-RGB", null, (_, _) => OpenSettings(page: "keyboard"));
         menu.Items.Add("Lautstärke & Sound-Booster", null, (_, _) => OpenSettings(page: "volume"));
@@ -850,6 +890,8 @@ public partial class App : Application
         _idleTimer.Stop();
         _hostWait?.Stop();
         _rebuild?.Stop();
+        UsageTracker.Stop();
+        ProfileManager.Stop();
         AutoUpdater.Stop();
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         AudioMonitor.Instance.Stop();
@@ -888,6 +930,7 @@ public partial class App : Application
         {
             Native.UnregisterHotKey(_msg.Handle, 1);
             Native.UnregisterHotKey(_msg.Handle, 2);
+            if (centerShortcut) Native.UnregisterHotKey(_msg.Handle, 3);
             _msg.Dispose();
         }
         if (_tray != null) { _tray.Visible = false; _tray.Dispose(); }
