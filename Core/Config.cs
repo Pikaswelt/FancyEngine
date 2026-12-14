@@ -334,6 +334,10 @@ public sealed class ShellSettings
 
     // Desktop-Widgets
     public Dictionary<string, WidgetConfig> Widgets { get; set; } = new();
+    /// <summary>Aus dem FancyEngine Store installierte Zusatz-Widgets (nativ oder Web-Widget).</summary>
+    public List<InstalledStoreWidget> InstalledStoreWidgets { get; set; } = new();
+    /// <summary>Aus dem FancyEngine Store installierte Community-Layouts.</summary>
+    public List<InstalledStoreLayout> InstalledStoreLayouts { get; set; } = new();
     /// <summary>Optionale Standard-Schriftfarbe für alle Desktop-Widgets (Hex #RRGGBB; leer = Standard Weiß).</summary>
     public string? WidgetTextColor { get; set; }
     /// <summary>Optionale Standard-Hintergrundfarbe für alle Desktop-Widgets (Hex #RRGGBB, #AARRGGBB oder "transparent"; leer = Standard-Glas).</summary>
@@ -734,7 +738,7 @@ public sealed class ShellSettings
 
 public static class Config
 {
-    public const int CurrentVersion = 4;
+    public const int CurrentVersion = 5;
 
     public static string Dir { get; } = DetermineConfigDir();
 
@@ -797,6 +801,8 @@ public static class Config
             Current.Profiles.Normalize();
             Current.DockItems ??= ShellSettings.DefaultDockItems();
             Current.Widgets ??= new();
+            Current.InstalledStoreWidgets ??= new();
+            Current.InstalledStoreLayouts ??= new();
             Current.DesktopApps ??= new();
             Current.WallpaperSchedules ??= new();
             Current.Monitors = Current.Monitors == null
@@ -829,6 +835,28 @@ public static class Config
                 if (Current.Version < 3) Current.EmbedInDesktop = false;
                 // 0.6.16: Fest im Windows-Desktop verankern ist ab jetzt Standard für alle (ersetzt den Standard-Homescreen)
                 if (Current.Version < 4) Current.EmbedInDesktop = true;
+                // 0.6.27: Optionale Widgets (Spotify/Musik, Countdown, Discord) wandern in den Store –
+                // bei bestehenden Nutzern, die sie bereits aktiviert hatten, automatisch als installiert übernehmen.
+                if (Current.Version < 5)
+                {
+                    var fallback = StoreCatalogRules.BuiltinFallbackCatalog();
+                    foreach (var key in StoreCatalogRules.StoreNativeWidgetKeys)
+                    {
+                        if (Current.Widgets.TryGetValue(key, out var wc) && wc.Enabled &&
+                            !Current.InstalledStoreWidgets.Any(w => string.Equals(w.Id, key, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            var meta = fallback.Widgets.FirstOrDefault(w => string.Equals(w.Id, key, StringComparison.OrdinalIgnoreCase));
+                            if (meta != null)
+                            {
+                                Current.InstalledStoreWidgets.Add(new InstalledStoreWidget
+                                {
+                                    Id = meta.Id, Name = meta.Name, Version = meta.Version, Kind = meta.Kind,
+                                    NativeKey = meta.NativeKey, Author = meta.Author, Description = meta.Description, Glyph = meta.Glyph
+                                });
+                            }
+                        }
+                    }
+                }
                 Current.Version = CurrentVersion;
                 try { Save(); } catch { }
             }

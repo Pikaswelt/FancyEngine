@@ -78,4 +78,27 @@ Check(!reload.IsGame("game") && reload.Total.Apps["game"] == 30000, "Kategorie b
 reload.Prune(today.AddDays(29));
 Check(reload.Daily.Count == 1 && reload.Total.EngineMs == 120000, "30 Tage mit Gesamtsumme");
 Check(UsageLedger.Duration(360360000) == "100 h 06 min", "Mehr als 24 Stunden");
+
+// Store & Standard-Widgets
+string[] expectedDefaults = ["dock", "system", "calendar", "label", "clock", "visualizer", "weather"];
+Check(StoreCatalogRules.DefaultWidgetKeys.Count == 7 && expectedDefaults.All(StoreCatalogRules.IsDefaultWidget), "Genau 7 Standard-Widgets");
+foreach (var opt in new[] { "media", "countdown", "discord" })
+{
+    Check(!StoreCatalogRules.IsDefaultWidget(opt), $"Optionales Widget {opt} nicht Standard");
+    Check(StoreCatalogRules.IsStoreNativeWidget(opt), $"Optionales Widget {opt} ist Store-Nativ");
+}
+Check(StoreCatalogRules.IsValidStoreId("pomodoro") && StoreCatalogRules.IsValidStoreId("cyber-neon-studio"), "Gültige Store-IDs");
+Check(!StoreCatalogRules.IsValidStoreId("../evil") && !StoreCatalogRules.IsValidStoreId("Bad_ID") && !StoreCatalogRules.IsValidStoreId("a"), "Ungültige Store-IDs ablehnen");
+Check(StoreCatalogRules.IsSafeRelativePath("index.html") && StoreCatalogRules.IsSafeRelativePath("assets/bg.png"), "Sichere Pfade");
+Check(!StoreCatalogRules.IsSafeRelativePath("../secret.txt") && !StoreCatalogRules.IsSafeRelativePath("run.exe") && !StoreCatalogRules.IsSafeRelativePath("hack.ps1") && !StoreCatalogRules.IsSafeRelativePath("/etc/passwd"), "Unsichere Pfade & Binaries ablehnen");
+Check(StoreCatalogRules.VerifySha256("abc"u8.ToArray(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"), "SHA-256 gültig");
+Check(!StoreCatalogRules.VerifySha256("abc"u8.ToArray(), "0000"), "SHA-256 ungültig");
+Check(StoreCatalogRules.ResolveCoordinate(null, 0.5, 100, 1000) == 600, "Prozent-Koordinate");
+Check(StoreCatalogRules.ResolveCoordinate(250, null, 100, 1000) == 250, "Absolute Koordinate");
+Check(StoreCatalogRules.ResolveCoordinate(null, null, 100, 1000) == null, "Standard-Position");
+var fallbackCat = StoreCatalogRules.BuiltinFallbackCatalog();
+Check(fallbackCat.Widgets.Count == 3 && fallbackCat.Widgets.All(w => StoreCatalogRules.WidgetKeyFor(w) == w.NativeKey), "Fallback-Katalog");
+var parsedCat = StoreCatalogRules.ParseCatalog("""{"schemaVersion":1,"widgets":[{"id":"demo-w","name":"Demo","kind":"web","entry":"index.html"}],"layouts":[{"id":"demo-l","name":"Demo Layout"}]}""");
+Check(parsedCat != null && parsedCat.Widgets.Count == 1 && StoreCatalogRules.WidgetKeyFor(parsedCat.Widgets[0]) == "store:demo-w" && parsedCat.Layouts.Count == 1, "Katalog-Parser");
+
 Console.WriteLine($"{count} Prüfungen erfolgreich.");

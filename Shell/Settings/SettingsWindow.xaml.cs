@@ -23,6 +23,7 @@ public partial class SettingsWindow : Window
         ("windows-live", "\uE7C4", "Offene Fenster",  null, "wechseln anordnen links rechts teilen monitor"),
         ("usage",     "\uE9D9", "Nutzungszeit",       null, "stats spiele games spielzeit apps laufzeit statistik bildschirmzeit"),
         ("profiles",  "\uE9D9", "Profile & Kontrolle", null,                "gaming kino energie automatisch regeln fokus kontrollzentrum leistung fps"),
+        ("store",     "\uE719", "Store",              null,                 "store shop download erweiterungen widgets layouts community github spotify discord countdown pomodoro notizen"),
         ("presets",   "",      "Vorlagen",           null,                 "presets homescreens layouts themes designs"),
 
         ("desktop",   "",      "Desktop & Widgets",  "DESKTOP & MENÜS",    "widgets uhr kalender wetter spotify musik discord countdown visualizer banner anordnen schriftfarbe hintergrundfarbe farbe textfarbe"),
@@ -77,6 +78,7 @@ public partial class SettingsWindow : Window
             try { _ytCts?.Cancel(); } catch { }
             try { _weCts?.Cancel(); } catch { }
             try { _kbResCts?.Cancel(); } catch { }
+            try { _storeCts?.Cancel(); } catch { }
             if (_apply.IsEnabled)
             {
                 _apply.Stop();
@@ -203,6 +205,7 @@ public partial class SettingsWindow : Window
             "home" => HomePage(),
             "os" => OsPage(),
             "desktop" => DesktopPage(),
+            "store" => StorePage(),
             "presets" => PresetsPage(),
             "dock" => DockPage(),
             "startmenu" => StartMenuPage(),
@@ -446,7 +449,11 @@ public partial class SettingsWindow : Window
     {
         var g = new Grid { MinHeight = 58, Margin = new Thickness(0, 6, 0, 6) };
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        g.ColumnDefinitions.Add(new ColumnDefinition());
+        g.ColumnDefinitions.Add(new ColumnDefinition
+        {
+            Width = new GridLength(1, GridUnitType.Star),
+            MinWidth = (!string.IsNullOrEmpty(title) || !string.IsNullOrEmpty(desc)) ? 180 : 0
+        });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         if (glyph != null)

@@ -217,7 +217,7 @@ public static class HomescreenPresets
     static void Set(ShellSettings s, string key, bool enabled, double? x, double? y, double scale, double opacity)
     {
         var w = s.Widget(key);
-        w.Enabled = enabled;
+        w.Enabled = enabled && StoreManager.IsWidgetAvailable(key);
         w.X = x;
         w.Y = y;
         w.Scale = scale;
@@ -313,9 +313,11 @@ public static class HomescreenPresets
             s.DockShowTools = snap.DockTools ?? s.DockShowTools;
             if (snap.DockTools.HasValue && s.WallpaperFile == AppBackdrops.ResolvePath(AppBackdrops.DefaultFileName))
                 s.WallpaperFile = snap.PreviousWallpaper;
-            foreach (var key in AllWidgetKeys)
+            foreach (var key in s.Widgets.Keys.Where(k => !k.StartsWith("icon:", StringComparison.Ordinal)).ToList())
+                s.Widgets[key].Enabled = false;
+            foreach (var (key, wc) in snap.Widgets)
             {
-                if (snap.Widgets.TryGetValue(key, out var wc))
+                if (!key.StartsWith("icon:", StringComparison.Ordinal))
                     s.Widgets[key] = wc;
             }
             Theme.Apply(s.Accent);
@@ -344,7 +346,7 @@ public static class HomescreenPresets
         s.VisualizerWidth = preset.VisualizerWidth;
         s.ActivePreset = preset.Id;
 
-        foreach (var key in AllWidgetKeys)
+        foreach (var key in AllWidgetKeys.Concat(s.Widgets.Keys.Where(StoreCatalogRules.IsWebStoreWidgetKey)).Distinct(StringComparer.OrdinalIgnoreCase).ToList())
             s.Widget(key).Enabled = false;
 
         if (preset.Id == Alpine) SetupAlpine(s);

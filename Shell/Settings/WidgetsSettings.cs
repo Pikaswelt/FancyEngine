@@ -26,6 +26,8 @@ public partial class SettingsWindow
                         Btn("Positionen zurücksetzen", App.Current.ResetWidgetPositions)), ""),
             Row("Desktop-Vorlagen (Presets)", "Komplette Designs aus Widgets, Farbe, Schrift & Layout mit einem Klick wechseln",
                 Btn("Vorlagen öffnen", () => ShowPage("presets")), ""),
+            Row("Mehr Widgets & Layouts im Store", "Lade weitere Widgets (z. B. Spotify, Countdown, Discord, Community-Widgets) und fertige Layouts herunter",
+                Btn("Store öffnen", () => ShowPage("store"), accent: true), "\uE719"),
             Row("Im Windows-Desktop verankern",
                 $"Verankert Wallpaper & Widgets direkt auf der Windows-Desktop-Ebene. Status: {DesktopLayer.EmbedStatusText}",
                 Toggle(s.EmbedInDesktop, v => { s.EmbedInDesktop = v; RefreshPage("desktop"); }), ""),
@@ -57,10 +59,11 @@ public partial class SettingsWindow
                 "Transparenz für eigene Widget-Hintergrundfarben (0 % = transparent · 85 % = Glas · 100 % = voll deckend)",
                 SliderBox(0.0, 1.0, s.WidgetBackgroundOpacity, v => v <= 0.005 ? "Aus (0 %)" : $"{v * 100:0} %", v => s.WidgetBackgroundOpacity = Math.Round(v, 2), snap: 0.05))));
 
-        // ---- Kompakte Schnell-Übersicht aller 10 Widgets (sofort erkennbar, was an/aus ist) ----
-        p.Children.Add(Section("Widgets ein- & ausschalten"));
+        // ---- Kompakte Schnell-Übersicht aller verfügbaren Widgets (7 Standard + aus dem Store installierte) ----
+        var availableWidgets = App.WidgetTypes;
+        p.Children.Add(Section($"Widgets ein- & ausschalten ({availableWidgets.Length})"));
         var quickGrid = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2, Margin = new Thickness(0, 6, 0, 8) };
-        foreach (var (key, name, _) in App.WidgetTypes)
+        foreach (var (key, name, _) in availableWidgets)
         {
             var c = s.Widget(key);
             var glyph = WidgetGlyph(key);
@@ -97,8 +100,8 @@ public partial class SettingsWindow
         p.Children.Add(Card(quickGrid));
 
         // ---- Detail-Einstellungen: Aktive Widgets direkt sichtbar, inaktive optional aufklappbar ----
-        var activeWidgets = App.WidgetTypes.Where(w => s.Widget(w.Key).Enabled).ToList();
-        var inactiveWidgets = App.WidgetTypes.Where(w => !s.Widget(w.Key).Enabled).ToList();
+        var activeWidgets = availableWidgets.Where(w => s.Widget(w.Key).Enabled).ToList();
+        var inactiveWidgets = availableWidgets.Where(w => !s.Widget(w.Key).Enabled).ToList();
 
         if (activeWidgets.Count > 0)
         {
@@ -133,7 +136,8 @@ public partial class SettingsWindow
         "system" => "\uE7F4",
         "countdown" => "\uE916",
         "discord" => "\uE8F2",
-        _ => "",
+        "dock" => "",
+        _ => StoreManager.GetInstalledWidget(key)?.Glyph ?? "\uE74C",
     };
 
     Border BuildWidgetDetailCard(string key, string name)
@@ -141,6 +145,7 @@ public partial class SettingsWindow
         var s = Config.Current;
         var c = s.Widget(key);
         var glyph = WidgetGlyph(key);
+        var storeInst = StoreCatalogRules.IsDefaultWidget(key) ? null : StoreManager.GetInstalledWidget(key);
         var desc = key switch
         {
             "label" => "Eigener Textzug auf dem Desktop",
@@ -152,7 +157,8 @@ public partial class SettingsWindow
             "system" => "CPU, Arbeitsspeicher und Akku",
             "countdown" => "Countdown bis zu einem Release-Datum",
             "discord" => "Direkter Zugriff auf Discord-Calls, DMs & Kanäle",
-            _ => "Deine wichtigsten Apps als Dock",
+            "dock" => "Deine wichtigsten Apps als Dock",
+            _ => storeInst?.Description ?? "Installiertes Store-Widget",
         };
 
         var rows = new List<UIElement>
@@ -230,6 +236,11 @@ public partial class SettingsWindow
             }
                 rows.Add(Row("Apps im Dock", $"{s.DockItems.Count} Apps", Btn("Bearbeiten", () => ShowPage("dock"))));
                 break;
+        }
+        if (storeInst != null)
+        {
+            rows.Add(Row("Store-Paket", $"Installiert aus dem FancyEngine Store (v{storeInst.Version} · {storeInst.Author})",
+                Btn("Deinstallieren", () => { StoreManager.UninstallWidget(storeInst.Id); RefreshPage("desktop"); })));
         }
         return Card(rows.ToArray());
     }

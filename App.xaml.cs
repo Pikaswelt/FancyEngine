@@ -18,8 +18,8 @@ public partial class App : Application
     public static new App Current => (App)Application.Current;
     public static bool Exiting { get; private set; }
 
-    /// <summary>Alle Desktop-Widgets: Schlüssel, Anzeigename, Erzeugung.</summary>
-    public static readonly (string Key, string Name, Func<WidgetWindow> Create)[] WidgetTypes =
+    /// <summary>Alle eingebauten Desktop-Widgets (7 Kern-Widgets + optionale Store-Widgets).</summary>
+    public static readonly (string Key, string Name, Func<WidgetWindow> Create)[] AllBuiltInWidgetTypes =
     [
         ("label", "Text-Banner", () => new LabelWidget()),
         ("clock", "Uhr & Datum", () => new ClockWidget()),
@@ -32,6 +32,10 @@ public partial class App : Application
         ("discord", "Discord (Calls & Chats)", () => new DiscordWidget()),
         ("dock", "Dock", () => new DockWidget()),
     ];
+
+    /// <summary>Verfügbare Desktop-Widgets: die 7 Standard-Widgets plus im Store heruntergeladene Widgets.</summary>
+    public static (string Key, string Name, Func<WidgetWindow> Create)[] WidgetTypes =>
+        StoreManager.GetAvailableWidgetTypes().ToArray();
 
     WF.NotifyIcon? _tray;
     WF.ToolStripMenuItem? _editItem;
@@ -344,7 +348,16 @@ public partial class App : Application
     internal void ApplyWidgets()
     {
         var s = Config.Current;
-        foreach (var (key, _, create) in WidgetTypes)
+        var available = WidgetTypes;
+        var availableKeys = new HashSet<string>(available.Select(w => w.Key), StringComparer.OrdinalIgnoreCase);
+
+        foreach (var key in _widgets.Keys.Where(k => !k.StartsWith("icon:", StringComparison.Ordinal) && !availableKeys.Contains(k)).ToList())
+        {
+            _widgets[key].CloseByApp();
+            _widgets.Remove(key);
+        }
+
+        foreach (var (key, _, create) in available)
         {
             var wc = s.Widget(key);
             var mon = MonitorHelper.ResolveMonitor(wc.MonitorId);

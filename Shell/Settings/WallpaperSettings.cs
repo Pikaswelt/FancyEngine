@@ -173,14 +173,14 @@ public partial class SettingsWindow
                 }
                 ApplyAll();
             });
-            var presetWrap = new WrapPanel { Margin = new Thickness(0, 2, 0, 2) };
-            presetMainFullSubWall.Margin = new Thickness(0, 2, 8, 2);
-            presetMainOnly.Margin = new Thickness(0, 2, 8, 2);
-            presetAllFull.Margin = new Thickness(0, 2, 0, 2);
+            var presetWrap = new WrapPanel { Margin = new Thickness(0, 8, 0, 2) };
+            presetMainFullSubWall.Margin = new Thickness(0, 2, 8, 4);
+            presetMainOnly.Margin = new Thickness(0, 2, 8, 4);
+            presetAllFull.Margin = new Thickness(0, 2, 0, 4);
             presetWrap.Children.Add(presetMainFullSubWall);
             presetWrap.Children.Add(presetMainOnly);
             presetWrap.Children.Add(presetAllFull);
-            monitorRows.Add(Row("Schnell-Vorlagen", "Ein Klick für typische Multi-Monitor-Setups", presetWrap, "\uE945"));
+            monitorRows.Add(Row("Schnell-Vorlagen", "Ein Klick für typische Multi-Monitor-Setups", null, "\uE945", content: presetWrap));
         }
 
         p.Children.Add(Card(monitorRows.ToArray()));
@@ -347,10 +347,16 @@ public partial class SettingsWindow
                 widgetChips.Children.Add(chip);
             }
 
+            var widgetHeaderActions = new WrapPanel { Margin = new Thickness(0, 8, 0, 2) };
+            moveAllWidgets.Margin = new Thickness(0, 0, 8, 4);
+            resetMonWidgets.Margin = new Thickness(0, 0, 0, 4);
+            widgetHeaderActions.Children.Add(moveAllWidgets);
+            widgetHeaderActions.Children.Add(resetMonWidgets);
+
             p.Children.Add(Card(
                 Row($"Widgets auf {selectedMon.ShortName}",
                     "Klicke ein Widget an, um es auf diesem Bildschirm einzuschalten, hierher zu holen oder auszuschalten.",
-                    Buttons(moveAllWidgets, resetMonWidgets), ""),
+                    null, "", content: widgetHeaderActions),
                 widgetChips));
         }
 
@@ -431,10 +437,18 @@ public partial class SettingsWindow
                 }
             }
 
+            var appHeaderActions = new WrapPanel { Margin = new Thickness(0, 8, 0, 2) };
+            addAppOnMon.Margin = new Thickness(0, 0, 8, 4);
+            moveAllApps.Margin = new Thickness(0, 0, 8, 4);
+            manageApps.Margin = new Thickness(0, 0, 0, 4);
+            appHeaderActions.Children.Add(addAppOnMon);
+            appHeaderActions.Children.Add(moveAllApps);
+            appHeaderActions.Children.Add(manageApps);
+
             p.Children.Add(Card(
                 Row($"Desktop-Apps auf {selectedMon.ShortName}",
                     "Klicke eine App an, um sie diesem Bildschirm zuzuweisen, oder füge eine neue App direkt hier hinzu.",
-                    Buttons(addAppOnMon, moveAllApps, manageApps), ""),
+                    null, "", content: appHeaderActions),
                 appChips));
         }
 
@@ -827,7 +841,17 @@ public partial class SettingsWindow
             gallery.Children.Add(MediaTile(f, WallpaperEngine.GetDisplayName(f), sel, Use, allowDelete: true));
         }
 
-        p.Children.Add(Card(Row($"Hintergründe für {selectedMon.ShortName}", activeDesc, Buttons(exportActiveLog, restoreExamples, folder, add), ""), gallery));
+        var galleryActions = new WrapPanel { Margin = new Thickness(0, 8, 0, 2) };
+        add.Margin = new Thickness(0, 0, 8, 6);
+        folder.Margin = new Thickness(0, 0, 8, 6);
+        restoreExamples.Margin = new Thickness(0, 0, 8, 6);
+        exportActiveLog.Margin = new Thickness(0, 0, 0, 6);
+        galleryActions.Children.Add(add);
+        galleryActions.Children.Add(folder);
+        galleryActions.Children.Add(restoreExamples);
+        galleryActions.Children.Add(exportActiveLog);
+
+        p.Children.Add(Card(Row($"Hintergründe für {selectedMon.ShortName}", activeDesc, null, "", content: galleryActions), gallery));
 
         // ---- Live Wallpaper-Engine-Eigenschaften (Slider, Farben, Optionen, Toggles) ----
         var propsCard = BuildWallpaperPropertiesCard(curActiveFile);
@@ -1077,10 +1101,20 @@ public partial class SettingsWindow
             dateInputs.Children.Add(new TextBlock { Text = "Bis", Foreground = Subtle, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14, 0, 8, 0) });
             dateInputs.Children.Add(endBox);
 
+            var schedFileWrap = new WrapPanel { Margin = new Thickness(0, 8, 0, 2) };
+            chosenFileLabel.MaxWidth = 340;
+            chosenFileLabel.TextTrimming = TextTrimming.CharacterEllipsis;
+            pickSchedFile.Margin = new Thickness(0, 0, 8, 4);
+            addSched.Margin = new Thickness(0, 0, 0, 4);
+            schedFileWrap.Children.Add(pickSchedFile);
+            schedFileWrap.Children.Add(addSched);
+            schedFileWrap.Children.Add(chosenFileLabel);
+            var schedFileContent = new StackPanel { Children = { schedFileWrap, schedMsg } };
+
             p.Children.Add(Card(
                 Row("Neuen Zeitraum anlegen", "Datumsformat: TT.MM. (z. B. 01.12.) oder TT.MM.JJJJ", dateInputs, ""),
                 Row("Bezeichnung (optional)", "z. B. Winter, Geburtstag, Weihnachten", Buttons(nameBox, yearlyBox)),
-                Row("Bild oder Video", null, Buttons(chosenFileLabel, pickSchedFile, addSched), content: schedMsg)));
+                Row("Bild oder Video", null, null, content: schedFileContent)));
         }
 
         // ---- Wiedergabe ----
