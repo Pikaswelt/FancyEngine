@@ -462,7 +462,7 @@ public static class WallpaperEngineImporter
             case WallpaperEngineItemKind.AnimatedImage:
             {
                 if (!File.Exists(item.MediaPath)) return null;
-                progress?.Report((pct, $"Konvertiere Animation {idx}/{total}: {item.Title} …"));
+                progress?.Report((pct, $"Übernehme Originalanimation {idx}/{total}: {item.Title} …"));
                 return await SceneWallpaper.ImportWebVideoAsync(item.MediaPath, item.Title, item.PreviewPath, isAnimatedImage: true, ct, item.Id);
             }
 
@@ -727,7 +727,7 @@ public static class WallpaperEngineImporter
             string? previewPath = ResolveRelativeFile(folder, relPreview);
             if (previewPath == null)
             {
-                foreach (var fallback in new[] { "preview.jpg", "preview.png", "preview.jpeg", "preview.webp", "preview.gif" })
+                foreach (var fallback in new[] { "preview.jpg", "preview.png", "preview.jpeg", "preview.bmp", "preview.webp", "preview.gif" })
                 {
                     var p = Path.Combine(folder, fallback);
                     if (File.Exists(p)) { previewPath = p; break; }

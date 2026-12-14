@@ -14,7 +14,7 @@ using WF = System.Windows.Forms;
 namespace FancyEngine;
 
 /// <summary>
-/// Hintergrund: Bilder werden direkt als Windows-Hintergrund gesetzt (kostet nichts),
+/// Bilder und GIFs werden direkt aus der Originaldatei hinter den Desktopsymbolen angezeigt.
 /// Videos laufen in einem Fenster hinter den Desktopsymbolen (wie Lively) und pausieren,
 /// sobald ein Fenster den Desktop verdeckt.
 /// </summary>
@@ -45,7 +45,6 @@ public static class WallpaperEngine
     }
 
     static readonly System.Collections.Generic.Dictionary<string, SurfaceSlot> Surfaces = new(StringComparer.OrdinalIgnoreCase);
-    static string? _originalWindowsWallpaper;
     static string? _primaryRandomPick;
     static DispatcherTimer? _primaryRandomTimer;
     static DispatcherTimer? _scheduleTimer;
@@ -94,6 +93,10 @@ public static class WallpaperEngine
     public static bool IsWebVideo(string path) => WebVideoExt.Contains(Path.GetExtension(path).ToLowerInvariant()) || WebFallbackVideos.Contains(path);
     public static void MarkWebVideo(string path) { if (!string.IsNullOrWhiteSpace(path)) WebFallbackVideos.Add(path); }
     public static bool IsImage(string path) => ImageExt.Contains(Path.GetExtension(path).ToLowerInvariant());
+    // Render original bytes in the existing image surface, bypassing the Windows JPEG cache.
+    public static bool IsDirectImage(string path) =>
+        IsImage(path) || path.EndsWith(".gif", StringComparison.OrdinalIgnoreCase);
+
     public static bool IsApplicationWallpaper(string? path)
     {
         if (string.IsNullOrWhiteSpace(path)) return false;
@@ -197,6 +200,7 @@ public static class WallpaperEngine
             }
             return null;
         }
+        if (IsDirectImage(path) && File.Exists(path)) return path;
         return IsWebOrScene(path) ? null : path;
     }
 
@@ -537,11 +541,10 @@ public static class WallpaperEngine
             var vBounds = MonitorHelper.VirtualScreenBounds();
             var slot = GetOrCreateSlot(SpanSurfaceKey, vBounds, isPrimary: true);
             ApplyToSlot(slot, primaryFile, primarySource, vBounds, isPrimary: true,
-                EffectiveMuted(), Math.Clamp(s.WallpaperVolume, 0, 1), useImageWindow: monitors.Length > 1);
+                EffectiveMuted(), Math.Clamp(s.WallpaperVolume, 0, 1));
         }
         else
         {
-            bool useImageWindow = monitors.Length > 1;
             foreach (var mon in monitors)
             {
                 activeKeys.Add(mon.DeviceName);
@@ -585,7 +588,7 @@ public static class WallpaperEngine
                     }
                 }
 
-                ApplyToSlot(slot, file, source, mon.Bounds, mon.IsPrimary, muted, volume, useImageWindow);
+                ApplyToSlot(slot, file, source, mon.Bounds, mon.IsPrimary, muted, volume);
             }
         }
 
@@ -598,9 +601,13 @@ public static class WallpaperEngine
             Surfaces.Remove(key);
         }
 
-        bool anyUnmutedMedia = Surfaces.Values.Any(sl => sl.Window != null && sl.Window is not ImageWallpaperWindow && !IsSlotConfigMuted(sl));
+        bool anyUnmutedMedia = Surfaces.Values.Any(sl => sl.Window != null && !IsSilentImageSlot(sl) && !IsSlotConfigMuted(sl));
         WallpaperAudioDucking.Sync(hasVideo: anyUnmutedMedia);
     }
+
+    static bool IsSilentImageSlot(SurfaceSlot slot) =>
+        slot.Window is ImageWallpaperWindow ||
+        (slot.AppliedFile != null && IsDirectImage(slot.AppliedFile) && File.Exists(slot.AppliedFile));
 
     static bool IsSlotConfigMuted(SurfaceSlot slot)
     {
@@ -614,7 +621,7 @@ public static class WallpaperEngine
     }
 
     static void ApplyToSlot(SurfaceSlot slot, string? file, string sourceLabel, System.Drawing.Rectangle bounds,
-        bool isPrimary, bool muted, double volume, bool useImageWindow)
+        bool isPrimary, bool muted, double volume)
     {
         slot.Bounds = bounds;
         slot.IsPrimary = isPrimary;
@@ -624,13 +631,7 @@ public static class WallpaperEngine
 
         if (string.IsNullOrWhiteSpace(file) || !EntryExists(file))
         {
-            bool wasSystemImage = slot.Window == null && isPrimary && slot.AppliedFile != null && IsImage(slot.AppliedFile);
             StopSlotWindow(slot);
-            if (wasSystemImage && !Config.Current.WallpaperEnabled &&
-                !string.IsNullOrWhiteSpace(_originalWindowsWallpaper) && File.Exists(_originalWindowsWallpaper))
-            {
-                Native.SystemParametersInfo(0x0014, 0, _originalWindowsWallpaper, 0x01 | 0x02);
-            }
             slot.AppliedFile = null;
             return;
         }
@@ -653,7 +654,10 @@ public static class WallpaperEngine
             return;
         }
 
-        if (IsWebOrScene(file))
+        bool directWebImage = File.Exists(file) &&
+            (file.EndsWith(".gif", StringComparison.OrdinalIgnoreCase) ||
+             file.EndsWith(".webp", StringComparison.OrdinalIgnoreCase));
+        if (directWebImage || IsWebOrScene(file))
         {
             if (slot.Window is not WebWallpaperWindow)
             {
@@ -666,53 +670,34 @@ public static class WallpaperEngine
             {
                 slot.Window.UpdateBounds(bounds);
             }
-            slot.Window.Play(file, muted, volume);
+            bool changed = !string.Equals(slot.AppliedFile, file, StringComparison.OrdinalIgnoreCase);
+            slot.Window.Play(file, directWebImage || muted, volume);
             slot.AppliedFile = file;
+            if (isPrimary && changed && directWebImage && IsImage(file) && Config.Current.SyncWindowsLockScreen &&
+                string.IsNullOrWhiteSpace(Config.Current.WallpaperPath))
+                _ = WindowsLockScreen.ApplyAsync(file);
             return;
         }
 
         if (IsImage(file))
         {
             bool starter = string.Equals(file, AppBackdrops.ResolvePath(AppBackdrops.DefaultFileName), StringComparison.OrdinalIgnoreCase);
-            if (useImageWindow || !isPrimary || starter)
+            if (slot.Window is not ImageWallpaperWindow)
             {
-                if (slot.Window is not ImageWallpaperWindow)
-                {
-                    StopSlotWindow(slot);
-                    slot.Window = new ImageWallpaperWindow(bounds);
-                    slot.Window.Closed += OnWindowClosed;
-                    if (slot.Window is Window w) w.Show();
-                }
-                else
-                {
-                    slot.Window.UpdateBounds(bounds);
-                }
-                bool changedImg = !string.Equals(slot.AppliedFile, file, StringComparison.OrdinalIgnoreCase);
-                slot.Window.Play(file, true, 0);
-                slot.AppliedFile = file;
-                if (!starter && isPrimary && changedImg && Config.Current.SyncWindowsLockScreen && string.IsNullOrWhiteSpace(Config.Current.WallpaperPath))
-                    _ = WindowsLockScreen.ApplyAsync(file);
-                return;
+                StopSlotWindow(slot);
+                slot.Window = new ImageWallpaperWindow(bounds);
+                slot.Window.Closed += OnWindowClosed;
+                if (slot.Window is Window w) w.Show();
             }
-
-            StopSlotWindow(slot);
-            if (!string.Equals(slot.AppliedFile, file, StringComparison.OrdinalIgnoreCase))
+            else
             {
-                if (_originalWindowsWallpaper == null)
-                {
-                    var sb = new System.Text.StringBuilder(512);
-                    Native.GetDeskWallpaper(sb);
-                    var cur = sb.ToString().Trim();
-                    if (!string.IsNullOrWhiteSpace(cur) && File.Exists(cur) &&
-                        !string.Equals(cur, file, StringComparison.OrdinalIgnoreCase))
-                        _originalWindowsWallpaper = cur;
-                }
-                // SPI_SETDESKWALLPAPER, dauerhaft speichern + Änderung melden
-                Native.SystemParametersInfo(0x0014, 0, file, 0x01 | 0x02);
-                slot.AppliedFile = file;
-                if (Config.Current.SyncWindowsLockScreen && string.IsNullOrWhiteSpace(Config.Current.WallpaperPath))
-                    _ = WindowsLockScreen.ApplyAsync(file);
+                slot.Window.UpdateBounds(bounds);
             }
+            bool changedImg = !string.Equals(slot.AppliedFile, file, StringComparison.OrdinalIgnoreCase);
+            slot.Window.Play(file, true, 0);
+            slot.AppliedFile = file;
+            if (!starter && isPrimary && changedImg && Config.Current.SyncWindowsLockScreen && string.IsNullOrWhiteSpace(Config.Current.WallpaperPath))
+                _ = WindowsLockScreen.ApplyAsync(file);
             return;
         }
 
@@ -764,7 +749,7 @@ public static class WallpaperEngine
         bool anyUnmutedMedia = false;
         foreach (var slot in Surfaces.Values)
         {
-            if (slot.Window == null || slot.Window is ImageWallpaperWindow) continue;
+            if (slot.Window == null || IsSilentImageSlot(slot)) continue;
             bool muted;
             double vol;
             if (slot.IsPrimary || string.Equals(slot.Key, SpanSurfaceKey, StringComparison.OrdinalIgnoreCase))
@@ -880,9 +865,35 @@ public static class WallpaperEngine
     {
         Directory.CreateDirectory(Config.WallpaperDir);
         var target = Path.Combine(Config.WallpaperDir, Path.GetFileName(source));
-        if (!string.Equals(Path.GetFullPath(source), Path.GetFullPath(target), StringComparison.OrdinalIgnoreCase))
-            File.Copy(source, target, true);
+        if (string.Equals(Path.GetFullPath(source), Path.GetFullPath(target), StringComparison.OrdinalIgnoreCase))
+            return target;
+
+        if (IsDirectImage(source))
+        {
+            // Preserve different originals with identical filenames. Reuse identical imports.
+            string stem = Path.GetFileNameWithoutExtension(source);
+            string ext = Path.GetExtension(source);
+            byte[]? sourceHash = null;
+            for (int suffix = 2; File.Exists(target); suffix++)
+            {
+                if (new FileInfo(source).Length == new FileInfo(target).Length)
+                {
+                    sourceHash ??= HashFile(source);
+                    if (sourceHash.AsSpan().SequenceEqual(HashFile(target))) return target;
+                }
+                target = Path.Combine(Config.WallpaperDir, $"{stem} ({suffix}){ext}");
+            }
+            File.Copy(source, target);
+            return target;
+        }
+        File.Copy(source, target, true);
         return target;
+    }
+
+    static byte[] HashFile(string path)
+    {
+        using var stream = File.OpenRead(path);
+        return System.Security.Cryptography.SHA256.HashData(stream);
     }
 
     public static string[] Library()
