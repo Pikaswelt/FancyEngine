@@ -30,7 +30,7 @@ sealed class SetupWindow : Window
 {
     static readonly string VersionText = typeof(SetupWindow).Assembly.GetName().Version is { } v
         ? $"{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}"
-        : "0.6.12";
+        : "0.6.25";
     readonly string _installDir = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "FancyEngine");
 
@@ -216,6 +216,7 @@ sealed class SetupWindow : Window
 
         root.Children.Add(layout);
         Content = root;
+        Closing += (_, e) => { if (_installing) e.Cancel = true; };
     }
 
     static Button MakeButton(string text, bool accent)
@@ -273,12 +274,16 @@ sealed class SetupWindow : Window
                 catch { }
                 foreach (var p in Process.GetProcessesByName("FancyEngine"))
                 {
-                    try { if (!p.WaitForExit(1500)) p.Kill(); } catch { }
+                    using (p)
+                    {
+                        try { if (!p.WaitForExit(1500)) p.Kill(); } catch { }
+                    }
                 }
                 Thread.Sleep(300);
 
                 SetProgress(22, "Bereite Zielordner vor …");
                 Directory.CreateDirectory(_installDir);
+                CleanupOldLockedFiles(_installDir);
                 var oldStarters = Path.Combine(_installDir, "StarterWallpapers");
                 if (Directory.Exists(oldStarters))
                 {
@@ -289,20 +294,27 @@ sealed class SetupWindow : Window
                 using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("FancyEngineSetup.payload.zip")
                     ?? throw new InvalidOperationException("Eingebettetes Installationspaket fehlt.");
                 using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
+
+                // Alte Self-Contained-.NET-Reste (z. B. hostfxr.dll, coreclr.dll) entfernen,
+                // sonst sucht der neue framework-dependent AppHost nach einer lokalen Runtime statt der globalen!
+                CleanupStaleFiles(_installDir, archive);
+
                 int total = Math.Max(1, archive.Entries.Count);
                 int idx = 0;
+                string fullInstallRoot = Path.GetFullPath(_installDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                                         + Path.DirectorySeparatorChar;
                 foreach (var entry in archive.Entries)
                 {
                     idx++;
                     var dest = Path.GetFullPath(Path.Combine(_installDir, entry.FullName));
-                    if (!dest.StartsWith(Path.GetFullPath(_installDir), StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!dest.StartsWith(fullInstallRoot, StringComparison.OrdinalIgnoreCase)) continue;
                     if (string.IsNullOrEmpty(entry.Name))
                     {
                         Directory.CreateDirectory(dest);
                         continue;
                     }
                     Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-                    entry.ExtractToFile(dest, overwrite: true);
+                    ExtractEntrySafely(entry, dest);
                     SetProgress(30 + (double)idx / total * 55.0, $"Kopiere {entry.Name} …");
                 }
 
@@ -363,6 +375,84 @@ sealed class SetupWindow : Window
         finally
         {
             _installing = false;
+        }
+    }
+
+    static void CleanupOldLockedFiles(string dir)
+    {
+        try
+        {
+            foreach (var f in Directory.EnumerateFiles(dir, "*.old.*", SearchOption.AllDirectories))
+            {
+                try { File.Delete(f); } catch { }
+            }
+        }
+        catch { }
+    }
+
+    static void CleanupStaleFiles(string installDir, ZipArchive archive)
+    {
+        try
+        {
+            var expected = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "TaskbarTap.dll"
+            };
+            foreach (var e in archive.Entries)
+            {
+                if (!string.IsNullOrEmpty(e.Name))
+                    expected.Add(e.FullName.Replace('/', '\\'));
+            }
+
+            foreach (var file in Directory.EnumerateFiles(installDir, "*", SearchOption.TopDirectoryOnly))
+            {
+                var name = Path.GetFileName(file);
+                if (!expected.Contains(name))
+                {
+                    try { File.Delete(file); } catch { }
+                }
+            }
+        }
+        catch { }
+    }
+
+    static void ExtractEntrySafely(ZipArchiveEntry entry, string dest)
+    {
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            try
+            {
+                entry.ExtractToFile(dest, overwrite: true);
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (attempt < 2)
+                {
+                    Thread.Sleep(250);
+                    continue;
+                }
+
+                // Geladene DLLs (z. B. TaskbarTap.dll in explorer.exe) lassen sich in Windows umbenennen,
+                // auch wenn sie nicht direkt überschrieben werden dürfen.
+                if (File.Exists(dest))
+                {
+                    var moved = $"{dest}.old.{Environment.TickCount64}";
+                    try
+                    {
+                        File.Move(dest, moved, overwrite: true);
+                        entry.ExtractToFile(dest, overwrite: true);
+                        return;
+                    }
+                    catch
+                    {
+                        // Falls identische Größe oder Explorer die DLL komplett blockiert: bei TaskbarTap.dll nicht abbrechen
+                        if (string.Equals(entry.Name, "TaskbarTap.dll", StringComparison.OrdinalIgnoreCase))
+                            return;
+                    }
+                }
+                throw;
+            }
         }
     }
 

@@ -18,16 +18,37 @@ jobs:
         with:
           dotnet-version: 9.0.x
 
-      - name: Publish (win-x64, braucht .NET 9 Desktop Runtime)
-        run: dotnet publish FancyEngine.csproj -c Release -r win-x64 --self-contained false -o publish
+      - name: MSVC-Umgebung für TaskbarTap.dll laden (x64)
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: TaskbarTap.dll bauen (Windows 11 XAML-Taskleisten-TAP)
+        shell: cmd
+        run: |
+          cl /nologo /LD /O2 /MT /EHsc /std:c++17 /DUNICODE /D_UNICODE TaskbarTap\TaskbarTap.cpp /Fe:TaskbarTap.dll /link /DEF:TaskbarTap\TaskbarTap.def ole32.lib user32.lib
+          if not exist TaskbarTap.dll exit /b 1
+
+      - name: Publish (win-x64, self-contained – kein .NET / kein Admin nötig)
+        run: dotnet publish FancyEngine.csproj -c Release -r win-x64 --self-contained true -o publish
 
       - name: Zip
         run: Compress-Archive -Path publish\* -DestinationPath FancyEngine-win-x64.zip -Force
 
-      - name: Setup-Installer prüfen
+      - name: Nativen Setup-Installer prüfen (Inno Setup)
+        shell: pwsh
         run: |
-          Copy-Item FancyEngine-win-x64.zip Installer\payload.zip -Force
-          dotnet publish Installer\FancyEngineSetup.csproj -c Release -r win-x64 --self-contained false -o setup-out
+          $iscc = (Get-Command iscc.exe -ErrorAction SilentlyContinue)?.Source
+          if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          }
+          $pubDir = (Resolve-Path publish).Path
+          $outDir = Join-Path (Get-Location).Path "setup-out"
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+          & $iscc "/DPublishDir=$pubDir" "/O$outDir" "Installer\FancyEngine.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       # Als Vorab-Release statt Artefakt (Artefakt-Speicher ist begrenzt)
       - name: Vorab-Release "dev" aktualisieren
