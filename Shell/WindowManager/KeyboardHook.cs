@@ -44,7 +44,7 @@ internal sealed class KeyboardHook : IDisposable
     uint _activeWinVk;
     long _winDownTick;
     bool _extraDown;
-    bool _taskMgrDown;
+    bool _taskMgrDown, _searchDown;
 
     public bool BlockSystemKeys { get; set; }
     /// <summary>"off", "both", "left", "right"</summary>
@@ -106,18 +106,18 @@ internal sealed class KeyboardHook : IDisposable
         lock (_sync)
         {
             if (_disposed) return;
-            bool need = NeedsHook();
-            if (need)
+            // Eine Einstellungsaktualisierung zwischen Win-Down und Win-Up
+            // darf den laufenden Tastendruck nicht verwerfen.
+            if (NeedsHook())
             {
                 if (_thread == null || !_thread.IsAlive)
+                {
+                    ResetState();
                     StartHookThread();
-                else if (_threadId != 0)
-                    PostThreadMessage(_threadId, WM_APP_REHOOK, IntPtr.Zero, IntPtr.Zero);
+                }
+                return;
             }
-            else
-            {
-                StopHookThread();
-            }
+            StopHookThread();
             ResetState();
         }
     }
@@ -141,7 +141,7 @@ internal sealed class KeyboardHook : IDisposable
         _activeWinVk = 0;
         _winDownTick = 0;
         _extraDown = false;
-        _taskMgrDown = false;
+        _taskMgrDown = _searchDown = false;
     }
 
     void StartHookThread()
@@ -295,15 +295,25 @@ internal sealed class KeyboardHook : IDisposable
             return true;
         }
 
-        // 0b) Win + S abfangen -> Custom Windows-Suche
-        if (InterceptWinS && k.vkCode == 0x53 /* VK_S */ && (_winDown || IsDown(VK_LWIN) || IsDown(VK_RWIN)))
+        // Win+S einmal pro Tastendruck, auch wenn Win vor S losgelassen wird.
+        // Shift+Win+S bleibt bei Windows.
+        if (k.vkCode == 0x53)
         {
-            if (down)
+            if (_searchDown)
             {
-                _otherWhileWin = true;
-                WinSTapped?.Invoke();
+                if (up) _searchDown = false;
+                return true;
             }
-            return true;
+            if (down && InterceptWinS && (_winDown || IsDown(VK_LWIN) || IsDown(VK_RWIN))
+                && !IsDown(VK_SHIFT) && !IsDown(VK_CONTROL) && !IsDown(VK_MENU))
+            {
+                _searchDown = _otherWhileWin = true;
+                // Das echte S erreicht die Shell nicht. Win darf beim Loslassen
+                // daher nicht zusätzlich das native Startmenü öffnen.
+                MaskWinTap();
+                WinSTapped?.Invoke();
+                return true;
+            }
         }
 
         // 1) Extra Menü-Taste / Custom Hotkey (z. B. Menü-Taste VK_APPS, Alt+Space, Strg+Space, F13 …)
@@ -369,6 +379,12 @@ internal sealed class KeyboardHook : IDisposable
         }
 
         return false;
+    }
+
+    static void MaskWinTap()
+    {
+        var inputs = new[] { Key(MASK_KEY, false), Key(MASK_KEY, true) };
+        Native.SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<Native.INPUT>());
     }
 
     static void SendMaskedRelease(uint winVk)

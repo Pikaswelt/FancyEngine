@@ -105,9 +105,13 @@ public partial class App : Application
         };
         _kb.TaskManagerRequested += () => Dispatcher.BeginInvoke(() => OpenTaskManager());
         _kb.WinLTapped += () => Dispatcher.BeginInvoke(Lock);
-        _kb.WinSTapped += () => Dispatcher.BeginInvoke(() => ToggleSearch());
-        TaskbarShellHook.StartButtonClicked += _ => Dispatcher.BeginInvoke(ToggleLauncher);
-        TaskbarShellHook.SearchBoxClicked += rect => Dispatcher.BeginInvoke(() => ToggleSearch(rect));
+        _kb.WinSTapped += () =>
+        {
+            TaskbarShellHook.NoteSearchRequest();
+            Dispatcher.BeginInvoke(() => ToggleSearch());
+        };
+        TaskbarShellHook.StartButtonClicked += _ => ToggleLauncher();
+        TaskbarShellHook.SearchBoxClicked += rect => ToggleSearch(rect);
         CreateHotkeys();
 
         _idleTimer.Tick += (_, _) => CheckIdle();
@@ -242,11 +246,26 @@ public partial class App : Application
         if (!_booting) Native.TrimMemory();
     }
 
+    LauncherWindow CreateLauncher()
+    {
+        var window = new LauncherWindow();
+        window.Closed += (_, _) => { if (_launcher == window) _launcher = null; };
+        return window;
+    }
+
+    SearchWindow CreateSearch()
+    {
+        var window = new SearchWindow();
+        window.Closed += (_, _) => { if (_search == window) _search = null; };
+        return window;
+    }
+
     void PrewarmLauncher()
     {
         try
         {
-            _launcher ??= new LauncherWindow();
+            if (Config.Current.Launcher.WinKeyMode == "off" && !Config.Current.Launcher.ExtraMenuKeyEnabled) return;
+            _launcher ??= CreateLauncher();
             _launcher.Prewarm();
         }
         catch (Exception ex) { Config.Log(ex); }
@@ -257,7 +276,7 @@ public partial class App : Application
         try
         {
             if (!Config.Current.Search.Enabled) return;
-            _search ??= new SearchWindow();
+            _search ??= CreateSearch();
             _search.Prewarm();
         }
         catch (Exception ex) { Config.Log(ex); }
@@ -659,8 +678,8 @@ public partial class App : Application
     {
         if (IsLocked || _booting) return;
         _search?.HideSearch();
-        _launcher ??= new LauncherWindow();
-        if (_launcher.IsVisible) _launcher.HideLauncher();
+        _launcher ??= CreateLauncher();
+        if (_launcher.IsOpen) _launcher.HideLauncher();
         else _launcher.ShowLauncher();
     }
 
@@ -668,7 +687,7 @@ public partial class App : Application
     {
         if (IsLocked || _booting) return;
         _search?.HideSearch();
-        _launcher ??= new LauncherWindow();
+        _launcher ??= CreateLauncher();
         _launcher.ShowLauncherInEditMode();
     }
 
@@ -676,8 +695,8 @@ public partial class App : Application
     {
         if (IsLocked || _booting) return;
         _launcher?.HideLauncher();
-        _search ??= new SearchWindow();
-        if (_search.IsVisible) _search.HideSearch();
+        _search ??= CreateSearch();
+        if (_search.IsOpen) _search.HideSearch();
         else _search.ShowSearch(anchor);
     }
 
@@ -685,7 +704,7 @@ public partial class App : Application
     {
         if (IsLocked || _booting) return;
         _launcher?.HideLauncher();
-        _search ??= new SearchWindow();
+        _search ??= CreateSearch();
         _search.ShowSearch(openCustomizer: true);
     }
 
@@ -946,6 +965,7 @@ public partial class App : Application
         try { _editBar?.Close(); } catch { }
         try { _boot?.Close(); } catch { }
         try { _launcher?.Close(); } catch { }
+        try { _search?.Close(); } catch { }
         foreach (var b in _blackouts.ToList()) { try { b.Close(); } catch { } }
         _blackouts.Clear();
         _kb?.Dispose();

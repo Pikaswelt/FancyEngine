@@ -365,9 +365,10 @@ public static class IconLoader
     {
         if (IsWebUrl(target))
             return LoadWebFavicon(target);
-        // Immer mindestens 256px anfordern und einmal cachen -> gestochen scharfes Downscaling ohne Pixelkanten
-        int req = Math.Max(size, 256);
-        return Cache.GetOrAdd("i" + req + "|" + target, _ => LoadCore(target, req, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK));
+        // Kleine Startmenü-/Suchsymbole brauchen keine 256px-Jumbobitmaps.
+        int req = Math.Max(size, 64);
+        int flags = req >= 256 ? SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK : SIIGBF_ICONONLY;
+        return Cache.GetOrAdd("i" + req + "|" + target, _ => LoadCore(target, req, flags));
     }
 
     static ImageSource? LoadWebFavicon(string url)

@@ -35,9 +35,9 @@ public partial class LauncherWindow : Window
     long _openingGuardUntil;
     Action? _smartAction;
     string? _loadedBgMedia;
-    const int DWMWA_CLOAK = 13;
+    readonly PopupPresentation _presentation;
+    internal bool IsOpen => _presentation.IsOpen;
     int _openSeq;
-    Action? _cancelReveal;
     bool _customizationDirty = true;
     Rect _lastWorkArea;
     bool _editMode;
@@ -83,9 +83,7 @@ public partial class LauncherWindow : Window
     public LauncherWindow()
     {
         InitializeComponent();
-        // Das vorbereitete, noch verdeckte Fenster darf dem aktuellen Programm
-        // erst beim tatsächlichen Einblenden den Fokus nehmen.
-        ShowActivated = false;
+        _presentation = new PopupPresentation(this);
         var name = Environment.UserName;
         UserText.Text = name;
         PcText.Text = Environment.MachineName;
@@ -103,7 +101,7 @@ public partial class LauncherWindow : Window
             _bgVideoWatchdog.Stop();
             if (CustomBgVideo.NaturalVideoWidth > 0)
             {
-                if (firstOpen && IsVisible)
+                if (firstOpen && IsOpen)
                 {
                     CustomBgVideo.Opacity = 1;
                     CustomBgVideo.BeginAnimation(OpacityProperty,
@@ -115,7 +113,7 @@ public partial class LauncherWindow : Window
                     CustomBgVideo.Opacity = 1;
                 }
             }
-            if (!IsVisible)
+            if (!IsOpen)
             {
                 // Vorgeladenes Video direkt auf Frame 0 pausieren -> 0 % Idle-CPU & 0 ms Startzeit beim Öffnen
                 try { CustomBgVideo.Pause(); } catch { }
@@ -124,7 +122,7 @@ public partial class LauncherWindow : Window
         };
         CustomBgVideo.MediaEnded += (_, _) =>
         {
-            if (_bgIsVideo && !_usingWebBgVideo && IsVisible)
+            if (_bgIsVideo && !_usingWebBgVideo && IsOpen)
             {
                 CustomBgVideo.Position = TimeSpan.Zero;
                 CustomBgVideo.Play();
@@ -138,19 +136,15 @@ public partial class LauncherWindow : Window
         _bgVideoWatchdog.Tick += (_, _) =>
         {
             _bgVideoWatchdog.Stop();
-            if (!_bgIsVideo || _usingWebBgVideo || !IsVisible) return;
+            if (!_bgIsVideo || _usingWebBgVideo || !IsOpen) return;
             if (!_bgVideoOpened || CustomBgVideo.NaturalVideoWidth <= 0)
                 SwitchBgToWebVideo();
         };
 
         SourceInitialized += (_, _) =>
         {
-            Native.AddExStyle(this, Native.WS_EX_TOOLWINDOW);
-            // Von Geburt an im DWM cloaken, bis der erste saubere Frame gerendert ist (0-Frame-Blitz unmöglich!)
-            SetCloaked(true);
-            var scr = Native.PrimaryScreenBounds();
-            _lastBounds = scr;
-            Native.PlaceOn(this, scr);
+            Native.PrepareShellPopup(this);
+            _lastBounds = Native.PrimaryScreenBounds();
             ApplyWindowBackdrop(Config.Current.Launcher);
         };
         Deactivated += (_, _) =>
@@ -183,7 +177,7 @@ public partial class LauncherWindow : Window
         _clock.Tick += (_, _) => { UpdateClock(); UpdateSysStats(); };
     }
 
-    /// <summary>Wärmt Apps, Icons, Win32-Handle sowie Hintergrundbild/-video im Leerlauf vor -> 0 ms Öffnen (0 % Idle-CPU).</summary>
+    /// <summary>Apps, Layout und Hintergrund ohne sichtbares Fenster vorbereiten.</summary>
     public async void Prewarm()
     {
         if (_prewarmed) return;
@@ -198,27 +192,25 @@ public partial class LauncherWindow : Window
             if (_all.Count == 0 && cfg.ShowAllApps)
             {
                 _all = await AppIndex.GetAsync();
-                if (!IsVisible) Filter();
+                if (IsOpen || App.Exiting) return;
+                Filter();
             }
-            // Win32-HWND & WPF-PresentationSource unsichtbar (gecloakt) vorerstellen -> schon das allererste Öffnen ist instant!
+            if (IsOpen || App.Exiting) return;
             var helper = new System.Windows.Interop.WindowInteropHelper(this);
             if (helper.Handle == IntPtr.Zero)
                 helper.EnsureHandle();
+            _lastWorkArea = SystemParameters.WorkArea;
+            var size = new Size(SystemParameters.PrimaryScreenWidth, SystemParameters.PrimaryScreenHeight);
+            Root.Measure(size);
+            Root.Arrange(new Rect(size));
         }
         catch (Exception ex) { Config.Log(ex); }
     }
 
     public void ShowLauncherInEditMode()
     {
-        if (!IsVisible) ShowLauncher();
+        if (!IsOpen) ShowLauncher();
         SetEditMode(true);
-    }
-
-    void SetCloaked(bool cloaked)
-    {
-        var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
-        if (hwnd != IntPtr.Zero)
-            Native.SetDwmAttributeInt(hwnd, DWMWA_CLOAK, cloaked ? 1 : 0);
     }
 
     public async void ShowLauncher()
@@ -228,19 +220,8 @@ public partial class LauncherWindow : Window
             int seq = ++_openSeq;
             var scr = Native.PrimaryScreenBounds();
             var cfg = Config.Current.Launcher;
-            _cancelReveal?.Invoke();
-
-            // 0) Im DWM unsichtbar halten, damit Show() niemals das alte 100%-Layer-Bitmap blitzt!
-            SetCloaked(true);
-
-            // 1) Vorherige Animationen komplett lösen, damit Root.Opacity=0 sofort greift (kein Flackern!)
-            ClearOpenAnimations();
-
             var anim = (cfg.AnimationStyle ?? "zoom").ToLowerInvariant();
-            Root.Opacity = anim == "none" ? 1 : 0;
-            Zoom.ScaleX = Zoom.ScaleY = anim == "zoom" ? 0.96 : 1;
-            Slide.X = anim == "slide-left" ? -34 : 0;
-            Slide.Y = anim == "slide-up" ? 28 : 0;
+            ClearOpenAnimations();
 
             // 2) Layout & Design nur bei echter Änderung neu anwenden (spart 100 % unnötigen Layout-Neuaufbau -> instant Öffnen!)
             var curWa = SystemParameters.WorkArea;
@@ -303,57 +284,22 @@ public partial class LauncherWindow : Window
 
             if (_bgIsVideo) ResumeBgVideo();
 
-            Show();
+            _openingGuardUntil = Environment.TickCount64 + 280;
+            PlayOpenAnimation(anim);
+            _presentation.Show();
             if (needLayout || firstShow)
             {
                 UpdateLayout();
                 UpdateMenuCardClip();
                 UpdateMediaTransform(cfg);
             }
-
+            if (_usingWebBgVideo) SyncWebBgBackdrop(show: true);
             _clock.Start();
-            // Rendering wird VOR der Übergabe an den Compositor ausgelöst. Erst
-            // beim nächsten unterschiedlichen Frame ist die alte Oberfläche ersetzt.
-            TimeSpan? firstFrame = null;
-            var timeout = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(150) };
-            void CancelReveal()
+            if (cfg.ShowSearch)
             {
-                AnimationEngine.Frame -= OnRender;
-                timeout.Stop();
-                timeout.Tick -= Reveal;
-                _cancelReveal = null;
+                Search.Focus();
+                Search.CaretIndex = Search.Text.Length;
             }
-            void OnRender(object? sender, EventArgs e)
-            {
-                if (e is not RenderingEventArgs frame) return;
-                firstFrame ??= frame.RenderingTime;
-                if (frame.RenderingTime != firstFrame) Reveal(sender, e);
-            }
-            void Reveal(object? sender, EventArgs e)
-            {
-                CancelReveal();
-                if (seq != _openSeq || !IsVisible) return;
-                try
-                {
-                    if (_usingWebBgVideo) SyncWebBgBackdrop(show: true);
-                    PlayOpenAnimation(anim);
-                }
-                catch (Exception ex) { Config.Log(ex); Root.Opacity = 1; }
-                finally { SetCloaked(false); }
-                _openingGuardUntil = Environment.TickCount64 + 280;
-                if (Native.GetForegroundWindow() != Native.Handle(this))
-                    Native.ForceForeground(this);
-                if (cfg.ShowSearch)
-                {
-                    Search.Focus();
-                    Search.CaretIndex = Search.Text.Length;
-                }
-            }
-            _cancelReveal = CancelReveal;
-            AnimationEngine.Frame += OnRender;
-            timeout.Tick += Reveal;
-            timeout.Start();
-            InvalidateVisual();
 
             if (_all.Count == 0 && cfg.ShowAllApps)
             {
@@ -370,14 +316,14 @@ public partial class LauncherWindow : Window
         catch (Exception ex)
         {
             Config.Log(ex);
-            SetCloaked(false);
+            if (IsOpen) Root.Opacity = 1;
         }
     }
 
     public void HideLauncher()
     {
+        if (!IsOpen) return;
         ++_openSeq;
-        _cancelReveal?.Invoke();
         _clock.Stop();
         _powerHideTimer.Stop();
         HidePowerFlyout();
@@ -385,12 +331,11 @@ public partial class LauncherWindow : Window
         _bgVideoWatchdog.Stop();
         _dragCandidate = _draggingMenu = false;
         if (MenuCard.IsMouseCaptured) MenuCard.ReleaseMouseCapture();
-        SetCloaked(true);
         PauseBgVideo();
         _webBgBackdrop?.PauseAndHide();
         ClearOpenAnimations();
         Root.Opacity = 0;
-        Hide();
+        _presentation.HideAfterClear();
     }
 
     /// <summary>Wendet geänderte Startmenü-Einstellungen (Bild/Video, Zoom, Position, Eckenradius …) live an.</summary>
@@ -400,7 +345,7 @@ public partial class LauncherWindow : Window
         _customizationDirty = true;
         ApplyCustomization(cfg);
         _customizationDirty = false;
-        if (IsVisible)
+        if (IsOpen)
         {
             ApplyWindowBackdrop(cfg);
             UpdateMenuCardClip();
@@ -423,7 +368,7 @@ public partial class LauncherWindow : Window
     {
         UpdateMenuCardClip();
         UpdateMediaTransform(Config.Current.Launcher);
-        if (_usingWebBgVideo && IsVisible) SyncWebBgBackdrop(show: true);
+        if (_usingWebBgVideo && IsOpen) SyncWebBgBackdrop(show: true);
     }
 
     void UpdateMenuCardClip()
@@ -464,12 +409,12 @@ public partial class LauncherWindow : Window
                 {
                     if (!_usingWebBgVideo) return;
                     MediaBgLayer.Opacity = 0;
-                    if (IsVisible) SyncWebBgBackdrop(show: true);
+                    if (IsOpen) SyncWebBgBackdrop(show: true);
                 });
             }
-            _webBgBackdrop.Load(_loadedBgMedia, cfg.BackgroundVideoMuted, autoplay: IsVisible);
+            _webBgBackdrop.Load(_loadedBgMedia, cfg.BackgroundVideoMuted, autoplay: IsOpen);
             UpdateMediaTransform(cfg);
-            if (IsVisible) SyncWebBgBackdrop(show: true);
+            if (IsOpen) SyncWebBgBackdrop(show: true);
         }
         catch (Exception ex) { Config.Log(ex); }
     }
@@ -477,7 +422,7 @@ public partial class LauncherWindow : Window
     void SyncWebBgBackdrop(bool show)
     {
         if (_webBgBackdrop == null || !_usingWebBgVideo) return;
-        if (!show || !IsVisible)
+        if (!show || !IsOpen)
         {
             _webBgBackdrop.PauseAndHide();
             return;

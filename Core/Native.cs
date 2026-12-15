@@ -71,6 +71,15 @@ internal static class Native
         SetWindowPos(Handle(w), topmost ? HWND_TOPMOST : IntPtr.Zero, r.X, r.Y, r.Width, r.Height,
             SWP_NOACTIVATE | (topmost ? 0 : SWP_NOZORDER));
 
+    // Frisches, transparentes Fenster. WPF animiert den Inhalt, DWM soll keine
+    // zweite Ein-/Ausblendung über dem letzten Fensterbild abspielen.
+    internal static void PrepareShellPopup(Window window)
+    {
+        AddExStyle(window, WS_EX_TOOLWINDOW);
+        SetDwmAttributeInt(Handle(window), 3 /* DWMWA_TRANSITIONS_FORCEDISABLED */, 1);
+        PlaceOn(window, PrimaryScreenBounds());
+    }
+
     /// <summary>Holt ein Fenster zuverlässig in den Vordergrund (Windows blockiert das sonst oft).</summary>
     public static void ForceForeground(Window w)
     {

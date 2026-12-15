@@ -50,6 +50,7 @@ internal static class TaskbarShellHook
 
     public static bool RecentlyInterceptedStart => Environment.TickCount64 - Volatile.Read(ref _lastStartClickTicks) < 350;
     internal static void NoteStartRequest() => Volatile.Write(ref _lastStartClickTicks, Environment.TickCount64);
+    internal static void NoteSearchRequest() => Volatile.Write(ref _lastSearchClickTicks, Environment.TickCount64);
     public static bool RecentlyInterceptedSearch => Environment.TickCount64 - Volatile.Read(ref _lastSearchClickTicks) < 350;
 
     static bool WantStartIntercept
@@ -195,7 +196,7 @@ internal static class TaskbarShellHook
                     if (hit.Kind == TargetKind.Search && WantSearchIntercept)
                     {
                         _swallowNextLButtonUp = true;
-                        Volatile.Write(ref _lastSearchClickTicks, Environment.TickCount64);
+                        NoteSearchRequest();
                         var rect = hit.Rect;
                         Application.Current?.Dispatcher.BeginInvoke(() => SearchBoxClicked?.Invoke(rect));
                         return new IntPtr(1);
@@ -265,6 +266,9 @@ internal static class TaskbarShellHook
         }
         catch { return; }
 
+        // Verspätete WinEvents dürfen weder eine zweite Umschaltung noch
+        // Escape im inzwischen aktiven FancyEngine-Fenster auslösen.
+        if (Native.GetForegroundWindow() != hwnd) return;
         if (WantStartIntercept && procName.Equals("StartMenuExperienceHost", StringComparison.OrdinalIgnoreCase))
         {
             // Ein direkter Tastendruck oder Klick hat das Menü bereits umgeschaltet.
@@ -289,6 +293,7 @@ internal static class TaskbarShellHook
                   procName.Equals("SearchUI", StringComparison.OrdinalIgnoreCase)))
         {
             Volatile.Write(ref _lastFgRedirectTicks, now);
+            if (RecentlyInterceptedSearch) { DismissNativeShellOverlay(); return; }
             Volatile.Write(ref _lastSearchClickTicks, now);
             RequestRefreshAsync(force: true);
             DismissNativeShellOverlay();

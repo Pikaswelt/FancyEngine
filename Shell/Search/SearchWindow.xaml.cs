@@ -23,7 +23,8 @@ namespace FancyEngine;
 public partial class SearchWindow : Window
 {
     static readonly Regex MathExprRx = new(@"^[\d\s\+\-\*\/\(\)\.,%]+$", RegexOptions.Compiled);
-    const int DWMWA_CLOAK = 13;
+    readonly PopupPresentation _presentation;
+    internal bool IsOpen => _presentation.IsOpen;
 
     static readonly (string Title, string Keywords, string Target, string Glyph)[] BuiltInSettings =
     [
@@ -113,25 +114,23 @@ public partial class SearchWindow : Window
     public SearchWindow()
     {
         InitializeComponent();
+        _presentation = new PopupPresentation(this);
 
         CustomBgVideo.MediaOpened += (_, _) =>
         {
             _bgVideoOpened = true;
             if (CustomBgVideo.NaturalVideoWidth > 0) CustomBgVideo.Opacity = 1;
-            if (!IsVisible) { try { CustomBgVideo.Pause(); } catch { } _videoPlaying = false; }
+            if (!IsOpen) { try { CustomBgVideo.Pause(); } catch { } _videoPlaying = false; }
         };
         CustomBgVideo.MediaEnded += (_, _) =>
         {
-            if (_bgIsVideo && IsVisible) { CustomBgVideo.Position = TimeSpan.Zero; CustomBgVideo.Play(); }
+            if (_bgIsVideo && IsOpen) { CustomBgVideo.Position = TimeSpan.Zero; CustomBgVideo.Play(); }
         };
 
         SourceInitialized += (_, _) =>
         {
-            Native.AddExStyle(this, Native.WS_EX_TOOLWINDOW);
-            SetCloaked(true);
-            var scr = Native.PrimaryScreenBounds();
-            _lastBounds = scr;
-            Native.PlaceOn(this, scr);
+            Native.PrepareShellPopup(this);
+            _lastBounds = Native.PrimaryScreenBounds();
             ApplyWindowBackdrop(Config.Current.Search);
         };
 
@@ -167,13 +166,6 @@ public partial class SearchWindow : Window
         Closed += (_, _) => StopBgVideo(release: true);
     }
 
-    void SetCloaked(bool cloaked)
-    {
-        var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
-        if (hwnd != IntPtr.Zero)
-            Native.SetDwmAttributeInt(hwnd, DWMWA_CLOAK, cloaked ? 1 : 0);
-    }
-
     public async void Prewarm()
     {
         if (_prewarmed) return;
@@ -183,6 +175,7 @@ public partial class SearchWindow : Window
             ApplyCustomization(Config.Current.Search);
             if (_allApps.Count == 0)
                 _allApps = await AppIndex.GetAsync();
+            if (IsOpen || App.Exiting) return;
             EnsureSeededRecent();
             var helper = new System.Windows.Interop.WindowInteropHelper(this);
             if (helper.Handle == IntPtr.Zero) helper.EnsureHandle();
@@ -196,9 +189,7 @@ public partial class SearchWindow : Window
         _anchorRect = anchorRect is { right: > 0 } r ? r : TaskbarShellHook.GetPrimarySearchRect();
         var scr = Native.PrimaryScreenBounds();
         var cfg = Config.Current.Search;
-        _openingGuardUntil = Environment.TickCount64 + 280;
 
-        SetCloaked(true);
         Root.BeginAnimation(OpacityProperty, null);
         Slide.BeginAnimation(TranslateTransform.YProperty, null);
         Root.Opacity = 0;
@@ -237,29 +228,24 @@ public partial class SearchWindow : Window
 
         RefreshList();
 
-        Show();
+        Root.Opacity = 1;
+        Slide.Y = 0;
+        if (!PerformanceManager.ReduceMotion)
+        {
+            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            var dur = TimeSpan.FromMilliseconds(150);
+            Root.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, dur)
+                { EasingFunction = ease, FillBehavior = FillBehavior.Stop });
+            Slide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(18, 0, dur)
+                { EasingFunction = ease, FillBehavior = FillBehavior.Stop });
+        }
+        _openingGuardUntil = Environment.TickCount64 + 280;
+        _presentation.Show();
         UpdateLayout();
         UpdateCardClip();
         UpdateMediaTransform(cfg);
-
-        Native.ForceForeground(this);
         QueryBox.Focus();
         QueryBox.CaretIndex = QueryBox.Text.Length;
-
-        int waitFrames = firstShow ? 2 : 1;
-        int frames = 0;
-        void OnRender(object? s, EventArgs e)
-        {
-            if (++frames < waitFrames) return;
-            AnimationEngine.Frame -= OnRender;
-            if (seq != _openSeq || !IsVisible) return;
-            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-            var dur = TimeSpan.FromMilliseconds(PerformanceManager.ReduceMotion ? 0 : 150);
-            Root.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, dur) { EasingFunction = ease });
-            Slide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(18, 0, dur) { EasingFunction = ease });
-            SetCloaked(false);
-        }
-        AnimationEngine.Frame += OnRender;
 
         if (_allApps.Count == 0)
         {
@@ -275,23 +261,23 @@ public partial class SearchWindow : Window
 
     public void HideSearch()
     {
+        if (!IsOpen) return;
         ++_openSeq;
         _dragCandidate = _draggingCard = _resizingCard = false;
         if (SearchCard.IsMouseCaptured) SearchCard.ReleaseMouseCapture();
         if (ResizeGripTopRight.IsMouseCaptured) ResizeGripTopRight.ReleaseMouseCapture();
         SetQuickCustomize(false);
-        SetCloaked(true);
         PauseBgVideo();
         Root.BeginAnimation(OpacityProperty, null);
         Slide.BeginAnimation(TranslateTransform.YProperty, null);
         Root.Opacity = 0;
-        Hide();
+        _presentation.HideAfterClear();
     }
 
     public void RefreshLiveCustomization()
     {
         ApplyCustomization(Config.Current.Search);
-        if (IsVisible)
+        if (IsOpen)
         {
             ApplyWindowBackdrop(Config.Current.Search);
             UpdateCardClip();
@@ -413,7 +399,7 @@ public partial class SearchWindow : Window
             MediaBgLayer.Visibility = Visibility.Visible;
             CustomBgScrim.Opacity = Math.Clamp(cfg.BackgroundScrimOpacity, 0.0, 0.90);
             CustomBgScrim.Visibility = CustomBgScrim.Opacity > 0.01 ? Visibility.Visible : Visibility.Collapsed;
-            if (isVid && IsVisible) ResumeBgVideo();
+            if (isVid && IsOpen) ResumeBgVideo();
         }
         else
         {
