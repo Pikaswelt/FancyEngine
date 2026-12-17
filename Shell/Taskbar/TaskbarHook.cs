@@ -45,7 +45,9 @@ internal static class TaskbarShellHook
     static long _lastSearchClickTicks;
     static long _lastFgRedirectTicks;
 
-    public static event Action<Native.RECT>? StartButtonClicked;
+    public static event Action? StartButtonClicked;
+    public static event Action? NativeStartOpened;
+    internal static event Action<Native.POINT>? UnhandledMouseDown;
     public static event Action<Native.RECT>? SearchBoxClicked;
 
     public static bool RecentlyInterceptedStart => Environment.TickCount64 - Volatile.Read(ref _lastStartClickTicks) < 350;
@@ -189,8 +191,7 @@ internal static class TaskbarShellHook
                     {
                         _swallowNextLButtonUp = true;
                         NoteStartRequest();
-                        var rect = hit.Rect;
-                        Application.Current?.Dispatcher.BeginInvoke(() => StartButtonClicked?.Invoke(rect));
+                        Application.Current?.Dispatcher.BeginInvoke(() => StartButtonClicked?.Invoke());
                         return new IntPtr(1);
                     }
                     if (hit.Kind == TargetKind.Search && WantSearchIntercept)
@@ -208,6 +209,10 @@ internal static class TaskbarShellHook
                 _swallowNextLButtonUp = false;
                 return new IntPtr(1);
             }
+            // Start/Suche wurden oben bereits behandelt. Alle anderen Klicks
+            // auch bei unverändertem Vordergrund an das offene Menü melden.
+            if (msg is Native.WM_LBUTTONDOWN or Native.WM_RBUTTONDOWN or Native.WM_MBUTTONDOWN)
+                UnhandledMouseDown?.Invoke(Marshal.PtrToStructure<Native.MSLLHOOKSTRUCT>(lParam).pt);
         }
         return Native.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
     }
@@ -284,7 +289,7 @@ internal static class TaskbarShellHook
                 Volatile.Write(ref _lastStartClickTicks, now);
                 RequestRefreshAsync(force: true);
                 DismissNativeShellOverlay();
-                Application.Current?.Dispatcher.BeginInvoke(() => StartButtonClicked?.Invoke(default));
+                Application.Current?.Dispatcher.BeginInvoke(() => NativeStartOpened?.Invoke());
             }
         }
         else if (WantSearchIntercept &&

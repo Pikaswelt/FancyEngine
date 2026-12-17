@@ -7,6 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -33,6 +34,7 @@ public partial class LauncherWindow : Window
     bool _suppressSearchChanged;
     long _cpuIdle, _cpuTotal;
     long _openingGuardUntil;
+    IntPtr _foregroundAtOpen;
     Action? _smartAction;
     string? _loadedBgMedia;
     readonly PopupPresentation _presentation;
@@ -149,11 +151,9 @@ public partial class LauncherWindow : Window
             _lastBounds = Native.PrimaryScreenBounds();
             ApplyWindowBackdrop(Config.Current.Launcher);
         };
-        Deactivated += (_, _) =>
-        {
-            if (_suppressDeactivateClose || Environment.TickCount64 < _openingGuardUntil || TaskbarShellHook.RecentlyInterceptedStart) return;
-            if (Config.Current.Launcher.CloseOnOutsideClick) HideLauncher();
-        };
+        Deactivated += (_, _) => CheckLostFocus();
+        DesktopLayer.ForegroundChanged += CheckLostFocus;
+        TaskbarShellHook.UnhandledMouseDown += CheckOutsideClick;
         PreviewKeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape)
@@ -167,6 +167,8 @@ public partial class LauncherWindow : Window
         _powerHideTimer.Tick += (_, _) => { _powerHideTimer.Stop(); HidePowerFlyout(); };
         Closed += (_, _) =>
         {
+            DesktopLayer.ForegroundChanged -= CheckLostFocus;
+            TaskbarShellHook.UnhandledMouseDown -= CheckOutsideClick;
             _clock.Stop();
             _powerHideTimer.Stop();
             _bgVideoWatchdog.Stop();
@@ -217,10 +219,12 @@ public partial class LauncherWindow : Window
 
     public async void ShowLauncher()
     {
+        if (IsOpen) return;
         try
         {
             int seq = ++_openSeq;
-            var fullscreen = DesktopLayer.ForegroundIsFullscreen() ? Native.GetForegroundWindow() : IntPtr.Zero;
+            _foregroundAtOpen = Native.GetForegroundWindow();
+            var fullscreen = DesktopLayer.ForegroundIsFullscreen() ? _foregroundAtOpen : IntPtr.Zero;
             var scr = Native.PrimaryScreenBounds();
             var cfg = Config.Current.Launcher;
             var anim = (cfg.AnimationStyle ?? "zoom").ToLowerInvariant();
@@ -287,10 +291,11 @@ public partial class LauncherWindow : Window
 
             if (_bgIsVideo) ResumeBgVideo();
 
-            _openingGuardUntil = Environment.TickCount64 + 280;
+            _openingGuardUntil = Environment.TickCount64 + 350;
             PlayOpenAnimation(anim);
             _presentation.Show();
-            if (fullscreen != IntPtr.Zero && IsOpen) RaiseTaskbar(fullscreen);
+            if (!IsOpen || seq != _openSeq) return;
+            if (fullscreen != IntPtr.Zero) RaiseTaskbar(fullscreen);
             if (needLayout || firstShow)
             {
                 UpdateLayout();
@@ -322,6 +327,38 @@ public partial class LauncherWindow : Window
             Config.Log(ex);
             if (IsOpen) Root.Opacity = 1;
         }
+    }
+
+    bool CanDismiss => IsOpen && !_suppressDeactivateClose && Config.Current.Launcher.CloseOnOutsideClick;
+
+    void CheckOutsideClick(Native.POINT pt)
+    {
+        if (!CanDismiss) return;
+        int seq = _openSeq;
+        // Keine Layout- oder Fensterarbeit im Maushook. Ein späterer Klick
+        // darf keine inzwischen neu geöffnete Instanz schließen.
+        Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+        {
+            if (seq != _openSeq || !CanDismiss || !IsVisible || MenuCard.IsMouseCaptured) return;
+            if (Pinned.ContextMenu?.IsOpen == true || List.ContextMenu?.IsOpen == true) return;
+            var local = MenuCard.PointFromScreen(new Point(pt.x, pt.y));
+            if (!new Rect(MenuCard.RenderSize).Contains(local)) HideLauncher();
+        });
+    }
+
+    async void CheckLostFocus()
+    {
+        if (!CanDismiss) return;
+        int seq = _openSeq;
+        long remaining = _openingGuardUntil - Environment.TickCount64;
+        if (remaining > 0) await Task.Delay((int)remaining);
+        if (seq != _openSeq || !CanDismiss) return;
+        var foreground = Native.GetForegroundWindow();
+        if (foreground == IntPtr.Zero || foreground == Native.Handle(this)) return;
+        // Beim Öffnen kann das Spiel den Fokus behalten. Echte Außenklicks
+        // werden unabhängig davon sofort über CheckOutsideClick erfasst.
+        if (remaining > 0 && foreground == _foregroundAtOpen) return;
+        HideLauncher();
     }
 
     const uint TaskbarFlags = Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE | Native.SWP_NOOWNERZORDER;
@@ -1056,8 +1093,11 @@ public partial class LauncherWindow : Window
         if (PerformanceManager.ReduceMotion || anim == "none") return;
 
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-        Root.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(150)) { FillBehavior = FillBehavior.Stop });
-        if (anim == "zoom")
+        // Zoom und Verschieben starten sichtbar, ohne nach dem ersten
+        // präsentierten Bild noch einmal auf volle Transparenz zu wechseln.
+        if (anim == "fade")
+            Root.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(150)) { FillBehavior = FillBehavior.Stop });
+        else if (anim == "zoom")
         {
             var z = new DoubleAnimation(0.96, 1, TimeSpan.FromMilliseconds(200)) { EasingFunction = ease, FillBehavior = FillBehavior.Stop };
             Zoom.BeginAnimation(ScaleTransform.ScaleXProperty, z);

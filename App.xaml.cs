@@ -110,7 +110,12 @@ public partial class App : Application
             TaskbarShellHook.NoteSearchRequest();
             Dispatcher.BeginInvoke(() => ToggleSearch());
         };
-        TaskbarShellHook.StartButtonClicked += _ => ToggleLauncher();
+        TaskbarShellHook.StartButtonClicked += ToggleLauncher;
+        // Ein verspätetes Shell-Ereignis ist kein zweiter Tastendruck.
+        TaskbarShellHook.NativeStartOpened += () =>
+        {
+            if (_launcher?.IsOpen != true) ToggleLauncher();
+        };
         TaskbarShellHook.SearchBoxClicked += rect => ToggleSearch(rect);
         CreateHotkeys();
 
@@ -805,6 +810,7 @@ public partial class App : Application
     {
         if (Exiting) return;
         if (IsLocked) { _taskMgrPending = true; return; }
+        _launcher?.HideLauncher();
         if (!ShellActions.UseCustomTaskManager(Config.Current.TaskManagerEnabled, force))
         {
             TaskManagerSystemHook.LaunchOriginalWindowsTaskManager(_settings);
@@ -813,7 +819,6 @@ public partial class App : Application
 
         try
         {
-            _launcher?.HideLauncher();
             _search?.HideSearch();
             center?.Close();
             if (_taskMgr == null)
