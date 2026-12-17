@@ -36,6 +36,7 @@ public partial class LauncherWindow : Window
     Action? _smartAction;
     string? _loadedBgMedia;
     readonly PopupPresentation _presentation;
+    IntPtr _raisedTaskbar, _fullscreenWindow;
     internal bool IsOpen => _presentation.IsOpen;
     int _openSeq;
     bool _customizationDirty = true;
@@ -84,6 +85,7 @@ public partial class LauncherWindow : Window
     {
         InitializeComponent();
         _presentation = new PopupPresentation(this);
+        Closed += (_, _) => RestoreTaskbar();
         var name = Environment.UserName;
         UserText.Text = name;
         PcText.Text = Environment.MachineName;
@@ -218,6 +220,7 @@ public partial class LauncherWindow : Window
         try
         {
             int seq = ++_openSeq;
+            var fullscreen = DesktopLayer.ForegroundIsFullscreen() ? Native.GetForegroundWindow() : IntPtr.Zero;
             var scr = Native.PrimaryScreenBounds();
             var cfg = Config.Current.Launcher;
             var anim = (cfg.AnimationStyle ?? "zoom").ToLowerInvariant();
@@ -287,6 +290,7 @@ public partial class LauncherWindow : Window
             _openingGuardUntil = Environment.TickCount64 + 280;
             PlayOpenAnimation(anim);
             _presentation.Show();
+            if (fullscreen != IntPtr.Zero && IsOpen) RaiseTaskbar(fullscreen);
             if (needLayout || firstShow)
             {
                 UpdateLayout();
@@ -320,10 +324,38 @@ public partial class LauncherWindow : Window
         }
     }
 
+    const uint TaskbarFlags = Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE | Native.SWP_NOOWNERZORDER;
+
+    // Explorer setzt die Taskleiste im Vollbild hinter das Spiel. Erst nach
+    // Show anheben, damit auch die transparente Startfläche keine Klicks abfängt.
+    void RaiseTaskbar(IntPtr fullscreen)
+    {
+        if (Config.Current.TaskbarCompletelyHidden) return;
+        var bar = Native.FindWindow("Shell_TrayWnd", null);
+        if (bar == IntPtr.Zero || !Native.IsWindowVisible(bar)) return;
+        bool wasTopmost = (Native.GetWindowLong(bar, Native.GWL_EXSTYLE) & Native.WS_EX_TOPMOST) != 0;
+        if (Native.SetWindowPos(bar, Native.HWND_TOPMOST, 0, 0, 0, 0, TaskbarFlags) && !wasTopmost)
+            (_raisedTaskbar, _fullscreenWindow) = (bar, fullscreen);
+    }
+
+    void RestoreTaskbar()
+    {
+        var (bar, fullscreen) = (_raisedTaskbar, _fullscreenWindow);
+        _raisedTaskbar = _fullscreenWindow = IntPtr.Zero;
+        if (bar == IntPtr.Zero || bar != Native.FindWindow("Shell_TrayWnd", null)) return;
+
+        // Behält das Spiel den Fokus, setzt HWND_NOTOPMOST die Leiste direkt
+        // davor. Nur in diesem Fall zurück nach hinten, bis Explorer übernimmt.
+        bool stillPlaying = Native.GetForegroundWindow() == fullscreen && DesktopLayer.ForegroundIsFullscreen();
+        var after = stillPlaying ? Native.HWND_BOTTOM : new IntPtr(-2) /* HWND_NOTOPMOST */;
+        Native.SetWindowPos(bar, after, 0, 0, 0, 0, TaskbarFlags);
+    }
+
     public void HideLauncher()
     {
         if (!IsOpen) return;
         ++_openSeq;
+        RestoreTaskbar();
         _clock.Stop();
         _powerHideTimer.Stop();
         HidePowerFlyout();
