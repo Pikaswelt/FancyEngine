@@ -73,11 +73,11 @@ internal static class Native
 
     // Frisches, transparentes Fenster. WPF animiert den Inhalt, DWM soll keine
     // zweite Ein-/Ausblendung über dem letzten Fensterbild abspielen.
-    internal static void PrepareShellPopup(Window window)
+    internal static void PrepareShellPopup(Window window, System.Drawing.Rectangle? bounds = null)
     {
         AddExStyle(window, WS_EX_TOOLWINDOW);
         SetDwmAttributeInt(Handle(window), 3 /* DWMWA_TRANSITIONS_FORCEDISABLED */, 1);
-        PlaceOn(window, PrimaryScreenBounds());
+        PlaceOn(window, bounds ?? PrimaryScreenBounds());
     }
 
     /// <summary>Holt ein Fenster zuverlässig in den Vordergrund (Windows blockiert das sonst oft).</summary>

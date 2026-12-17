@@ -147,8 +147,10 @@ public partial class LauncherWindow : Window
 
         SourceInitialized += (_, _) =>
         {
-            Native.PrepareShellPopup(this);
-            _lastBounds = Native.PrimaryScreenBounds();
+            // Auch ein transparentes monitorfüllendes HWND gilt für Explorer
+            // als Vollbild und verdrängt die Taskleiste über normalen Apps.
+            _lastBounds = Native.PrimaryWorkingArea();
+            Native.PrepareShellPopup(this, _lastBounds);
             ApplyWindowBackdrop(Config.Current.Launcher);
         };
         Deactivated += (_, _) => CheckLostFocus();
@@ -204,7 +206,7 @@ public partial class LauncherWindow : Window
             if (helper.Handle == IntPtr.Zero)
                 helper.EnsureHandle();
             _lastWorkArea = SystemParameters.WorkArea;
-            var size = new Size(SystemParameters.PrimaryScreenWidth, SystemParameters.PrimaryScreenHeight);
+            var size = _lastWorkArea.Size;
             Root.Measure(size);
             Root.Arrange(new Rect(size));
         }
@@ -225,7 +227,7 @@ public partial class LauncherWindow : Window
             int seq = ++_openSeq;
             _foregroundAtOpen = Native.GetForegroundWindow();
             var fullscreen = DesktopLayer.ForegroundIsFullscreen() ? _foregroundAtOpen : IntPtr.Zero;
-            var scr = Native.PrimaryScreenBounds();
+            var bounds = Native.PrimaryWorkingArea();
             var cfg = Config.Current.Launcher;
             var anim = (cfg.AnimationStyle ?? "zoom").ToLowerInvariant();
             ClearOpenAnimations();
@@ -268,23 +270,17 @@ public partial class LauncherWindow : Window
             bool firstShow = hwnd == IntPtr.Zero;
             if (firstShow)
             {
-                double dpiX = 1.0, dpiY = 1.0;
-                if (SystemParameters.PrimaryScreenWidth > 0 && scr.Width > 0)
-                {
-                    dpiX = scr.Width / SystemParameters.PrimaryScreenWidth;
-                    dpiY = scr.Height / SystemParameters.PrimaryScreenHeight;
-                }
-                Left = scr.X / Math.Max(0.5, dpiX);
-                Top = scr.Y / Math.Max(0.5, dpiY);
-                Width = scr.Width / Math.Max(0.5, dpiX);
-                Height = scr.Height / Math.Max(0.5, dpiY);
+                Left = curWa.Left;
+                Top = curWa.Top;
+                Width = curWa.Width;
+                Height = curWa.Height;
             }
             else
             {
-                if (_lastBounds != scr)
+                if (_lastBounds != bounds)
                 {
-                    _lastBounds = scr;
-                    Native.PlaceOn(this, scr);
+                    _lastBounds = bounds;
+                    Native.PlaceOn(this, bounds);
                 }
                 ApplyWindowBackdrop(cfg);
             }
@@ -680,8 +676,8 @@ public partial class LauncherWindow : Window
 
     (double X, double Y) ClampMenuOffset(double ox, double oy)
     {
-        double rootW = ActualWidth > 100 ? ActualWidth : SystemParameters.PrimaryScreenWidth;
-        double rootH = ActualHeight > 100 ? ActualHeight : SystemParameters.PrimaryScreenHeight;
+        double rootW = ActualWidth > 100 ? ActualWidth : SystemParameters.WorkArea.Width;
+        double rootH = ActualHeight > 100 ? ActualHeight : SystemParameters.WorkArea.Height;
         double cardW = MenuCard.ActualWidth > 50 ? MenuCard.ActualWidth : (double.IsNaN(MenuCard.Width) ? rootW : MenuCard.Width);
         double cardH = MenuCard.ActualHeight > 50 ? MenuCard.ActualHeight : (double.IsNaN(MenuCard.Height) ? rootH : MenuCard.Height);
         var m = MenuCard.Margin;
@@ -764,10 +760,6 @@ public partial class LauncherWindow : Window
     void ApplyCustomization(LauncherSettings cfg)
     {
         var wa = SystemParameters.WorkArea;
-        double leftInset = Math.Max(0, wa.Left);
-        double topInset = Math.Max(0, wa.Top);
-        double rightInset = Math.Max(0, SystemParameters.PrimaryScreenWidth - wa.Right);
-        double bottomInset = Math.Max(0, SystemParameters.PrimaryScreenHeight - wa.Bottom);
 
         var mode = (cfg.LayoutMode ?? "fullscreen").ToLowerInvariant();
         bool isFull = mode == "fullscreen";
@@ -805,7 +797,7 @@ public partial class LauncherWindow : Window
             MenuCard.VerticalAlignment = VerticalAlignment.Bottom;
             MenuCard.Width = winW;
             MenuCard.Height = winH;
-            MenuCard.Margin = new Thickness(leftInset + 12, topInset + 12, rightInset + 12, bottomInset + 12);
+            MenuCard.Margin = new Thickness(12);
             Body.MaxWidth = double.PositiveInfinity;
             Body.Margin = new Thickness(16, 14, 16, 12);
         }
@@ -815,7 +807,7 @@ public partial class LauncherWindow : Window
             MenuCard.VerticalAlignment = VerticalAlignment.Stretch;
             MenuCard.Width = ClampSize(cfg.Width, 340, 760, wa.Width - 24);
             MenuCard.Height = double.NaN;
-            MenuCard.Margin = new Thickness(leftInset + 12, topInset + 12, 0, bottomInset + 12);
+            MenuCard.Margin = new Thickness(12, 12, 0, 12);
             Body.MaxWidth = double.PositiveInfinity;
             Body.Margin = new Thickness(20, 20, 20, 18);
         }
@@ -825,7 +817,7 @@ public partial class LauncherWindow : Window
             MenuCard.VerticalAlignment = VerticalAlignment.Center;
             MenuCard.Width = ClampSize(cfg.Width, 480, 980, wa.Width - 40);
             MenuCard.Height = ClampSize(cfg.Height, 360, 740, wa.Height - 40);
-            MenuCard.Margin = new Thickness(leftInset, topInset, rightInset, bottomInset);
+            MenuCard.Margin = new Thickness(0);
             Body.MaxWidth = double.PositiveInfinity;
             Body.Margin = new Thickness(24, 20, 24, 18);
         }
@@ -835,7 +827,7 @@ public partial class LauncherWindow : Window
             MenuCard.VerticalAlignment = VerticalAlignment.Bottom;
             MenuCard.Width = ClampSize(cfg.Width, 520, 1400, wa.Width - 28);
             MenuCard.Height = ClampSize(cfg.Height, 440, 920, wa.Height - 28);
-            MenuCard.Margin = new Thickness(leftInset + (mode == "left" ? 14 : 0), topInset + 14, rightInset, bottomInset + 14);
+            MenuCard.Margin = new Thickness(mode == "left" ? 14 : 0, 14, 0, 14);
             Body.MaxWidth = double.PositiveInfinity;
             Body.Margin = new Thickness(24, 20, 24, 18);
         }
