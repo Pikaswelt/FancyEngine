@@ -8,6 +8,7 @@ import android.content.pm.*;
 import android.graphics.*;
 import android.graphics.drawable.*;
 import android.media.AudioManager;
+import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.*;
 import android.provider.*;
@@ -26,20 +27,25 @@ public final class HomeActivity extends Activity {
     private static final String[] PROFILES = {"Alltag", "Arbeit", "Gaming"};
     private static final int[] ACCENTS = {0xffffba74, 0xff9adcf9, 0xffc7b1ff};
     private static final int WHITE = Color.WHITE;
-    private static final int PHOTO = 20, BIND = 21, CONFIGURE = 22;
+    private static final int PHOTO = 20, BIND = 21, CONFIGURE = 22, VIDEO = 23;
     private final ExecutorService worker = Executors.newFixedThreadPool(2);
     private final Map<String, Entry> apps = new LinkedHashMap<>();
-    private final Map<String, Drawable> icons = new HashMap<>();
+    private AppIcons icons;
+    private AppAdapter adapter;
     private SharedPreferences prefs;
     private AppWidgetHost widgets;
     private AppWidgetManager manager;
     private FrameLayout root, content;
     private ImageView wallpaper;
+    private VideoBackdrop video;
+    private Bitmap still, preview;
+    private boolean videoReady;
     private View panel;
+    private LinearLayout appSheet;
     private GridView grid;
     private EditText search;
     private int profile, generation, pictureGeneration;
-    private boolean ready;
+    private boolean ready, rebuildOnClose;
     private Dock dock;
     private float downX, downY;
     private boolean swipe;
@@ -71,6 +77,15 @@ public final class HomeActivity extends Activity {
         manager = AppWidgetManager.getInstance(this);
         if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
         root = new FrameLayout(this);
+        video = new VideoBackdrop(this, () -> {
+            videoReady = false;
+            displayPicture();
+            note("Video nicht abspielbar. Bitte ein anderes Video wählen.");
+        }, () -> {
+            videoReady = true;
+            displayPicture();
+        });
+        root.addView(video, MATCH_PARENT, MATCH_PARENT);
         wallpaper = new ImageView(this);
         wallpaper.setScaleType(ImageView.ScaleType.MATRIX);
         wallpaper.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> framePicture());
@@ -90,6 +105,8 @@ public final class HomeActivity extends Activity {
             });
         }
         setContentView(root);
+        icons = new AppIcons(this, dp(46));
+        watchApps();
         loadPicture();
         home();
         if (Build.VERSION.SDK_INT >= 33) {
@@ -187,12 +204,21 @@ public final class HomeActivity extends Activity {
             runOnUiThread(() -> {
                 if (isDestroyed() || request != generation) return;
                 apps.clear();
-                icons.clear();
                 for (Entry entry : result) apps.put(entry.id, entry);
                 ready = true;
                 readDock();
                 if (panel == null) home();
-                else if (grid != null) filter();
+                else rebuildOnClose = true;
+                if (grid != null) filter();
+                // Warm the first screen without holding up startup or a tap on Apps.
+                for (int i = 0; i < Math.min(result.size(), 28); i++) {
+                    Entry entry = result.get(i);
+                    icons.bind(entry.id, entry.info, null);
+                }
+                Looper.myQueue().addIdleHandler(() -> {
+                    if (!isDestroyed() && panel == null && appSheet == null) buildDrawer();
+                    return false;
+                });
             });
         });
     }
@@ -222,10 +248,6 @@ public final class HomeActivity extends Activity {
             saved = initial.save();
         }
         dock = new Dock(saved, apps.keySet());
-    }
-
-    private Drawable icon(Entry e) {
-        return icons.computeIfAbsent(e.id, k -> e.info.loadIcon(getPackageManager()));
     }
 
     private void launch(Entry e) {
@@ -334,7 +356,8 @@ public final class HomeActivity extends Activity {
                 equal(bar, plus);
             } else {
                 ImageView v = new ImageView(this);
-                v.setImageDrawable(icon(e));
+                v.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                icons.bind(e.id, e.info, v);
                 v.setContentDescription(e.label);
                 v.setPadding(dp(5), dp(5), dp(5), dp(5));
                 action(v, () -> launch(e));
@@ -352,39 +375,57 @@ public final class HomeActivity extends Activity {
     private void closePanel() {
         if (panel == null) return;
         getSystemService(InputMethodManager.class).hideSoftInputFromWindow(root.getWindowToken(), 0);
-        if (Build.VERSION.SDK_INT >= 31) wallpaper.setRenderEffect(null);
-        content.removeView(panel);
+        panel.animate().cancel();
+        if (panel == appSheet) {
+            appSheet.setVisibility(View.INVISIBLE);
+            search.clearFocus();
+            if (search.length() > 0) search.setText("");
+            grid.setSelection(0);
+        } else content.removeView(panel);
         content.setBackgroundColor(Color.TRANSPARENT);
         content.getChildAt(0).setVisibility(View.VISIBLE);
-        grid = null;
-        search = null;
         panel = null;
+        displayPicture();
+        if (rebuildOnClose) {
+            rebuildOnClose = false;
+            home();
+        }
     }
 
     private LinearLayout sheet(String title) {
-        closePanel();
         LinearLayout layout = box(true);
         layout.setGravity(Gravity.TOP);
         layout.setPadding(dp(16), dp(12), dp(16), dp(8));
-        if (Build.VERSION.SDK_INT >= 31) {
-            wallpaper.setRenderEffect(RenderEffect.createBlurEffect(dp(28), dp(28), Shader.TileMode.CLAMP));
-        }
-        content.setBackgroundColor(Build.VERSION.SDK_INT >= 31 ? 0xaa11121e : 0xe511121e);
         LinearLayout header = box(false);
         header.addView(label(title, 25, WHITE), new LinearLayout.LayoutParams(0, WRAP_CONTENT, 1));
         header.addView(tool("Schließen", R.drawable.close, this::closePanel));
         layout.addView(header, MATCH_PARENT, WRAP_CONTENT);
         space(layout, 12);
-        content.getChildAt(0).setVisibility(View.GONE);
-        panel = layout;
-        content.addView(layout, MATCH_PARENT, MATCH_PARENT);
-        layout.setTranslationY(dp(42));
-        layout.animate().translationY(0).setDuration(180).start();
         return layout;
     }
 
+    private void showSheet(LinearLayout layout) {
+        closePanel();
+        content.getChildAt(0).setVisibility(View.INVISIBLE);
+        content.setBackgroundColor(0xaa11121e);
+        panel = layout;
+        displayPicture();
+        if (layout.getParent() == null) content.addView(layout, MATCH_PARENT, MATCH_PARENT);
+        layout.setVisibility(View.VISIBLE);
+        layout.setTranslationY(dp(24));
+        layout.animate().translationY(0).setDuration(140).start();
+    }
+
     private void drawer() {
+        if (appSheet == null) buildDrawer();
+        showSheet(appSheet);
+    }
+
+    private void buildDrawer() {
         LinearLayout layout = sheet("Alle Apps");
+        appSheet = layout;
+        layout.setVisibility(View.INVISIBLE);
+        content.addView(layout, MATCH_PARENT, MATCH_PARENT);
         search = new EditText(this);
         search.setHint("Apps suchen");
         search.setSingleLine();
@@ -408,6 +449,8 @@ public final class HomeActivity extends Activity {
         TextView empty = label("Keine App gefunden", 16, WHITE);
         layout.addView(empty);
         grid.setEmptyView(empty);
+        adapter = new AppAdapter();
+        grid.setAdapter(adapter);
         filter();
         search.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
@@ -421,29 +464,35 @@ public final class HomeActivity extends Activity {
     }
 
     private void filter() {
-        List<Entry> filtered = new ArrayList<>();
+        String query = search.getText().toString();
+        adapter.filtered.clear();
         for (Entry e : apps.values()) {
-            if (Dock.matches(e.label, search.getText().toString())) filtered.add(e);
+            if (query.isEmpty() || Dock.matches(e.label, query)) adapter.filtered.add(e);
         }
-        grid.setAdapter(new BaseAdapter() {
-            public int getCount() { return filtered.size(); }
-            public Entry getItem(int i) { return filtered.get(i); }
-            public long getItemId(int i) { return i; }
-            public View getView(int i, View reuse, ViewGroup parent) {
-                TextView cell = reuse instanceof TextView ? (TextView) reuse : label("", 13, WHITE);
-                Entry entry = getItem(i);
-                Drawable image = icon(entry);
-                image.setBounds(0, 0, dp(46), dp(46));
-                cell.setCompoundDrawables(null, image, null, null);
+        adapter.notifyDataSetChanged();
+    }
+
+    private final class AppAdapter extends BaseAdapter {
+        final List<Entry> filtered = new ArrayList<>();
+        public int getCount() { return filtered.size(); }
+        public Entry getItem(int i) { return filtered.get(i); }
+        public long getItemId(int i) { return i; }
+
+        public View getView(int i, View reuse, ViewGroup parent) {
+            TextView cell = (TextView) reuse;
+            if (cell == null) {
+                cell = label("", 13, WHITE);
                 cell.setCompoundDrawablePadding(dp(6));
-                cell.setText(entry.label);
                 cell.setGravity(Gravity.CENTER);
                 cell.setPadding(dp(2), dp(11), dp(2), dp(8));
                 cell.setLines(2);
                 cell.setEllipsize(TextUtils.TruncateAt.END);
-                return cell;
             }
-        });
+            Entry entry = getItem(i);
+            icons.bind(entry.id, entry.info, cell);
+            cell.setText(entry.label);
+            return cell;
+        }
     }
 
     private void switchProfile(int choice) {
@@ -501,6 +550,7 @@ public final class HomeActivity extends Activity {
 
     private void controls() {
         LinearLayout layout = sheet("Kontrollzentrum");
+        showSheet(layout);
         ScrollView scroll = new ScrollView(this);
         LinearLayout body = box(true);
         body.setGravity(Gravity.START);
@@ -563,28 +613,135 @@ public final class HomeActivity extends Activity {
         });
         homeButton.setTextColor(accent());
         body.addView(homeButton, MATCH_PARENT, WRAP_CONTENT);
+        section(body, "FancyEngine");
+        Switch automatic = new Switch(this);
+        automatic.setText(R.string.automatic_updates);
+        automatic.setMinHeight(dp(48));
+        automatic.setChecked(prefs.getBoolean("automatic", true));
+        automatic.setOnCheckedChangeListener((v, enabled) -> {
+            prefs.edit().putBoolean("automatic", enabled).apply();
+            if (enabled) checkUpdates(false);
+        });
+        body.addView(automatic, MATCH_PARENT, WRAP_CONTENT);
+        body.addView(button("Jetzt nach Updates suchen", () -> checkUpdates(true)), MATCH_PARENT, WRAP_CONTENT);
         space(body, 12);
+    }
+
+    private static final long CHECK_INTERVAL = TimeUnit.HOURS.toMillis(12);
+    private final Handler timer = new Handler(Looper.getMainLooper());
+    private boolean checking, resumed, manualCheck, awaitingPermission;
+    private String pendingUpdate;
+    private long retryAfter;
+    private final Runnable periodic = new Runnable() {
+        public void run() {
+            checkUpdates(false);
+            timer.postDelayed(this, TimeUnit.MINUTES.toMillis(30));
+        }
+    };
+
+    private void checkUpdates(boolean manual) {
+        long elapsed = System.currentTimeMillis() - prefs.getLong("lastCheck", 0);
+        if (!manual && (!prefs.getBoolean("automatic", true) || SystemClock.elapsedRealtime() < retryAfter
+                || (elapsed >= 0 && elapsed < CHECK_INTERVAL))) return;
+        if (manual) {
+            manualCheck = true;
+            note("Suche nach Android-Updates …");
+        }
+        if (checking) return;
+        checking = true;
+        worker.execute(() -> {
+            try {
+                String version = Updates.check(getApplicationContext());
+                runOnUiThread(() -> {
+                    if (isDestroyed()) return;
+                    checking = false;
+                    boolean manualResult = manualCheck;
+                    manualCheck = false;
+                    prefs.edit().putLong("lastCheck", System.currentTimeMillis()).apply();
+                    if (version == null) {
+                        if (manualResult) note("FancyEngine ist aktuell");
+                    } else if (manualResult || prefs.getBoolean("automatic", true)) {
+                        pendingUpdate = version;
+                        offerUpdate();
+                    }
+                });
+            } catch (Exception failure) {
+                runOnUiThread(() -> {
+                    checking = false;
+                    retryAfter = SystemClock.elapsedRealtime() + TimeUnit.MINUTES.toMillis(30);
+                    if (manualCheck && !isDestroyed()) {
+                        note(failure instanceof SecurityException ? "Update-Prüfung fehlgeschlagen. Installation blockiert."
+                                : "GitHub-Update nicht verfügbar. Bitte später erneut versuchen.");
+                    }
+                    manualCheck = false;
+                });
+            }
+        });
+    }
+
+    private void offerUpdate() {
+        if (!resumed || pendingUpdate == null || isFinishing()) return;
+        String version = pendingUpdate;
+        pendingUpdate = null;
+        new AlertDialog.Builder(this).setTitle("FancyEngine " + version)
+                .setMessage("Das Android-Update ist geladen und geprüft. Jetzt installieren?")
+                .setNegativeButton("Später", null)
+                .setPositiveButton("Installieren", (d, i) -> {
+                    if (getPackageManager().canRequestPackageInstalls()) install();
+                    else {
+                        awaitingPermission = true;
+                        open(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                Uri.parse("package:" + getPackageName())));
+                    }
+                }).show();
+    }
+
+    private void install() {
+        if (!Updates.file(this).isFile()) {
+            checkUpdates(true);
+            return;
+        }
+        open(new Intent(Intent.ACTION_VIEW).setDataAndType(UpdateProvider.URI, UpdateProvider.MIME)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        resumed = true;
+        timer.postDelayed(periodic, 5000);
+        if (awaitingPermission) {
+            awaitingPermission = false;
+            if (getPackageManager().canRequestPackageInstalls()) install();
+            else note("Installation nicht erlaubt");
+        } else offerUpdate();
+    }
+
+    @Override protected void onPause() {
+        resumed = false;
+        timer.removeCallbacks(periodic);
+        super.onPause();
     }
 
     private void choosePicture() {
         new AlertDialog.Builder(this).setTitle("Hintergrund · " + PROFILES[profile])
-                .setItems(new String[]{"Alpenlicht", "Eigenes Bild …"}, (d, which) -> {
+                .setItems(new String[]{"Alpenlicht", "Eigenes Bild …", "Video ohne Ton …"}, (d, which) -> {
                     if (which == 0) {
-                        setImage(null);
+                        setImage(null, false);
                         loadPicture();
                         closePanel();
                     } else {
                         try {
                             startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
-                                    .addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"), PHOTO);
-                        } catch (ActivityNotFoundException e) { note("Keine Bildauswahl verfügbar"); }
+                                    .addCategory(Intent.CATEGORY_OPENABLE)
+                                    .setType(which == 2 ? "video/*" : "image/*"), which == 2 ? VIDEO : PHOTO);
+                        } catch (ActivityNotFoundException e) { note("Keine Dateiauswahl verfügbar"); }
                     }
                 }).show();
     }
 
-    private void setImage(String path) {
+    private void setImage(String path, boolean movie) {
         String previous = prefs.getString(key("image"), null);
-        prefs.edit().putString(key("image"), path).apply();
+        prefs.edit().putString(key("image"), path).putBoolean(key("video"), movie).apply();
         if (previous == null) return;
         for (int i = 0; i < PROFILES.length; i++) {
             if (previous.equals(prefs.getString("image" + i, null))) return;
@@ -611,12 +768,50 @@ public final class HomeActivity extends Activity {
         wallpaper.setImageMatrix(matrix);
     }
 
+    private void displayPicture() {
+        boolean homeVisible = panel == null;
+        video.visible(homeVisible);
+        wallpaper.setVisibility(homeVisible && videoReady ? View.INVISIBLE : View.VISIBLE);
+        wallpaper.setImageBitmap(homeVisible ? still : preview);
+        framePicture();
+    }
+
+    // Downsample in stages to average the wallpaper once instead of blurring every animation frame.
+    private static Bitmap previewOf(Bitmap image) {
+        Bitmap small = image;
+        while (Math.max(small.getWidth(), small.getHeight()) > 64) {
+            small = Bitmap.createScaledBitmap(small, Math.max(1, small.getWidth() / 2),
+                    Math.max(1, small.getHeight() / 2), true);
+        }
+        return small;
+    }
+
+    private Bitmap poster(Uri uri) {
+        MediaMetadataRetriever reader = new MediaMetadataRetriever();
+        try {
+            reader.setDataSource(this, uri);
+            if (Build.VERSION.SDK_INT >= 27) {
+                return reader.getScaledFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 720, 1280);
+            }
+            return reader.getFrameAtTime(0);
+        } catch (RuntimeException invalid) {
+            return null;
+        } finally {
+            try { reader.release(); } catch (IOException ignored) { }
+        }
+    }
+
     private void loadPicture() {
         int request = ++pictureGeneration;
         String path = prefs.getString(key("image"), null);
+        Uri movie = path != null && prefs.getBoolean(key("video"), false) ? Uri.parse(path) : null;
+        videoReady = false;
+        video.setVisibility(movie == null ? View.GONE : View.VISIBLE);
+        video.source(movie);
+        displayPicture();
         worker.execute(() -> {
-            Bitmap photo = null;
-            if (path != null) {
+            Bitmap photo = movie == null ? null : poster(movie);
+            if (path != null && movie == null) {
                 Uri uri = Uri.parse(path);
                 BitmapFactory.Options opts = new BitmapFactory.Options();
                 opts.inSampleSize = 1;
@@ -634,12 +829,14 @@ public final class HomeActivity extends Activity {
             }
             boolean fallback = photo == null;
             Bitmap image = fallback ? BitmapFactory.decodeResource(getResources(), R.drawable.alpenlicht) : photo;
+            Bitmap backdrop = previewOf(image);
             runOnUiThread(() -> {
                 if (isDestroyed() || request != pictureGeneration) return;
-                if (fallback && path != null) note("Bild nicht verfügbar. Alpenlicht wird angezeigt.");
+                if (fallback && path != null && movie == null) note("Bild nicht verfügbar. Alpenlicht wird angezeigt.");
                 alpine = fallback;
-                wallpaper.setImageBitmap(image);
-                framePicture();
+                still = image;
+                preview = backdrop;
+                displayPicture();
             });
         });
     }
@@ -716,11 +913,11 @@ public final class HomeActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request == PHOTO && result == RESULT_OK && data != null && data.getData() != null) {
+        if ((request == PHOTO || request == VIDEO) && result == RESULT_OK && data != null && data.getData() != null) {
             Uri uri = data.getData();
             try {
                 getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                setImage(uri.toString());
+                setImage(uri.toString(), request == VIDEO);
                 loadPicture();
                 closePanel();
             } catch (SecurityException e) { note("Zugriff auf dieses Bild nicht möglich"); }
@@ -762,12 +959,19 @@ public final class HomeActivity extends Activity {
     }
 
     private final BroadcastReceiver changes = new BroadcastReceiver() {
-        @Override public void onReceive(Context context, Intent intent) { refresh(); }
+        @Override public void onReceive(Context context, Intent intent) {
+            if (intent.getData() != null) icons.invalidate(intent.getData().getSchemeSpecificPart());
+            refresh();
+        }
     };
 
     @Override protected void onStart() {
         super.onStart();
         widgets.startListening();
+        video.started(true);
+    }
+
+    private void watchApps() {
         IntentFilter filter = new IntentFilter(Intent.ACTION_PACKAGE_ADDED);
         filter.addAction(Intent.ACTION_PACKAGE_REMOVED);
         filter.addAction(Intent.ACTION_PACKAGE_CHANGED);
@@ -778,12 +982,17 @@ public final class HomeActivity extends Activity {
     }
 
     @Override protected void onStop() {
-        unregisterReceiver(changes);
+        videoReady = false;
+        video.started(false);
+        displayPicture();
         widgets.stopListening();
         super.onStop();
     }
 
     @Override protected void onDestroy() {
+        unregisterReceiver(changes);
+        video.close();
+        icons.close();
         worker.shutdownNow();
         super.onDestroy();
     }
