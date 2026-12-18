@@ -1,0 +1,14 @@
+<resources>
+    <style name="Theme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:alertDialogTheme">@style/EngineDialog</item>
+        <item name="android:windowBackground">#11131D</item>
+        <item name="android:colorAccent">#FFCC90</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+    <style name="EngineDialog" parent="android:style/Theme.Material.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/dialog_background</item>
+        <item name="android:colorAccent">#FFBA74</item>
+    </style>
+</resources>

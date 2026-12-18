@@ -1,0 +1,6 @@
+pluginManagement {
+    repositories { google(); mavenCentral(); gradlePluginPortal() }
+}
+rootProject.name = 'FancyEngineAndroid'
+include ':app'
+dependencyResolutionManagement { repositories { google(); mavenCentral() } }

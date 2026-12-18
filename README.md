@@ -2,6 +2,8 @@
 
 Ein persönlicher Desktop für Windows. Wechsle zwischen Spielen und Arbeit, ordne deine Fenster an und sieh nach, wie viel Zeit du in deinen Apps verbringst.
 
+Für Smartphones und Tablets gibt es [FancyEngine für Android](Android/README.md) als eigenen Launcher ab Android 8.
+
 ![Alpenlicht mit Uhr, Datum und einem Dock vor einer Alpenstraße bei Sonnenuntergang](docs/images/alpenlicht.jpg)
 
 *Designvorschau von Alpenlicht. Die Apps im Dock hängen von deinen angehefteten Programmen ab.*
