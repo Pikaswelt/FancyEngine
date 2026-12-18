@@ -116,17 +116,17 @@ public final class HomeActivity extends Activity {
     }
 
     private String key(String name) { return name + profile; }
-    private int accent() { return ACCENTS[profile]; }
-    private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
-    private void note(String text) { Toast.makeText(this, text, Toast.LENGTH_SHORT).show(); }
-    private LinearLayout box(boolean vertical) {
+    int accent() { return ACCENTS[profile]; }
+    int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
+    void note(String text) { Toast.makeText(this, text, Toast.LENGTH_SHORT).show(); }
+    LinearLayout box(boolean vertical) {
         LinearLayout l = new LinearLayout(this);
         l.setOrientation(vertical ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         l.setGravity(Gravity.CENTER);
         return l;
     }
 
-    private GradientDrawable shape(int color, int radius) {
+    GradientDrawable shape(int color, int radius) {
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(color);
         bg.setCornerRadius(dp(radius));
@@ -134,7 +134,7 @@ public final class HomeActivity extends Activity {
         return bg;
     }
 
-    private TextView label(String name, int size, int color) {
+    TextView label(String name, int size, int color) {
         TextView t = new TextView(this);
         t.setText(name);
         t.setTextSize(size);
@@ -143,14 +143,14 @@ public final class HomeActivity extends Activity {
         return t;
     }
 
-    private void action(View v, Runnable click) {
+    void action(View v, Runnable click) {
         v.setFocusable(true);
         v.setOnClickListener(ignored -> click.run());
         v.setForeground(new RippleDrawable(android.content.res.ColorStateList.valueOf(0x33ffffff),
                 null, shape(WHITE, 18)));
     }
 
-    private ImageView tool(String description, int symbol, Runnable tap) {
+    ImageView tool(String description, int symbol, Runnable tap) {
         ImageView v = new ImageView(this);
         v.setContentDescription(description);
         v.setTooltipText(description);
@@ -182,7 +182,7 @@ public final class HomeActivity extends Activity {
         parent.addView(new Space(this), 1, dp(height));
     }
 
-    private void open(Intent intent) {
+    void open(Intent intent) {
         try {
             startActivity(intent);
         } catch (ActivityNotFoundException | SecurityException e) {
@@ -265,8 +265,12 @@ public final class HomeActivity extends Activity {
         getSystemService(InputMethodManager.class).hideSoftInputFromWindow(root.getWindowToken(), 0);
         boolean pinned = dock.contains(e.id);
         String pin = pinned ? "Aus Dock entfernen" : dock.full() ? "Im Dock ersetzen …" : "Ins Dock legen";
-        new AlertDialog.Builder(this).setTitle(e.label).setItems(new String[]{pin, "App-Info"}, (d, i) -> {
-            if (i == 1) {
+        String id = HomeItems.APP + e.id;
+        String placement = items().contains(id) ? "Vom Startbildschirm entfernen" : "Auf Startbildschirm";
+        new AlertDialog.Builder(this).setTitle(e.label).setItems(new String[]{placement, pin, "Anordnen", "App-Info"}, (d, i) -> {
+            if (i == 0) toggleItem(id);
+            else if (i == 2) arrange();
+            else if (i == 3) {
                 open(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                         Uri.fromParts("package", e.info.activityInfo.packageName, null)));
             } else if (!pinned && dock.full()) {
@@ -295,17 +299,10 @@ public final class HomeActivity extends Activity {
         return t;
     }
 
-    private void home() {
-        content.removeAllViews();
-        LinearLayout base = box(true);
-        base.setPadding(dp(14), dp(10), dp(14), dp(14));
-        content.addView(base, MATCH_PARENT, MATCH_PARENT);
-        ScrollView scroll = new ScrollView(this);
+    private View clockWidget() {
         LinearLayout area = box(true);
         area.setGravity(Gravity.START);
-        area.setPadding(dp(12), dp(10), dp(12), dp(12));
-        scroll.addView(area);
-        base.addView(scroll, new LinearLayout.LayoutParams(MATCH_PARENT, 0, 1));
+        area.setPadding(dp(12), 0, dp(12), 0);
         boolean compact = getResources().getConfiguration().screenHeightDp < 520;
         space(area, compact ? 0 : 42);
         TextClock day = clock("EEEE", 11);
@@ -328,7 +325,23 @@ public final class HomeActivity extends Activity {
                 CalendarContract.CONTENT_URI.buildUpon().appendPath("time")
                         .appendPath(Long.toString(System.currentTimeMillis())).build())));
         area.addView(date, WRAP_CONTENT, dp(48));
-        addWidget(area);
+        return area;
+    }
+
+    private void home() {
+        content.removeAllViews();
+        LinearLayout base = box(true);
+        base.setPadding(dp(14), dp(10), dp(14), dp(14));
+        content.addView(base, MATCH_PARENT, MATCH_PARENT);
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout area = box(true);
+        area.setGravity(Gravity.START);
+        area.setPadding(0, dp(10), 0, dp(12));
+        scroll.addView(area);
+        base.addView(scroll, new LinearLayout.LayoutParams(MATCH_PARENT, 0, 1));
+        desktop = scroll;
+        scroll.setFillViewport(true);
+        populate(area);
         LinearLayout bar = box(false);
         GradientDrawable glass = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{0xe52c2c3b, 0xef121420});
@@ -548,31 +561,7 @@ public final class HomeActivity extends Activity {
         body.addView(row, MATCH_PARENT, WRAP_CONTENT);
     }
 
-    private void controls() {
-        LinearLayout layout = sheet("Kontrollzentrum");
-        showSheet(layout);
-        ScrollView scroll = new ScrollView(this);
-        LinearLayout body = box(true);
-        body.setGravity(Gravity.START);
-        scroll.addView(body);
-        layout.addView(scroll);
-        profileTabs(body);
-        section(body, "Startbildschirm");
-        body.addView(shortcut("Hintergrund", R.drawable.picture, this::choosePicture), MATCH_PARENT, WRAP_CONTENT);
-        space(body, 6);
-        int widget = prefs.getInt(key("widget"), -1);
-        LinearLayout widgetRow = box(false);
-        TextView choose = shortcut(widget == -1 ? "Widget hinzufügen" : "Widget wechseln",
-                R.drawable.widget, this::pickWidget);
-        widgetRow.addView(choose, new LinearLayout.LayoutParams(0, WRAP_CONTENT, 1));
-        if (widget != -1) widgetRow.addView(tool("Widget entfernen", R.drawable.close, () -> {
-            widgets.deleteAppWidgetId(widget);
-            prefs.edit().remove(key("widget")).apply();
-            closePanel();
-            home();
-        }));
-        body.addView(widgetRow, MATCH_PARENT, WRAP_CONTENT);
-        section(body, "Medienlautstärke");
+    SeekBar volumeSlider() {
         AudioManager audio = getSystemService(AudioManager.class);
         SeekBar volume = new SeekBar(this);
         android.content.res.ColorStateList tint = android.content.res.ColorStateList.valueOf(accent());
@@ -591,6 +580,24 @@ public final class HomeActivity extends Activity {
             public void onStartTrackingTouch(SeekBar s) {}
             public void onStopTrackingTouch(SeekBar s) {}
         });
+        return volume;
+    }
+
+    private void controls() {
+        LinearLayout layout = sheet("Kontrollzentrum");
+        showSheet(layout);
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout body = box(true);
+        body.setGravity(Gravity.START);
+        scroll.addView(body);
+        layout.addView(scroll);
+        profileTabs(body);
+        section(body, "Startbildschirm");
+        body.addView(shortcut("Hintergrund", R.drawable.picture, this::choosePicture), MATCH_PARENT, WRAP_CONTENT);
+        space(body, 6);
+        pair(body, "Widgets", this::widgetMenu, "Anordnen", this::arrange);
+        section(body, "Medienlautstärke");
+        SeekBar volume = volumeSlider();
         body.addView(volume, MATCH_PARENT, dp(48));
         int battery = getSystemService(BatteryManager.class).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
         section(body, "Android" + (battery >= 0 && battery <= 100 ? " · Akku " + battery + " %" : ""));
@@ -601,16 +608,8 @@ public final class HomeActivity extends Activity {
         pair(body, "Anzeige", () -> open(new Intent(Settings.ACTION_DISPLAY_SETTINGS)),
                 "Einstellungen", () -> open(new Intent(Settings.ACTION_SETTINGS)));
         space(body, 12);
-        TextView homeButton = shortcut("Standard-Startbildschirm wählen", R.drawable.home, () -> {
-            if (Build.VERSION.SDK_INT >= 29) {
-                RoleManager roles = getSystemService(RoleManager.class);
-                if (roles.isRoleAvailable(RoleManager.ROLE_HOME) && !roles.isRoleHeld(RoleManager.ROLE_HOME)) {
-                    open(roles.createRequestRoleIntent(RoleManager.ROLE_HOME));
-                    return;
-                }
-            }
-            open(new Intent(Settings.ACTION_HOME_SETTINGS));
-        });
+        homeButton = shortcut("", R.drawable.home, this::chooseHome);
+        updateHomeButton();
         homeButton.setTextColor(accent());
         body.addView(homeButton, MATCH_PARENT, WRAP_CONTENT);
         section(body, "FancyEngine");
@@ -708,6 +707,11 @@ public final class HomeActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        updateHomeButton();
+        if (choosingHome) {
+            choosingHome = false;
+            note(isDefaultHome() ? "FancyEngine ist als Standard aktiv" : "Standard-Launcher nicht geändert");
+        }
         timer.postDelayed(periodic, 5000);
         if (awaitingPermission) {
             awaitingPermission = false;
@@ -841,6 +845,297 @@ public final class HomeActivity extends Activity {
         });
     }
 
+    private ScrollView desktop;
+    private boolean hasSystemWidget;
+    private TextView homeButton;
+    private boolean choosingHome;
+
+    private boolean isDefaultHome() {
+        if (Build.VERSION.SDK_INT >= 29) {
+            RoleManager roles = getSystemService(RoleManager.class);
+            if (roles != null && roles.isRoleAvailable(RoleManager.ROLE_HOME)) {
+                return roles.isRoleHeld(RoleManager.ROLE_HOME);
+            }
+        }
+        ResolveInfo result = getPackageManager().resolveActivity(
+                new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY);
+        return result != null && getPackageName().equals(result.activityInfo.packageName);
+    }
+
+    private void updateHomeButton() {
+        if (homeButton != null) homeButton.setText(isDefaultHome()
+                ? "Als Standard aktiv · Ändern" : "Als Standard-Launcher festlegen");
+    }
+
+    private void chooseHome() {
+        for (String action : new String[]{Settings.ACTION_HOME_SETTINGS, Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS}) {
+            try {
+                startActivity(new Intent(action));
+                choosingHome = true;
+                return;
+            } catch (ActivityNotFoundException | SecurityException ignored) { }
+        }
+        if (Build.VERSION.SDK_INT >= 29 && !isDefaultHome()) {
+            RoleManager roles = getSystemService(RoleManager.class);
+            if (roles != null && roles.isRoleAvailable(RoleManager.ROLE_HOME)) {
+                choosingHome = true;
+                open(roles.createRequestRoleIntent(RoleManager.ROLE_HOME));
+                return;
+            }
+        }
+        new AlertDialog.Builder(this).setTitle("Standard-Launcher")
+                .setMessage("Öffne in den Android-Einstellungen Apps, Standard-Apps und dann Start-App. Wähle dort FancyEngine.")
+                .setPositiveButton("Einstellungen", (d,i) -> open(new Intent(Settings.ACTION_SETTINGS)))
+                .setNegativeButton("Abbrechen", null).show();
+    }
+
+    private HomeItems items() {
+        return new HomeItems(prefs.getString(key("items"), null), prefs.getInt(key("widget"), -1));
+    }
+
+    private void saveItems(HomeItems board) {
+        rebuildOnClose = panel != null;
+        prefs.edit().remove(key("widget")).putString(key("items"), board.save()).apply();
+    }
+
+    private void toggleItem(String id) {
+        HomeItems board = items();
+        boolean adding = !board.contains(id);
+        if (adding) board.add(id);
+        else {
+            if (id.startsWith(HomeItems.WIDGET)) widgets.deleteAppWidgetId(widgetId(id));
+            board.remove(id);
+        }
+        saveItems(board);
+        if (panel != null) closePanel();
+        else home();
+        if (adding) scrollToNewItem();
+    }
+
+    private void scrollToNewItem() {
+        ScrollView target = desktop;
+        target.post(() -> target.fullScroll(View.FOCUS_DOWN));
+    }
+
+    private int widgetId(String id) {
+        return Integer.parseInt(id.substring(HomeItems.WIDGET.length()));
+    }
+
+    private String itemName(String id) {
+        switch (id) {
+            case HomeItems.CLOCK: return "Uhr und Datum";
+            case HomeItems.SOUND: return "Soundbar";
+            case HomeItems.MONTH: return "Kalender";
+            case HomeItems.COUNTDOWN: return "Countdown";
+            case HomeItems.POWER: return "Akku";
+        }
+        if (id.startsWith(HomeItems.WIDGET)) {
+            AppWidgetProviderInfo provider = manager.getAppWidgetInfo(widgetId(id));
+            return provider != null ? provider.loadLabel(getPackageManager()) : "Fehlendes Widget";
+        }
+        Entry entry = apps.get(id.substring(HomeItems.APP.length()));
+        return entry == null ? "Fehlende App" : entry.label;
+    }
+
+    private void countdown() {
+        java.time.LocalDate current = java.time.LocalDate.ofEpochDay(prefs.getLong(key("target"),
+                java.time.LocalDate.now().plusDays(7).toEpochDay()));
+        EditText event = new EditText(this);
+        event.setSingleLine();
+        event.setHint("Name des Ereignisses");
+        event.setText(prefs.getString(key("event"), ""));
+        event.setFilters(new InputFilter[]{new InputFilter.LengthFilter(48)});
+        new AlertDialog.Builder(this).setTitle("Countdown").setView(event)
+                .setNegativeButton("Abbrechen", null)
+                .setPositiveButton("Datum wählen", (d,i) -> new DatePickerDialog(this, (v, y, m, day) -> {
+                    String title = event.getText().toString().trim();
+                    prefs.edit().putLong(key("target"), java.time.LocalDate.of(y,m+1,day).toEpochDay())
+                            .putString(key("event"), title.isEmpty() ? "Countdown" : title).apply();
+                    HomeItems board = items();
+                    board.add(HomeItems.COUNTDOWN);
+                    saveItems(board);
+                    if (panel != null) closePanel();
+                    else home();
+                    scrollToNewItem();
+                }, current.getYear(), current.getMonthValue()-1, current.getDayOfMonth()).show()).show();
+    }
+
+    private void widgetMenu() {
+        LinearLayout layout = sheet("Widgets");
+        showSheet(layout);
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout body = box(true);
+        body.setGravity(Gravity.START);
+        scroll.addView(body);
+        layout.addView(scroll);
+        section(body, "FancyEngine");
+        String[] ids = {HomeItems.SOUND, HomeItems.CLOCK, HomeItems.MONTH, HomeItems.COUNTDOWN, HomeItems.POWER};
+        int[] symbols = {R.drawable.audio, R.drawable.clock, R.drawable.calendar, R.drawable.timer, R.drawable.battery};
+        HomeItems board = items();
+        for (int i = 0; i < ids.length; i++) {
+            String id = ids[i];
+            boolean present = board.contains(id);
+            LinearLayout row = box(false);
+            row.setBackground(shape(0x24ffffff, 16));
+            ImageView symbol = new ImageView(this);
+            symbol.setScaleType(ImageView.ScaleType.CENTER);
+            symbol.setImageResource(symbols[i]);
+            symbol.setColorFilter(accent());
+            row.addView(symbol, dp(48), dp(58));
+            row.addView(label(itemName(id), 16, WHITE), new LinearLayout.LayoutParams(0, WRAP_CONTENT, 1));
+            Runnable toggle = () -> {
+                if (id.equals(HomeItems.COUNTDOWN) && !present) countdown();
+                else toggleItem(id);
+            };
+            row.addView(tool(itemName(id) + (present ? " entfernen" : " hinzufügen"),
+                    present ? R.drawable.close : R.drawable.plus, toggle));
+            action(row, toggle);
+            body.addView(row, MATCH_PARENT, WRAP_CONTENT);
+            space(body, 8);
+        }
+        section(body, "Weitere Elemente");
+        body.addView(shortcut("Android-Widget hinzufügen", R.drawable.widget, this::pickWidget), MATCH_PARENT, WRAP_CONTENT);
+        space(body, 8);
+        body.addView(shortcut("App hinzufügen", R.drawable.apps, () -> {
+            drawer();
+            note("App gedrückt halten und „Auf Startbildschirm“ wählen");
+        }), MATCH_PARENT, WRAP_CONTENT);
+        space(body, 8);
+        body.addView(shortcut("Anordnen", R.drawable.arrange, this::arrange), MATCH_PARENT, WRAP_CONTENT);
+    }
+
+    private void arrange() {
+        LinearLayout layout = sheet("Anordnen");
+        showSheet(layout);
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout rows = box(true);
+        scroll.addView(rows);
+        layout.addView(scroll);
+        renderRows(rows);
+    }
+
+    private void renderRows(LinearLayout rows) {
+        rows.removeAllViews();
+        HomeItems board = items();
+        rows.addView(label("Halte eine Zeile zum Ziehen gedrückt oder nutze die Pfeile.", 14, 0xffe6e5ec));
+        space(rows, 12);
+        for (int i = 0; i < board.all().size(); i++) {
+            int index = i;
+            String id = board.all().get(i);
+            LinearLayout row = box(false);
+            row.setPadding(dp(10), 0, 0, 0);
+            row.setBackground(shape(0x20ffffff, 15));
+            TextView title = label(itemName(id), 15, WHITE);
+            title.setMaxLines(2);
+            title.setEllipsize(TextUtils.TruncateAt.END);
+            row.addView(title, new LinearLayout.LayoutParams(0, WRAP_CONTENT, 1));
+            for (int offset : new int[]{-1, 1}) {
+                int target = index + offset;
+                ImageView arrow = tool(offset < 0 ? "Nach oben" : "Nach unten",
+                        offset < 0 ? R.drawable.earlier : R.drawable.later, () -> {
+                            board.move(id, target);
+                            saveItems(board);
+                            renderRows(rows);
+                            View moved = rows.getChildAt(target * 2 + 2);
+                            moved.post(() -> moved.requestRectangleOnScreen(
+                                    new Rect(0, 0, moved.getWidth(), moved.getHeight())));
+                        });
+                if (target < 0 || target >= board.all().size()) {
+                    arrow.setAlpha(.2f);
+                    arrow.setEnabled(false);
+                }
+                row.addView(arrow);
+            }
+            row.addView(tool("Entfernen", R.drawable.close, () -> {
+                if (id.startsWith(HomeItems.WIDGET)) widgets.deleteAppWidgetId(widgetId(id));
+                board.remove(id);
+                saveItems(board);
+                renderRows(rows);
+            }));
+            row.setOnLongClickListener(v -> v.startDragAndDrop(ClipData.newPlainText("", ""),
+                    new View.DragShadowBuilder(v), id, 0));
+            row.setOnDragListener((v, event) -> {
+                if (!(event.getLocalState() instanceof String)) return false;
+                switch (event.getAction()) {
+                    case DragEvent.ACTION_DRAG_ENTERED: v.setBackground(shape(0x60ffffff, 15)); break;
+                    case DragEvent.ACTION_DRAG_EXITED:
+                    case DragEvent.ACTION_DRAG_ENDED: v.setBackground(shape(0x20ffffff, 15)); break;
+                    case DragEvent.ACTION_DROP:
+                        board.move((String) event.getLocalState(), index);
+                        saveItems(board);
+                        rows.post(() -> renderRows(rows));
+                        break;
+                }
+                return true;
+            });
+            rows.addView(row, MATCH_PARENT, dp(58));
+            space(rows, 8);
+        }
+        rows.addView(shortcut("Hinzufügen", R.drawable.plus, this::widgetMenu), MATCH_PARENT, WRAP_CONTENT);
+    }
+
+    private void populate(LinearLayout area) {
+        FancyWidgets fancy = new FancyWidgets(this);
+        hasSystemWidget = false;
+        int columns = Math.max(3, Math.min(8, (getResources().getConfiguration().screenWidthDp - 24) / 78));
+        LinearLayout appsRow = null;
+        for (String id : items().all()) {
+            if (id.startsWith(HomeItems.APP)) {
+                Entry entry = apps.get(id.substring(HomeItems.APP.length()));
+                if (entry == null) continue;
+                if (appsRow == null || appsRow.getChildCount() == columns) {
+                    appsRow = box(false);
+                    appsRow.setGravity(Gravity.START);
+                    appsRow.setWeightSum(columns);
+                    area.addView(appsRow, MATCH_PARENT, WRAP_CONTENT);
+                    space(area, 10);
+                }
+                TextView cell = label(entry.label, 13, WHITE);
+                cell.setGravity(Gravity.CENTER);
+                cell.setSingleLine();
+                cell.setEllipsize(TextUtils.TruncateAt.END);
+                cell.setShadowLayer(dp(4), 0, dp(1), Color.BLACK);
+                cell.setCompoundDrawablePadding(dp(5));
+                cell.setPadding(dp(2), dp(6), dp(2), dp(6));
+                icons.bind(entry.id, entry.info, cell);
+                action(cell, () -> launch(entry));
+                cell.setOnLongClickListener(v -> { options(entry); return true; });
+                appsRow.addView(cell, new LinearLayout.LayoutParams(0, WRAP_CONTENT, 1));
+                continue;
+            }
+            appsRow = null;
+            View tile;
+            switch (id) {
+                case HomeItems.CLOCK: tile = clockWidget(); break;
+                case HomeItems.SOUND: tile = new SoundBar(this); break;
+                case HomeItems.MONTH: tile = fancy.calendar(); break;
+                case HomeItems.POWER: tile = fancy.battery(); break;
+                case HomeItems.COUNTDOWN:
+                    tile = fancy.countdown(prefs.getString(key("event"), "Countdown"),
+                            prefs.getLong(key("target"), 0), this::countdown);
+                    break;
+                default:
+                    if (id.startsWith(HomeItems.WIDGET)) {
+                        hasSystemWidget = true;
+                        addWidget(area, widgetId(id));
+                        space(area, 10);
+                    }
+                    continue;
+            }
+            tile.setOnLongClickListener(v -> { arrange(); return true; });
+            area.addView(tile, MATCH_PARENT, WRAP_CONTENT);
+            space(area, 10);
+        }
+        area.setOnLongClickListener(v -> { widgetMenu(); return true; });
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] grants) {
+        super.onRequestPermissionsResult(code, permissions, grants);
+        if (code == SoundBar.REQUEST_WAVE && (grants.length == 0 || grants[0] != PackageManager.PERMISSION_GRANTED)) {
+            note("Die Soundbar bleibt ohne Audiowelle nutzbar.");
+        }
+    }
+
     private void pickWidget() {
         List<AppWidgetProviderInfo> providers = new ArrayList<>();
         for (AppWidgetProviderInfo p : manager.getInstalledProviders()) {
@@ -882,21 +1177,20 @@ public final class HomeActivity extends Activity {
     private void finishWidget(int id, boolean success) {
         SharedPreferences.Editor edit = prefs.edit().remove("pending");
         if (success) {
-            int old = prefs.getInt(key("widget"), -1);
-            edit.putInt(key("widget"), id);
-            if (old != -1) widgets.deleteAppWidgetId(old);
+            HomeItems board = items();
+            board.add(HomeItems.WIDGET + id);
+            saveItems(board);
         } else {
             widgets.deleteAppWidgetId(id);
             note("Widget nicht hinzugefügt");
         }
         edit.apply();
-        closePanel();
-        home();
+        if (panel != null) closePanel();
+        else home();
+        if (success) scrollToNewItem();
     }
 
-    private void addWidget(LinearLayout area) {
-        int id = prefs.getInt(key("widget"), -1);
-        if (id == -1) return;
+    private void addWidget(LinearLayout area, int id) {
         AppWidgetProviderInfo p = manager.getAppWidgetInfo(id);
         if (p == null) return;
         AppWidgetHostView view = widgets.createView(this, id, p);
@@ -933,7 +1227,8 @@ public final class HomeActivity extends Activity {
         if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
             downX = event.getX();
             downY = event.getY();
-            swipe = panel == null && prefs.getInt(key("widget"), -1) == -1;
+            swipe = panel == null && !hasSystemWidget && !desktop.canScrollVertically(1)
+                    && !desktop.canScrollVertically(-1);
         }
         if (event.getActionMasked() == MotionEvent.ACTION_UP && swipe && panel == null
                 && downY - event.getY() > dp(75) && Math.abs(event.getX() - downX) < dp(60)) {
@@ -947,6 +1242,7 @@ public final class HomeActivity extends Activity {
 
     private void back() {
         if (panel != null) closePanel();
+        else if (desktop.canScrollVertically(-1)) desktop.smoothScrollTo(0, 0);
         else if (!getIntent().hasCategory(Intent.CATEGORY_HOME)) moveTaskToBack(true);
     }
 
@@ -956,6 +1252,7 @@ public final class HomeActivity extends Activity {
         super.onNewIntent(intent);
         setIntent(intent);
         closePanel();
+        desktop.scrollTo(0, 0);
     }
 
     private final BroadcastReceiver changes = new BroadcastReceiver() {

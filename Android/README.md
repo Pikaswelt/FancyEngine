@@ -5,10 +5,22 @@ FancyEngine ist ein Launcher für Smartphones und Tablets ab Android 8. Du kanns
 ## Einrichtung
 
 1. Installiere die [signierte Android-APK](https://github.com/Pikaswelt/FancyEngine/releases?q=android-v) und öffne FancyEngine. Falls du die frühere Debug-APK nutzt, musst du sie zuerst deinstallieren. Dabei gehen die lokalen Profile verloren.
-2. Tippe links im Dock auf die vier Quadrate. Halte ein Symbol gedrückt und wähle **Ins Dock legen** oder bei vier belegten Plätzen **Im Dock ersetzen …**.
-3. Tippe rechts im Dock auf die Regler. Oben im Kontrollzentrum wechselst du zwischen **Alltag**, **Arbeit** und **Gaming**. Jedes Profil speichert vier Dock-Plätze, einen Hintergrund und ein Android-Widget.
+2. Tippe links im Dock auf die vier Quadrate. Halte ein Symbol gedrückt und wähle **Auf Startbildschirm**. Die vier Plätze im Dock lassen sich unabhängig davon belegen.
+3. Tippe rechts im Dock auf die Regler. Oben im Kontrollzentrum wechselst du zwischen **Alltag**, **Arbeit** und **Gaming**. Jedes Profil speichert vier Dock-Plätze, einen Hintergrund und die Reihenfolge deiner Apps und Widgets.
 4. Im **Kontrollzentrum** kannst du ein Bild, ein Video oder ein Widget auswählen, die Medienlautstärke regeln und Android-Einstellungen öffnen.
-5. Über **Kontrollzentrum** und **Standard-Startbildschirm wählen** kannst du FancyEngine als Startbildschirm festlegen. Dort kannst du auch wieder zum bisherigen Launcher wechseln. Android bietet die Auswahl außerdem in den Einstellungen unter **Apps**, **Standard-Apps**, **Start-App** an. Die Bezeichnungen hängen vom Hersteller ab.
+5. Über **Kontrollzentrum** und **Als Standard-Launcher festlegen** kannst du FancyEngine als Startbildschirm festlegen. Dort kannst du auch wieder zum bisherigen Launcher wechseln. Android bietet die Auswahl außerdem in den Einstellungen unter **Apps**, **Standard-Apps**, **Start-App** an. Die Bezeichnungen hängen vom Hersteller ab.
+
+## Apps und Widgets ab 0.1.2
+
+Öffne im Kontrollzentrum **Widgets**. Mit dem Plus fügst du Uhr und Datum, Soundbar, Kalender, Countdown oder Akku hinzu. Der Countdown lässt sich durch Antippen ändern. **Android-Widget hinzufügen** öffnet die Auswahl installierter Widgets. Bisherige Android-Widgets bleiben beim Update erhalten.
+
+Unter **Anordnen** kannst du eine Zeile gedrückt halten und ziehen oder sie mit den Pfeiltasten verschieben. Apps stehen nebeneinander, Widgets belegen jeweils eine Zeile. Mit dem Kreuz entfernst du den Eintrag aus diesem Profil. Die App bleibt installiert.
+
+### Soundbar
+
+Starte beispielsweise Musik in Spotify auf diesem Gerät und kehre zum Startbildschirm zurück. Die Tasten steuern die aktive Medienwiedergabe. Der Regler ändert die Medienlautstärke.
+
+Tippe auf **Welle aktivieren**, um die lokale Audioausgabe als Welle darzustellen. Android verlangt dafür die Mikrofonberechtigung. FancyEngine nutzt den Visualizer der Android-Ausgabe und speichert oder überträgt keine Audiodaten. Die Welle zeigt die gemischte Geräteausgabe. Sie kann bei geschützten Inhalten oder Wiedergabe über Spotify Connect auf einem anderen Gerät ausbleiben. Die Bedientasten funktionieren auch ohne Audiowelle.
 
 ## Video als Hintergrund
 
