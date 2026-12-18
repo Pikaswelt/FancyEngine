@@ -6,7 +6,7 @@ import java.util.List;
 
 final class HomeItems {
     static final String CLOCK = "clock", SOUND = "sound", MONTH = "month",
-            POWER = "power", COUNTDOWN = "countdown", APP = "app:", WIDGET = "widget:";
+            MEDIA = "media", POWER = "power", COUNTDOWN = "countdown", APP = "app:", WIDGET = "widget:";
     private final List<String> order = new ArrayList<>();
 
     HomeItems(String saved, int legacyWidget) {

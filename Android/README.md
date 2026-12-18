@@ -10,17 +10,17 @@ FancyEngine ist ein Launcher für Smartphones und Tablets ab Android 8. Du kanns
 4. Im **Kontrollzentrum** kannst du ein Bild, ein Video oder ein Widget auswählen, die Medienlautstärke regeln und Android-Einstellungen öffnen.
 5. Über **Kontrollzentrum** und **Als Standard-Launcher festlegen** kannst du FancyEngine als Startbildschirm festlegen. Dort kannst du auch wieder zum bisherigen Launcher wechseln. Android bietet die Auswahl außerdem in den Einstellungen unter **Apps**, **Standard-Apps**, **Start-App** an. Die Bezeichnungen hängen vom Hersteller ab.
 
-## Apps und Widgets ab 0.1.2
+## Apps und Widgets ab 0.1.3
 
 Öffne im Kontrollzentrum **Widgets**. Mit dem Plus fügst du Uhr und Datum, Soundbar, Kalender, Countdown oder Akku hinzu. Der Countdown lässt sich durch Antippen ändern. **Android-Widget hinzufügen** öffnet die Auswahl installierter Widgets. Bisherige Android-Widgets bleiben beim Update erhalten.
 
-Unter **Anordnen** kannst du eine Zeile gedrückt halten und ziehen oder sie mit den Pfeiltasten verschieben. Apps stehen nebeneinander, Widgets belegen jeweils eine Zeile. Mit dem Kreuz entfernst du den Eintrag aus diesem Profil. Die App bleibt installiert.
+Halte ein Element auf dem Startbildschirm gedrückt oder öffne **Anordnen**. Ziehe es an die gewünschte Stelle. Ziehe zum Skalieren am Punkt unten rechts. Die Leiste unten bietet Hinzufügen, Deckkraft, Zurücksetzen, Entfernen und **Fertig**. Positionen gelten pro Profil und Bildschirmausrichtung.
 
-### Soundbar
+### Audiowelle und Mediensteuerung
 
-Starte beispielsweise Musik in Spotify auf diesem Gerät und kehre zum Startbildschirm zurück. Die Tasten steuern die aktive Medienwiedergabe. Der Regler ändert die Medienlautstärke.
+Tippe auf die Audiowelle, um zwischen fließenden Kurven und Zacken zu wechseln, die Ruhebewegung abzuschalten oder Empfindlichkeit und Punktzahl einzustellen. Die Ruhebewegung ist eine Animation wie auf dem PC. Für Musik nutzt die Welle die lokale Audioausgabe. Android verlangt dafür die Mikrofonberechtigung. FancyEngine speichert oder überträgt keine Audiodaten. Geschützte Inhalte und Wiedergabe auf anderen Geräten können ohne Signal bleiben.
 
-Tippe auf **Welle aktivieren**, um die lokale Audioausgabe als Welle darzustellen. Android verlangt dafür die Mikrofonberechtigung. FancyEngine nutzt den Visualizer der Android-Ausgabe und speichert oder überträgt keine Audiodaten. Die Welle zeigt die gemischte Geräteausgabe. Sie kann bei geschützten Inhalten oder Wiedergabe über Spotify Connect auf einem anderen Gerät ausbleiben. Die Bedientasten funktionieren auch ohne Audiowelle.
+Die Mediensteuerung mit Wiedergabetasten und Lautstärke ist ein separates Widget.
 
 ## Video als Hintergrund
 

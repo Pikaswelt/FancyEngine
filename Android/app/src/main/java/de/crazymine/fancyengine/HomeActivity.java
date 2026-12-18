@@ -115,6 +115,15 @@ public final class HomeActivity extends Activity {
         }
     }
 
+    int waveValue(String property, int fallback) {
+        return prefs.getInt(key("wave." + property), fallback);
+    }
+
+    void saveWave(boolean flow, boolean idle, int points, int sensitivity) {
+        prefs.edit().putInt(key("wave.flow"), flow ? 1 : 0).putInt(key("wave.idle"), idle ? 1 : 0)
+                .putInt(key("wave.points"), points).putInt(key("wave.sensitivity"), sensitivity).apply();
+    }
+
     private String key(String name) { return name + profile; }
     int accent() { return ACCENTS[profile]; }
     int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
@@ -304,7 +313,7 @@ public final class HomeActivity extends Activity {
         area.setGravity(Gravity.START);
         area.setPadding(dp(12), 0, dp(12), 0);
         boolean compact = getResources().getConfiguration().screenHeightDp < 520;
-        space(area, compact ? 0 : 42);
+
         TextClock day = clock("EEEE", 11);
         day.setAllCaps(true);
         day.setLetterSpacing(0.23f);
@@ -334,15 +343,14 @@ public final class HomeActivity extends Activity {
         base.setPadding(dp(14), dp(10), dp(14), dp(14));
         content.addView(base, MATCH_PARENT, MATCH_PARENT);
         ScrollView scroll = new ScrollView(this);
-        LinearLayout area = box(true);
-        area.setGravity(Gravity.START);
-        area.setPadding(0, dp(10), 0, dp(12));
-        scroll.addView(area);
+        surface = new DesktopSurface(this, prefs, profile, scroll);
+        scroll.addView(surface);
         base.addView(scroll, new LinearLayout.LayoutParams(MATCH_PARENT, 0, 1));
         desktop = scroll;
         scroll.setFillViewport(true);
-        populate(area);
+        populate(surface);
         LinearLayout bar = box(false);
+        dockBar = bar;
         GradientDrawable glass = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{0xe52c2c3b, 0xef121420});
         glass.setCornerRadius(dp(23));
@@ -383,6 +391,36 @@ public final class HomeActivity extends Activity {
         divider.setBackgroundColor(0x44ffffff);
         bar.addView(divider, dp(1), dp(26));
         bar.addView(tool("Kontrollzentrum", R.drawable.controls, this::controls), dp(48), dp(48));
+
+        editBar = box(false);
+        editBar.setBackground(shape(0xf01b1b2b, 22));
+        editBar.setPadding(dp(6),0,dp(6),0);
+        editBar.setVisibility(View.GONE);
+        base.addView(editBar, MATCH_PARENT, dp(62));
+        editBar.addView(tool("Hinzufügen", R.drawable.plus, () -> {
+            surface.edit(false);
+            widgetMenu();
+        }));
+        editBar.addView(tool("Deckkraft ändern", R.drawable.opacity, () -> surface.fade()));
+        editBar.addView(tool("Positionen zurücksetzen", R.drawable.reset, () -> {
+            new AlertDialog.Builder(this).setTitle("Positionen zurücksetzen?")
+                    .setMessage("Größe, Position und Deckkraft werden für diese Ausrichtung im aktuellen Profil zurückgesetzt.")
+                    .setPositiveButton("Zurücksetzen", (d, i) -> surface.reset())
+                    .setNegativeButton("Abbrechen", null).show();
+        }));
+        editBar.addView(tool("Vom Startbildschirm entfernen", R.drawable.close, () -> {
+            String id = surface.selection();
+            if (id == null) { note("Tippe zuerst auf ein Element."); return; }
+            new AlertDialog.Builder(this).setTitle(itemName(id) + " entfernen?")
+                    .setPositiveButton("Entfernen", (d, i) -> {
+                        surface.edit(false);
+                        toggleItem(id);
+                        surface.edit(true);
+                    }).setNegativeButton("Abbrechen", null).show();
+        }));
+        TextView done = button("Fertig", () -> surface.edit(false));
+        done.setTextColor(accent());
+        equal(editBar, done);
     }
 
     private void closePanel() {
@@ -845,6 +883,8 @@ public final class HomeActivity extends Activity {
         });
     }
 
+    private DesktopSurface surface;
+    private LinearLayout editBar, dockBar;
     private ScrollView desktop;
     private boolean hasSystemWidget;
     private TextView homeButton;
@@ -909,12 +949,18 @@ public final class HomeActivity extends Activity {
         saveItems(board);
         if (panel != null) closePanel();
         else home();
-        if (adding) scrollToNewItem();
+        if (adding) {
+            scrollToNewItem(id);
+            if (id.equals(HomeItems.SOUND) && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                    != PackageManager.PERMISSION_GRANTED) SoundBar.permission(this);
+        }
     }
 
-    private void scrollToNewItem() {
-        ScrollView target = desktop;
-        target.post(() -> target.fullScroll(View.FOCUS_DOWN));
+    private void scrollToNewItem(String id) {
+        DesktopSurface target = surface;
+        target.post(() -> {
+            if (surface == target) target.select(id);
+        });
     }
 
     private int widgetId(String id) {
@@ -924,7 +970,8 @@ public final class HomeActivity extends Activity {
     private String itemName(String id) {
         switch (id) {
             case HomeItems.CLOCK: return "Uhr und Datum";
-            case HomeItems.SOUND: return "Soundbar";
+            case HomeItems.SOUND: return "Audiowelle";
+            case HomeItems.MEDIA: return "Mediensteuerung";
             case HomeItems.MONTH: return "Kalender";
             case HomeItems.COUNTDOWN: return "Countdown";
             case HomeItems.POWER: return "Akku";
@@ -956,7 +1003,7 @@ public final class HomeActivity extends Activity {
                     saveItems(board);
                     if (panel != null) closePanel();
                     else home();
-                    scrollToNewItem();
+                    scrollToNewItem(HomeItems.COUNTDOWN);
                 }, current.getYear(), current.getMonthValue()-1, current.getDayOfMonth()).show()).show();
     }
 
@@ -969,8 +1016,8 @@ public final class HomeActivity extends Activity {
         scroll.addView(body);
         layout.addView(scroll);
         section(body, "FancyEngine");
-        String[] ids = {HomeItems.SOUND, HomeItems.CLOCK, HomeItems.MONTH, HomeItems.COUNTDOWN, HomeItems.POWER};
-        int[] symbols = {R.drawable.audio, R.drawable.clock, R.drawable.calendar, R.drawable.timer, R.drawable.battery};
+        String[] ids = {HomeItems.SOUND, HomeItems.MEDIA, HomeItems.CLOCK, HomeItems.MONTH, HomeItems.COUNTDOWN, HomeItems.POWER};
+        int[] symbols = {R.drawable.audio, R.drawable.play, R.drawable.clock, R.drawable.calendar, R.drawable.timer, R.drawable.battery};
         HomeItems board = items();
         for (int i = 0; i < ids.length; i++) {
             String id = ids[i];
@@ -1004,92 +1051,24 @@ public final class HomeActivity extends Activity {
         body.addView(shortcut("Anordnen", R.drawable.arrange, this::arrange), MATCH_PARENT, WRAP_CONTENT);
     }
 
+    void editingChanged(boolean editing) {
+        dockBar.setVisibility(editing ? View.GONE : View.VISIBLE);
+        editBar.setVisibility(editing ? View.VISIBLE : View.GONE);
+        if (editing) note("Element ziehen · An der unteren rechten Ecke skalieren");
+    }
+
     private void arrange() {
-        LinearLayout layout = sheet("Anordnen");
-        showSheet(layout);
-        ScrollView scroll = new ScrollView(this);
-        LinearLayout rows = box(true);
-        scroll.addView(rows);
-        layout.addView(scroll);
-        renderRows(rows);
+        closePanel();
+        surface.edit(true);
     }
 
-    private void renderRows(LinearLayout rows) {
-        rows.removeAllViews();
-        HomeItems board = items();
-        rows.addView(label("Halte eine Zeile zum Ziehen gedrückt oder nutze die Pfeile.", 14, 0xffe6e5ec));
-        space(rows, 12);
-        for (int i = 0; i < board.all().size(); i++) {
-            int index = i;
-            String id = board.all().get(i);
-            LinearLayout row = box(false);
-            row.setPadding(dp(10), 0, 0, 0);
-            row.setBackground(shape(0x20ffffff, 15));
-            TextView title = label(itemName(id), 15, WHITE);
-            title.setMaxLines(2);
-            title.setEllipsize(TextUtils.TruncateAt.END);
-            row.addView(title, new LinearLayout.LayoutParams(0, WRAP_CONTENT, 1));
-            for (int offset : new int[]{-1, 1}) {
-                int target = index + offset;
-                ImageView arrow = tool(offset < 0 ? "Nach oben" : "Nach unten",
-                        offset < 0 ? R.drawable.earlier : R.drawable.later, () -> {
-                            board.move(id, target);
-                            saveItems(board);
-                            renderRows(rows);
-                            View moved = rows.getChildAt(target * 2 + 2);
-                            moved.post(() -> moved.requestRectangleOnScreen(
-                                    new Rect(0, 0, moved.getWidth(), moved.getHeight())));
-                        });
-                if (target < 0 || target >= board.all().size()) {
-                    arrow.setAlpha(.2f);
-                    arrow.setEnabled(false);
-                }
-                row.addView(arrow);
-            }
-            row.addView(tool("Entfernen", R.drawable.close, () -> {
-                if (id.startsWith(HomeItems.WIDGET)) widgets.deleteAppWidgetId(widgetId(id));
-                board.remove(id);
-                saveItems(board);
-                renderRows(rows);
-            }));
-            row.setOnLongClickListener(v -> v.startDragAndDrop(ClipData.newPlainText("", ""),
-                    new View.DragShadowBuilder(v), id, 0));
-            row.setOnDragListener((v, event) -> {
-                if (!(event.getLocalState() instanceof String)) return false;
-                switch (event.getAction()) {
-                    case DragEvent.ACTION_DRAG_ENTERED: v.setBackground(shape(0x60ffffff, 15)); break;
-                    case DragEvent.ACTION_DRAG_EXITED:
-                    case DragEvent.ACTION_DRAG_ENDED: v.setBackground(shape(0x20ffffff, 15)); break;
-                    case DragEvent.ACTION_DROP:
-                        board.move((String) event.getLocalState(), index);
-                        saveItems(board);
-                        rows.post(() -> renderRows(rows));
-                        break;
-                }
-                return true;
-            });
-            rows.addView(row, MATCH_PARENT, dp(58));
-            space(rows, 8);
-        }
-        rows.addView(shortcut("Hinzufügen", R.drawable.plus, this::widgetMenu), MATCH_PARENT, WRAP_CONTENT);
-    }
-
-    private void populate(LinearLayout area) {
+    private void populate(DesktopSurface area) {
         FancyWidgets fancy = new FancyWidgets(this);
         hasSystemWidget = false;
-        int columns = Math.max(3, Math.min(8, (getResources().getConfiguration().screenWidthDp - 24) / 78));
-        LinearLayout appsRow = null;
         for (String id : items().all()) {
             if (id.startsWith(HomeItems.APP)) {
                 Entry entry = apps.get(id.substring(HomeItems.APP.length()));
                 if (entry == null) continue;
-                if (appsRow == null || appsRow.getChildCount() == columns) {
-                    appsRow = box(false);
-                    appsRow.setGravity(Gravity.START);
-                    appsRow.setWeightSum(columns);
-                    area.addView(appsRow, MATCH_PARENT, WRAP_CONTENT);
-                    space(area, 10);
-                }
                 TextView cell = label(entry.label, 13, WHITE);
                 cell.setGravity(Gravity.CENTER);
                 cell.setSingleLine();
@@ -1099,40 +1078,43 @@ public final class HomeActivity extends Activity {
                 cell.setPadding(dp(2), dp(6), dp(2), dp(6));
                 icons.bind(entry.id, entry.info, cell);
                 action(cell, () -> launch(entry));
-                cell.setOnLongClickListener(v -> { options(entry); return true; });
-                appsRow.addView(cell, new LinearLayout.LayoutParams(0, WRAP_CONTENT, 1));
+                area.add(id, cell, dp(76), WRAP_CONTENT);
                 continue;
             }
-            appsRow = null;
             View tile;
+            int width = dp(320);
             switch (id) {
-                case HomeItems.CLOCK: tile = clockWidget(); break;
-                case HomeItems.SOUND: tile = new SoundBar(this); break;
+                case HomeItems.CLOCK:
+                    tile = clockWidget();
+                    width = dp(232);
+                    break;
+                case HomeItems.SOUND:
+                    tile = new SoundBar(this, true);
+                    width = dp(308);
+                    break;
+                case HomeItems.MEDIA: tile = new SoundBar(this, false); break;
                 case HomeItems.MONTH: tile = fancy.calendar(); break;
-                case HomeItems.POWER: tile = fancy.battery(); break;
+                case HomeItems.POWER: tile = fancy.battery(); width = dp(212); break;
                 case HomeItems.COUNTDOWN:
                     tile = fancy.countdown(prefs.getString(key("event"), "Countdown"),
                             prefs.getLong(key("target"), 0), this::countdown);
+                    width = dp(222);
                     break;
                 default:
                     if (id.startsWith(HomeItems.WIDGET)) {
                         hasSystemWidget = true;
                         addWidget(area, widgetId(id));
-                        space(area, 10);
                     }
                     continue;
             }
-            tile.setOnLongClickListener(v -> { arrange(); return true; });
-            area.addView(tile, MATCH_PARENT, WRAP_CONTENT);
-            space(area, 10);
+            area.add(id, tile, width, WRAP_CONTENT);
         }
-        area.setOnLongClickListener(v -> { widgetMenu(); return true; });
     }
 
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] grants) {
         super.onRequestPermissionsResult(code, permissions, grants);
         if (code == SoundBar.REQUEST_WAVE && (grants.length == 0 || grants[0] != PackageManager.PERMISSION_GRANTED)) {
-            note("Die Soundbar bleibt ohne Audiowelle nutzbar.");
+            note("Tippe zum Aktivieren später auf die Audiowelle.");
         }
     }
 
@@ -1187,15 +1169,15 @@ public final class HomeActivity extends Activity {
         edit.apply();
         if (panel != null) closePanel();
         else home();
-        if (success) scrollToNewItem();
+        if (success) scrollToNewItem(HomeItems.WIDGET + id);
     }
 
-    private void addWidget(LinearLayout area, int id) {
+    private void addWidget(DesktopSurface area, int id) {
         AppWidgetProviderInfo p = manager.getAppWidgetInfo(id);
         if (p == null) return;
         AppWidgetHostView view = widgets.createView(this, id, p);
         int height = Math.max(dp(96), Math.min(dp(360), p.minHeight + dp(16)));
-        area.addView(view, MATCH_PARENT, height);
+        area.add(HomeItems.WIDGET + id, view, MATCH_PARENT, height);
         view.post(() -> {
             if (!view.isAttachedToWindow()) return;
             float density = getResources().getDisplayMetrics().density;
@@ -1227,10 +1209,10 @@ public final class HomeActivity extends Activity {
         if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
             downX = event.getX();
             downY = event.getY();
-            swipe = panel == null && !hasSystemWidget && !desktop.canScrollVertically(1)
+            swipe = panel == null && !surface.editing() && !hasSystemWidget && !desktop.canScrollVertically(1)
                     && !desktop.canScrollVertically(-1);
         }
-        if (event.getActionMasked() == MotionEvent.ACTION_UP && swipe && panel == null
+        if (event.getActionMasked() == MotionEvent.ACTION_UP && swipe && !surface.editing() && panel == null
                 && downY - event.getY() > dp(75) && Math.abs(event.getX() - downX) < dp(60)) {
             event.setAction(MotionEvent.ACTION_CANCEL);
             super.dispatchTouchEvent(event);
@@ -1242,6 +1224,7 @@ public final class HomeActivity extends Activity {
 
     private void back() {
         if (panel != null) closePanel();
+        else if (surface.editing()) surface.edit(false);
         else if (desktop.canScrollVertically(-1)) desktop.smoothScrollTo(0, 0);
         else if (!getIntent().hasCategory(Intent.CATEGORY_HOME)) moveTaskToBack(true);
     }
@@ -1252,6 +1235,7 @@ public final class HomeActivity extends Activity {
         super.onNewIntent(intent);
         setIntent(intent);
         closePanel();
+        surface.edit(false);
         desktop.scrollTo(0, 0);
     }
 

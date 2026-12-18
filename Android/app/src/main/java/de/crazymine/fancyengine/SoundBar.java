@@ -3,8 +3,6 @@ package de.crazymine.fancyengine;
 import android.Manifest;
 import android.app.AlertDialog;
 import android.content.pm.PackageManager;
-import android.graphics.Canvas;
-import android.graphics.Paint;
 import android.media.AudioManager;
 import android.media.audiofx.Visualizer;
 import android.view.KeyEvent;
@@ -24,11 +22,11 @@ final class SoundBar extends LinearLayout {
     private final TextView status;
     private final ImageView play;
     private final SeekBar volume;
-    private final Wave wave;
+    private final WaveView wave;
     private final android.graphics.Rect visibleArea = new android.graphics.Rect();
     private Visualizer visualizer;
     private boolean listening, unavailable, active;
-    private long started, lastAudio;
+
     private final Runnable tick = new Runnable() {
         public void run() {
             if (!listening) return;
@@ -37,16 +35,26 @@ final class SoundBar extends LinearLayout {
         }
     };
 
-    SoundBar(HomeActivity home) {
+    SoundBar(HomeActivity home, boolean visualizerOnly) {
         super(home);
         this.home = home;
         audio = home.getSystemService(AudioManager.class);
         setOrientation(VERTICAL);
+        if (visualizerOnly) {
+            status = null;
+            play = null;
+            volume = null;
+            wave = new WaveView(home);
+            wave.setContentDescription("Audiowelle einstellen");
+            wave.setOnClickListener(v -> configure());
+            addView(wave, MATCH_PARENT, home.dp(54));
+            return;
+        }
+        wave = null;
         setPadding(home.dp(14), home.dp(8), home.dp(14), home.dp(6));
         setBackground(home.shape(0xdd161826, 22));
         LinearLayout row = home.box(false);
         status = home.label("Audioausgabe", 14, home.accent());
-        home.action(status, this::configure);
         row.addView(status, new LayoutParams(0, WRAP_CONTENT, 1));
         row.addView(home.tool("Vorheriger Titel", R.drawable.previous,
                 () -> media(KeyEvent.KEYCODE_MEDIA_PREVIOUS)));
@@ -55,10 +63,6 @@ final class SoundBar extends LinearLayout {
         row.addView(home.tool("Nächster Titel", R.drawable.next_track,
                 () -> media(KeyEvent.KEYCODE_MEDIA_NEXT)));
         addView(row, MATCH_PARENT, WRAP_CONTENT);
-        wave = new Wave();
-        wave.setContentDescription("Audiowelle der Geräteausgabe");
-        home.action(wave, this::configure);
-        addView(wave, MATCH_PARENT, home.dp(54));
         volume = home.volumeSlider();
         addView(volume, MATCH_PARENT, home.dp(48));
     }
@@ -68,19 +72,58 @@ final class SoundBar extends LinearLayout {
     }
 
     private void configure() {
-        if (!granted()) {
-            new AlertDialog.Builder(home).setTitle("Audiowelle aktivieren")
-                    .setMessage("Die Welle reagiert auf die lokale Audioausgabe, etwa Musik von Spotify. Android verlangt dafür die Mikrofonberechtigung. FancyEngine liest nur die Ausgabewelle und speichert keine Audiodaten.")
-                    .setPositiveButton("Weiter", (dialog, i) -> home.requestPermissions(
-                            new String[]{Manifest.permission.RECORD_AUDIO}, REQUEST_WAVE))
-                    .setNegativeButton("Abbrechen", null).show();
-        } else {
-            release();
-            unavailable = false;
-            update();
-            if (unavailable) home.note("Android stellt die Ausgabewelle hier nicht bereit.");
-            else if (!active) home.note("Starte Musik auf diesem Gerät.");
-        }
+        LinearLayout form = home.box(true);
+        form.setPadding(home.dp(20), home.dp(8), home.dp(20), 0);
+        String state = !granted() ? "Musikzugriff aus" : unavailable ? "Geräteausgabe nicht verfügbar"
+                : wave.hasSignal() ? "Geräteausgabe aktiv" : "Kein Audiosignal";
+        form.addView(home.label(state, 14, home.accent()), MATCH_PARENT, WRAP_CONTENT);
+        android.widget.Switch flow = toggle(form, "Fließend statt Zacken", "flow");
+        android.widget.Switch idle = toggle(form, "Bewegung in Ruhe", "idle");
+        SeekBar points = slider(form, "Punkte", "points", 24, 300, 110);
+        SeekBar sensitivity = slider(form, "Empfindlichkeit (%)", "sensitivity", 10, 300, 100);
+        AlertDialog.Builder settings = new AlertDialog.Builder(home).setTitle("Audiowelle").setView(form)
+                .setPositiveButton("Übernehmen", (d, i) -> {
+                    home.saveWave(flow.isChecked(), idle.isChecked(), points.getProgress(), sensitivity.getProgress());
+                    wave.configure();
+                }).setNegativeButton("Abbrechen", null);
+        if (!granted()) settings.setNeutralButton("Audio aktivieren", (d, i) -> permission(home));
+        settings.show();
+    }
+
+    private android.widget.Switch toggle(LinearLayout form, String title, String key) {
+        android.widget.Switch option = new android.widget.Switch(home);
+        option.setText(title);
+        option.setChecked(home.waveValue(key, 1) == 1);
+        form.addView(option, MATCH_PARENT, home.dp(48));
+        return option;
+    }
+
+    private SeekBar slider(LinearLayout form, String title, String key, int min, int max, int value) {
+        TextView label = home.label("", 14, -1);
+        form.addView(label, MATCH_PARENT, WRAP_CONTENT);
+        SeekBar bar = new SeekBar(home);
+        bar.setMin(min);
+        bar.setMax(max);
+        bar.setProgress(home.waveValue(key, value));
+        label.setText(title + "   " + bar.getProgress());
+        bar.setContentDescription(title);
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int progress, boolean user) {
+                label.setText(title + "   " + progress);
+            }
+            public void onStartTrackingTouch(SeekBar s) {}
+            public void onStopTrackingTouch(SeekBar s) {}
+        });
+        form.addView(bar, MATCH_PARENT, home.dp(44));
+        return bar;
+    }
+
+    static void permission(HomeActivity home) {
+        new AlertDialog.Builder(home).setTitle("Audiowelle aktivieren")
+                .setMessage("Die Welle reagiert auf die lokale Audioausgabe, etwa Musik von Spotify. Android verlangt dafür die Mikrofonberechtigung. FancyEngine liest nur die Ausgabewelle und speichert keine Audiodaten.")
+                .setPositiveButton("Weiter", (dialog, i) -> home.requestPermissions(
+                        new String[]{Manifest.permission.RECORD_AUDIO}, REQUEST_WAVE))
+                .setNegativeButton("Abbrechen", null).show();
     }
 
     private void media(int key) {
@@ -93,22 +136,18 @@ final class SoundBar extends LinearLayout {
         try {
             // Audio session 0 is the device's mixed playback, including third-party players.
             visualizer = new Visualizer(0);
-            int size = Math.min(512, Visualizer.getCaptureSizeRange()[1]);
+            int size = Math.min(2048, Visualizer.getCaptureSizeRange()[1]);
             if (visualizer.setCaptureSize(size) != Visualizer.SUCCESS) throw new IllegalStateException();
-            int rate = Math.min(20000, Visualizer.getMaxCaptureRate());
+            int rate = Math.min(30000, Visualizer.getMaxCaptureRate());
             int result = visualizer.setDataCaptureListener(new Visualizer.OnDataCaptureListener() {
                 public void onFftDataCapture(Visualizer v, byte[] fft, int hz) {}
                 public void onWaveFormDataCapture(Visualizer v, byte[] data, int hz) {
-                    if (v == visualizer && listening && wave.samples(data)) {
-                        lastAudio = android.os.SystemClock.elapsedRealtime();
-                    }
+                    if (v == visualizer && listening) wave.samples(data, hz / 1000);
                 }
             }, rate, true, false);
             if (result != Visualizer.SUCCESS || visualizer.setEnabled(true) != Visualizer.SUCCESS) {
                 throw new IllegalStateException();
             }
-            started = android.os.SystemClock.elapsedRealtime();
-            lastAudio = 0;
         } catch (RuntimeException | LinkageError e) {
             unavailable = true;
             release();
@@ -116,11 +155,18 @@ final class SoundBar extends LinearLayout {
     }
 
     private void update() {
-        if (!getLocalVisibleRect(visibleArea)) {
+        boolean visible = getLocalVisibleRect(visibleArea);
+        if (wave != null) wave.running(visible && listening);
+        if (!visible) {
             release();
             return;
         }
         active = audio.isMusicActive();
+        if (wave != null) {
+            if (!active || !granted()) release();
+            else if (listening && !unavailable && visualizer == null) capture();
+            return;
+        }
         if (play.isSelected() != active) {
             play.setSelected(active);
             play.setImageResource(active ? R.drawable.pause : R.drawable.play);
@@ -128,13 +174,7 @@ final class SoundBar extends LinearLayout {
             play.setTooltipText(play.getContentDescription());
         }
         if (!volume.isPressed()) volume.setProgress(audio.getStreamVolume(AudioManager.STREAM_MUSIC));
-        boolean allowed = granted();
-        if (!active || !allowed) release();
-        else if (listening && !unavailable && visualizer == null) capture();
-        boolean silent = android.os.SystemClock.elapsedRealtime() - Math.max(started, lastAudio) > 2500;
-        String title = !allowed ? "Welle aktivieren" : !active ? "Keine Musik"
-                : unavailable ? "Welle nicht verfügbar" : silent ? "Kein Audiosignal" : "Audioausgabe";
-        if (silent && visualizer != null) wave.clear();
+        String title = active ? "Wiedergabe" : "Keine Musik";
         if (!title.contentEquals(status.getText())) status.setText(title);
     }
 
@@ -143,12 +183,12 @@ final class SoundBar extends LinearLayout {
         Visualizer old = visualizer;
         visualizer = null;
         old.release();
-        wave.clear();
     }
 
     private void sync(boolean visible) {
         listening = visible && hasWindowFocus() && isAttachedToWindow();
         removeCallbacks(tick);
+        if (!listening && wave != null) wave.running(false);
         if (listening) {
             unavailable = false;
             post(tick);
@@ -170,45 +210,4 @@ final class SoundBar extends LinearLayout {
         super.onDetachedFromWindow();
     }
 
-    private final class Wave extends View {
-        private final float[] levels = new float[44];
-        private final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
-
-        Wave() {
-            super(home);
-            ink.setColor(home.accent());
-            ink.setStrokeCap(Paint.Cap.ROUND);
-        }
-
-        boolean samples(byte[] data) {
-            boolean sound = false;
-            for (int i = 0; i < levels.length; i++) {
-                int peak = 0;
-                for (int j = i * data.length / levels.length; j < (i+1) * data.length / levels.length; j++) {
-                    peak = Math.max(peak, Math.abs((data[j] & 255) - 128));
-                }
-                levels[i] = Math.max(peak / 128f, levels[i] * 0.65f);
-                if (peak > 1) sound = true;
-            }
-            invalidate();
-            return sound;
-        }
-
-        void clear() {
-            java.util.Arrays.fill(levels, 0);
-            invalidate();
-        }
-
-        @Override protected void onDraw(Canvas canvas) {
-            float step = getWidth() / (float) levels.length;
-            float mid = getHeight() / 2f;
-            ink.setStrokeWidth(Math.min(home.dp(4), step * .58f));
-            for (int i = 0; i < levels.length; i++) {
-                float x = (i + .5f) * step;
-                float height = Math.max(.5f, levels[i] * mid * .87f);
-                ink.setAlpha(levels[i] > .01f ? 255 : 105);
-                canvas.drawLine(x, mid - height, x, mid + height, ink);
-            }
-        }
-    }
 }
