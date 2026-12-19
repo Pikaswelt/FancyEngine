@@ -82,14 +82,14 @@ jobs:
         run: |
           SETUP_EXE="setup-out/FancyEngine-Setup-${VER}.exe"
           cat <<'EOF' > release-notes.md
-          ## FancyEngine v0.6.29
+          ## FancyEngine v0.6.30
 
-          - Die Taskleiste wird beim Öffnen von Fancy Start nun auch über Vollbildspielen angezeigt.
-          - Das Startmenü schließt sich zuverlässig bei Klicks außerhalb sowie beim App-Wechsel und blitzt beim Öffnen nicht mehr auf.
-          - Das Startmenü passt sich an den Arbeitsbereich (Working Area) an, sodass Explorer die Taskleiste sichtbar hält.
+          - Neue optionale Startmodi mit eigenen Bildern, Farben, Apps und Skripten.
+          - Der Layout-Editor bietet Drag-and-drop, eigene Texte und Bilder sowie eine Vollbildvorschau mit F11.
+          - Kompaktes Update-Fenster mit direkter Installation.
 
           ### Download
-          - **`FancyEngine-Setup-0.6.29.exe`** – Empfohlener 1-Klick-Installer (kein Admin, kein .NET nötig)
+          - **`FancyEngine-Setup-0.6.30.exe`** – Empfohlener 1-Klick-Installer (kein Admin, kein .NET nötig)
           - **`FancyEngine-win-x64.zip`** – Portable / Auto-Updater-Archiv (kein Admin, kein .NET nötig)
           EOF
 

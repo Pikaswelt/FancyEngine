@@ -320,6 +320,7 @@ public sealed class ShellSettings
 {
     public bool TrackUsage { get; set; } = true;
     public bool DockShowTools { get; set; }
+    public StartModeOptions StartModes { get; set; } = new();
     public ProfileOptions Profiles { get; set; } = new();
     public int Version { get; set; }
 
@@ -797,6 +798,8 @@ public static class Config
             // Wenn noch kein App-Hintergrund gesetzt ist (oder auf eine entfernte Datei zeigt), automatisch Standard-Bild 2 nutzen
             if (Current.AppBackdrop == null || (Current.AppBackdrop.Length > 0 && AppBackdrops.ResolvePath(Current.AppBackdrop) == null))
                 Current.AppBackdrop = AppBackdrops.DefaultFileName;
+            Current.StartModes ??= new();
+            Current.StartModes.Normalize();
             Current.Profiles ??= new();
             Current.Profiles.Normalize();
             Current.DockItems ??= ShellSettings.DefaultDockItems();

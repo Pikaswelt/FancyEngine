@@ -1,0 +1,105 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using Microsoft.Win32;
+
+namespace FancyEngine;
+
+public partial class SettingsWindow
+{
+    FrameworkElement StartModesPage()
+    {
+        var o = Config.Current.StartModes;
+        var mode = o.Modes[o.Selected];
+        var page = Page("Startmodi", "Wähle beim Start von Fancy Engine, welche Apps zusammen geöffnet werden. Esc überspringt die Auswahl.");
+        void Update() { SaveNow(); RefreshPage("startmodes"); }
+        void AddTarget(string name, string path)
+        {
+            mode.Targets.Add(new() { Name = name, Target = path });
+            Update();
+        }
+        Button Pick(string hex, Action<string> set)
+        {
+            var b = Btn(hex, () =>
+            {
+                using var dialog = new System.Windows.Forms.ColorDialog { FullOpen = true };
+                try { dialog.Color = System.Drawing.ColorTranslator.FromHtml(hex); } catch { }
+                if (dialog.ShowDialog() != System.Windows.Forms.DialogResult.OK) return;
+                var c = dialog.Color;
+                set($"#{c.R:X2}{c.G:X2}{c.B:X2}");
+                Update();
+            });
+            b.BorderBrush = StartModeWindow.Paint(hex, "#18EFF5");
+            b.BorderThickness = new Thickness(5,1,1,1);
+            return b;
+        }
+        page.Children.Add(Card(
+            Row("Beim App-Start anzeigen", "Nach dem Intro oder sofort, wenn es ausgeschaltet ist.", Toggle(o.Enabled, v => o.Enabled = v)),
+            Row("Begrüßungsname", "Leer verwendet deinen Windows-Namen.", Input(o.User, v => o.User = v)),
+            Row("Untertitel", null, Input(o.Subtitle, v => o.Subtitle = v)),
+            Row("Startbildschirm gestalten", "Objekte verschieben, gestalten und ausblenden. Die Vorschau startet keine Apps.", Btn("Vorschau & Editor", () => App.Current.PreviewModes(), true))));
+        page.Children.Add(Section("Modus bearbeiten · beim Start vorausgewählt"));
+        var tabs = new WrapPanel();
+        foreach (var item in o.Modes)
+        {
+            var tab = Btn(item.Name, () => { o.Selected = o.Modes.IndexOf(item); Update(); }, mode == item);
+            tab.MaxWidth = 210;
+            tab.Margin = new Thickness(0,0,6,6);
+            tabs.Children.Add(tab);
+        }
+        tabs.Children.Add(Btn("+ Modus", () =>
+        {
+            o.Modes.Add(new() { Name = $"Modus {o.Modes.Count + 1}" });
+            o.Selected = o.Modes.Count - 1;
+            Update();
+        }));
+        page.Children.Add(tabs);
+        var nameBox = Input(mode.Name, v => mode.Name = v);
+        nameBox.TextChanged += (_,_) => ((Button)tabs.Children[o.Selected]).Content = mode.Name;
+        var remove = Btn("Modus entfernen", () =>
+        {
+            if (MessageBox.Show(this, $"„{mode.Name}“ mit allen Starteinträgen entfernen?", "Startmodi",
+                MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+            o.Modes.Remove(mode);
+            o.Normalize();
+            Update();
+        });
+        remove.IsEnabled = o.Modes.Count > 1;
+        page.Children.Add(Card(
+            Row("Name", null, nameBox),
+            Row("Motiv", null, Segmented([("0","Stadt"),("1","Arcade"),("2","Berge"),("3","Einfarbig")],
+                string.IsNullOrEmpty(mode.Image) ? mode.Artwork.ToString() : "", k => { mode.Artwork = int.Parse(k); mode.Image = ""; }, "startmodes")),
+            Row("Eigenes Bild", string.IsNullOrEmpty(mode.Image) ? "Für Hintergrund und Karte" :
+                File.Exists(mode.Image) ? Path.GetFileName(mode.Image) : "Bild fehlt – Ersatzmotiv aktiv", Btn("Bild wählen …", () =>
+            {
+                var dlg = new OpenFileDialog { Filter = "Bilder|*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff" };
+                if (dlg.ShowDialog(this) == true) { mode.Image = dlg.FileName; Update(); }
+            })),
+            Row("Hintergrundfarbe", null, Pick(mode.Color, v => mode.Color = v)),
+            Row("Akzentfarbe", null, Pick(mode.Accent, v => mode.Accent = v)),
+            Row("Modus verwalten", null, remove)));
+        page.Children.Add(Section("Startliste"));
+        page.Children.Add(Card(Row("Programme und Skripte", "Nur vertrauenswürdige Dateien hinzufügen. Parameter sind sichtbar und werden lokal gespeichert.",
+            Buttons(Btn("Dateien …", () =>
+            {
+                var dlg = new OpenFileDialog { Multiselect = true, DereferenceLinks = false, Filter = "Alle Dateien|*.*" };
+                if (dlg.ShowDialog(this) != true) return;
+                foreach (var path in dlg.FileNames)
+                    mode.Targets.Add(new() { Name = Path.GetFileNameWithoutExtension(path), Target = path });
+                Update();
+            }), Btn("+ Pfad / URL", () => AddTarget("", ""))))));
+        foreach (var entry in mode.Targets)
+        {
+            page.Children.Add(Card(
+                Row("Anzeigename", null, Input(entry.Name, v => entry.Name = v)),
+                Row("Pfad oder URL", null, Input(entry.Target, v => entry.Target = v)),
+                Row("Argumente", "Optional · keine Passwörter eintragen", Input(entry.Arguments, v => entry.Arguments = v)),
+                Row("Starteintrag", null, Btn("Entfernen", () => { mode.Targets.Remove(entry); Update(); }))));
+        }
+        page.Children.Add(Section("Installierte Apps"));
+        page.Children.Add(AppPicker("App anklicken, um sie der Startliste hinzuzufügen.", AddTarget));
+        return page;
+    }
+}

@@ -133,6 +133,7 @@ public partial class App : Application
         }
 
         bool launchTaskMgr = e.Args.Contains("--taskmgr");
+        _modesPending = Config.Current.StartModes.Enabled && !launchTaskMgr;
         _bootPending = Config.Current.BootAnimation && !e.Args.Contains("--no-boot") && !launchTaskMgr;
         if (Config.Current.LockOnStart)
         {
@@ -159,6 +160,7 @@ public partial class App : Application
         {
             CreateTray();
             FinishStartup(openLockSetup: !launchTaskMgr);
+            ShowPendingModes();
             WarmBootLater(); // Intro samt Video im Hintergrund bereitstellen
             if (launchTaskMgr) Dispatcher.BeginInvoke(() => OpenTaskManager(force: true), DispatcherPriority.Loaded);
         }
@@ -167,7 +169,7 @@ public partial class App : Application
     void StartWithIntro()
     {
         TraceLabel("Intro startet");
-        PlayBoot(null); // erstes sichtbares Bild ist das Intro
+        PlayStartupIntro(); // erstes sichtbares Bild ist das Intro
         // Tray, Widgets und Taskleiste entstehen dahinter
         Dispatcher.BeginInvoke(() => { CreateTray(); FinishStartup(); }, DispatcherPriority.Background);
     }
@@ -542,6 +544,7 @@ public partial class App : Application
         _search?.HideSearch();
         center?.Close();
         SetEditMode(false);
+        if (_modeWindow != null) { _modeWindow.Close(); _modesPending = true; }
 
         foreach (var scr in WF.Screen.AllScreens.Where(s => !s.Primary))
         {
@@ -581,7 +584,8 @@ public partial class App : Application
         bool openTaskMgr = _taskMgrPending;
         _taskMgrPending = false;
         // Erst das Intro (deckt den Bildschirm ab), dann kommt der Desktop zum Vorschein – kein Flackern
-        if (boot) PlayBoot(null);
+        if (boot) PlayStartupIntro();
+        else ShowPendingModes();
         foreach (var b in _blackouts) b.Close();
         _blackouts.Clear();
         if (openTaskMgr) Dispatcher.BeginInvoke(() => OpenTaskManager(force: true), DispatcherPriority.Loaded);

@@ -64,6 +64,7 @@ public partial class SettingsWindow
         AddQuickBtn("Mauszeiger", () => ShowPage("cursor"));
         AddQuickBtn(App.Current.EditMode ? "Anordnen beenden" : "Widgets anordnen", () => { App.Current.SetEditMode(!App.Current.EditMode); RefreshPage("home"); });
         AddQuickBtn("Vorlagen", () => ShowPage("presets"));
+        AddQuickBtn("Startmodi", () => ShowPage("startmodes"));
         AddQuickBtn("Start-Intro testen", () => { SaveNow(); App.Current.PlayBoot(null); });
 
         p.Children.Add(Card(
