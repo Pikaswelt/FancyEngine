@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using System.Windows.Media;
 using Microsoft.Win32;
 
@@ -36,7 +37,23 @@ public static class TitlebarEngine
     static readonly List<IntPtr> Hooks = new();
     static Native.WinEventProc? _proc;
     static IntPtr _active;
-    static bool _on;
+    static volatile bool _on;
+
+    // Fremde Fenster antworten beliebig langsam. Alles, was auf sie wartet, läuft deshalb nacheinander
+    // im Hintergrund – im UI-Thread fror FancyEngine beim Start sekundenlang ein ("antwortet nicht").
+    static readonly object WorkLock = new();
+    static Task _work = Task.CompletedTask;
+    static volatile int _styleRun;
+
+    static void Queue(Action work)
+    {
+        lock (WorkLock)
+            _work = _work.ContinueWith(_ =>
+            {
+                try { work(); }
+                catch (Exception ex) { Config.Log(ex); }
+            }, TaskScheduler.Default);
+    }
     static uint _caption, _text, _textDim, _border, _borderDim, _darkFlag;
 
     // Gesicherter Originalzustand der Windows-DWM-Titelleisten-Registry
@@ -79,8 +96,14 @@ public static class TitlebarEngine
             Hooks.Add(Native.SetWinEventHook(Native.EVENT_SYSTEM_FOREGROUND, Native.EVENT_SYSTEM_FOREGROUND, IntPtr.Zero, _proc, 0, 0, flags));
         }
         _active = Native.GetForegroundWindow();
-        // alle offenen Fenster sofort einfärben und Rahmen neu zeichnen
-        Native.EnumWindows((h, _) => { Style(h, forceRepaint: true); return true; }, IntPtr.Zero);
+        // alle offenen Fenster einfärben und Rahmen neu zeichnen; ein neuerer Durchlauf löst den alten ab
+        int run = ++_styleRun;
+        Queue(() => Native.EnumWindows((h, _) =>
+        {
+            if (!_on || run != _styleRun) return false;
+            Style(h, forceRepaint: true);
+            return true;
+        }, IntPtr.Zero));
     }
 
     public static void Stop()
@@ -88,11 +111,33 @@ public static class TitlebarEngine
         foreach (var h in Hooks) if (h != IntPtr.Zero) Native.UnhookWinEvent(h);
         Hooks.Clear();
         _proc = null;
-        RestoreDwmRegistryColor();
-        if (!_on) return;
-        _on = false;
-        foreach (var h in Touched)
+        if (_on)
         {
+            _on = false;
+            _styleRun++;
+            Queue(ResetTouched);
+        }
+        RestoreDwmRegistryColor();
+        // Beim Beenden kurz warten, damit die Fenster ihre normale Farbe zurückbekommen
+        if (App.Exiting)
+        {
+            Task pending;
+            lock (WorkLock) pending = _work;
+            pending.Wait(TimeSpan.FromSeconds(3));
+        }
+    }
+
+    static void ResetTouched()
+    {
+        IntPtr[] windows;
+        lock (Touched)
+        {
+            windows = [.. Touched];
+            Touched.Clear();
+        }
+        foreach (var h in windows)
+        {
+            if (_on) return; // inzwischen wieder eingeschaltet
             if (!Native.IsWindow(h)) continue;
             uint d = DWM_DEFAULT;
             DwmSetWindowAttribute(h, DWMWA_CAPTION_COLOR, ref d, 4);
@@ -100,7 +145,6 @@ public static class TitlebarEngine
             DwmSetWindowAttribute(h, DWMWA_BORDER_COLOR, ref d, 4);
             ForceFrameRepaint(h);
         }
-        Touched.Clear();
     }
 
     static void ApplyDwmRegistryColor(Color capCol)
@@ -125,7 +169,7 @@ public static class TitlebarEngine
             k.SetValue("AccentColor", unchecked((int)abgr), RegistryValueKind.DWord);
             k.SetValue("AccentColorInactive", unchecked((int)abgrInactive), RegistryValueKind.DWord);
             _lastSyncedDwmColor = abgr;
-            BroadcastThemeChange(capCol);
+            Queue(() => BroadcastThemeChange(capCol));
         }
         catch (Exception ex) { Config.Log(ex); }
     }
@@ -142,7 +186,7 @@ public static class TitlebarEngine
             RestoreVal(k, "ColorPrevalence", _origColorPrevalence);
             RestoreVal(k, "AccentColor", _origAccentColor);
             RestoreVal(k, "AccentColorInactive", _origAccentColorInactive);
-            BroadcastThemeChange(null);
+            Queue(() => BroadcastThemeChange(null));
         }
         catch (Exception ex) { Config.Log(ex); }
     }
@@ -198,14 +242,17 @@ public static class TitlebarEngine
         DwmSetWindowAttribute(h, DWMWA_TEXT_COLOR, ref text, 4);
         DwmSetWindowAttribute(h, DWMWA_BORDER_COLOR, ref border, 4);
         if (forceRepaint) ForceFrameRepaint(h);
-        if (Touched.Count > 2000) Touched.RemoveWhere(x => !Native.IsWindow(x));
-        Touched.Add(h);
+        lock (Touched)
+        {
+            if (Touched.Count > 2000) Touched.RemoveWhere(x => !Native.IsWindow(x));
+            Touched.Add(h);
+        }
     }
 
     static void ForceFrameRepaint(IntPtr h)
     {
         Native.SetWindowPos(h, IntPtr.Zero, 0, 0, 0, 0,
-            Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE | Native.SWP_FRAMECHANGED);
+            Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE | Native.SWP_FRAMECHANGED | Native.SWP_ASYNCWINDOWPOS);
     }
 
     static bool IsExcludedProcess(IntPtr h)

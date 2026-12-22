@@ -140,8 +140,15 @@ public partial class App : Application
             // Zuerst sofort den Sperrbildschirm zeigen (mit oder ohne PIN), erst danach den Rest aufbauen.
             // Das Intro bzw. --taskmgr startet direkt nach dem Entsperren (OnUnlocked) und ist bis dahin schon bereit.
             _taskMgrPending = launchTaskMgr;
+            TraceMark(null);
             Lock();
-            Dispatcher.BeginInvoke(() => { CreateTray(); WarmBoot(); FinishStartup(openLockSetup: !launchTaskMgr); }, DispatcherPriority.Background);
+            TraceMark("Sperrbildschirm");
+            Dispatcher.BeginInvoke(() =>
+            {
+                TraceMark(null); CreateTray(); TraceMark("Tray");
+                WarmBoot(); TraceMark("Intro vorwärmen");
+                FinishStartup(openLockSetup: !launchTaskMgr);
+            }, DispatcherPriority.Background);
         }
         else if (_bootPending)
         {
@@ -219,11 +226,19 @@ public partial class App : Application
         _hostWait.Start();
     }
 
-    void FinishStartup(bool openLockSetup = true)
+    async void FinishStartup(bool openLockSetup = true)
     {
-        ApplySettings();
+        // Zwischen den Schritten Eingaben und Zeichnen durchlassen – am Stück meldet Windows "antwortet nicht"
+        TraceMark(null);
+        foreach (var step in ApplySteps())
+        {
+            TraceMark(step);
+            await Dispatcher.Yield(DispatcherPriority.Background);
+            if (Exiting) return;
+            TraceMark(null);
+        }
         if (openLockSetup && !Config.HasPin && Config.Current.LockOnStart) { /* LockScreen funktioniert auch ohne PIN */ }
-        Dispatcher.BeginInvoke(() =>
+        _ = Dispatcher.BeginInvoke(() =>
         {
             TraceLabel("Alles bereit");
             // Läuft das Intro, wartet alles andere: das Video soll die Leitung für sich haben
@@ -235,20 +250,27 @@ public partial class App : Application
     /// <summary>Was im Hintergrund nachläuft: App-Liste, Startmenü-Eintrag, Autostart, Hintergrund-Video.</summary>
     void StartWork()
     {
+        TraceMark(null);
         _ = AppIndex.GetAsync();                            // App-Liste erst nach dem Start vorwärmen
         Install.EnsureRegistered();                         // Startmenü + "Installierte Apps"
         System.Threading.Tasks.Task.Run(Autostart.Upgrade); // Autostart ohne Windows-Startverzögerung
         try { System.Diagnostics.Process.GetCurrentProcess().PriorityClass = System.Diagnostics.ProcessPriorityClass.Normal; } catch { }
+        TraceMark("Registrierung");
         WallpaperEngine.Apply();
+        TraceMark("Hintergrund-Video");
         RgbEngine.Init();
         KeyboardRgbEngine.Init();
         FancyMcpServer.Apply();
         _workStarted = true;
         UsageTracker.Apply();
         ProfileManager.Evaluate();
+        TraceMark("RGB/Profile");
         NotificationCenter.Apply();                         // eigene Benachrichtigungen
+        TraceMark("Benachrichtigungen");
         PrewarmLauncher();                                  // Startmenü + Bild/Video im Hintergrund vorwärmen (0 ms Öffnen)
+        TraceMark("Startmenü vorwärmen");
         PrewarmSearch();                                    // Custom Windows-Suche im Hintergrund vorwärmen (0 ms Öffnen)
+        TraceMark("Suche vorwärmen");
         AutoUpdater.ScheduleAutoCheck();                    // prüft beim Start und alle 2 Minuten auf GitHub-Updates (einmaliges Popup pro Sitzung)
         if (!_booting) Native.TrimMemory();
     }
@@ -292,6 +314,13 @@ public partial class App : Application
     /// <summary>Übernimmt geänderte Einstellungen sofort, ohne Neustart.</summary>
     public void ApplySettings()
     {
+        TraceMark(null);
+        foreach (var step in ApplySteps()) TraceMark(step);
+    }
+
+    /// <summary>Die einzelnen Schritte von <see cref="ApplySettings"/>; beim Start liegt dazwischen jeweils eine Pause.</summary>
+    IEnumerable<string> ApplySteps()
+    {
         var s = Config.Current;
 
         // "Fest im Desktop verankern" umgeschaltet -> alle Widgets neu aufbauen
@@ -305,7 +334,7 @@ public partial class App : Application
         // Verankern gewünscht, aber Explorer noch nicht bereit -> jetzt als Fenster, gleich danach eingehängt
         if (DesktopLayer.CanEmbed && !DesktopLayer.HostReady) WaitForDesktopHost();
 
-        ApplyWidgets();
+        foreach (var widget in ApplyWidgetSteps()) yield return widget;
 
         // Desktop-Apps: ein Symbol-Widget pro App (nur auf Monitoren, die Desktop-Apps erlauben)
         var wanted = s.DesktopApps
@@ -328,19 +357,27 @@ public partial class App : Application
                 w = new DesktopAppWidget(app);
                 _widgets[key] = w;
                 w.Show();
+                yield return "Desktop-App";
             }
         }
         DesktopLayer.SetHideIcons(s.HideDesktopIcons);
         DesktopLayer.EnsureHooks();
+        yield return "DesktopLayer";
         // Während das Intro läuft kein zweites Video starten – das würde das Intro ausbremsen
         if (!_booting) WallpaperEngine.Apply();
+        yield return "Wallpaper";
         TaskbarEngine.Apply();
+        yield return "Taskbar";
         TaskbarHider.Apply();
+        yield return "TaskbarHider";
         TitlebarEngine.Apply();
+        yield return "Titlebar";
         WindowSwipeEngine.Apply();
         LinuxWindowDragEngine.Apply();
         WobblyWindowEngine.Apply();
+        yield return "Fenstereffekte";
         TaskbarShellHook.Apply();
+        yield return "TaskbarShellHook";
 
         // Win+L durch FancyEngine-Video-Sperrbildschirm ersetzen (wenn aktiviert)
         if (s.ReplaceWinLock) WinLockPolicy.SetEnabled(true, allowElevate: false);
@@ -359,11 +396,16 @@ public partial class App : Application
         _kb.Update();
         if (_workStarted) NotificationCenter.Apply();
 
+        yield return "WinLock/Tastatur";
         VolumeEngine.Apply();
+        yield return "Volume";
         RgbEngine.Apply();
         KeyboardRgbEngine.Apply();
+        yield return "RGB";
         FancyMcpServer.Apply();
+        yield return "MCP";
         CursorEngine.Apply();
+        yield return "Cursor";
 
         if (s.AutoLockMinutes > 0) _idleTimer.Start();
         else _idleTimer.Stop();
@@ -385,6 +427,11 @@ public partial class App : Application
     }
 
     internal void ApplyWidgets()
+    {
+        foreach (var _ in ApplyWidgetSteps()) { }
+    }
+
+    IEnumerable<string> ApplyWidgetSteps()
     {
         var s = Config.Current;
         var available = WidgetTypes;
@@ -409,6 +456,7 @@ public partial class App : Application
                 w = create();
                 _widgets[key] = w;
                 w.Show();
+                yield return "Widget " + key;
             }
             else if (!on && w != null)
             {
@@ -674,6 +722,21 @@ public partial class App : Application
     {
         if (!Trace) return;
         try { System.IO.File.WriteAllText(System.IO.Path.Combine(Config.Dir, "startup.txt"), $"Start {DateTime.Now:HH:mm:ss.fff} ({Native.SinceBoot():0.0} s nach Systemstart, Prozess +{Native.SinceStart():0} ms)"); } catch { }
+    }
+
+    static long _markTicks;
+
+    /// <summary>Dauer seit der letzten Marke – zeigt, welcher Startschritt den UI-Thread aufhält.</summary>
+    static void TraceMark(string? step)
+    {
+        if (!Trace) return;
+        var now = System.Diagnostics.Stopwatch.GetTimestamp();
+        if (step != null)
+        {
+            var ms = System.Diagnostics.Stopwatch.GetElapsedTime(_markTicks, now).TotalMilliseconds;
+            if (ms >= 15) TraceLabel($"  {step} dauerte {ms:0} ms, fertig bei");
+        }
+        _markTicks = System.Diagnostics.Stopwatch.GetTimestamp();
     }
 
     static void TraceLabel(string label)
