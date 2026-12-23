@@ -13,5 +13,8 @@
     <Compile Include="../Extensions/Automation/ProfileRules.cs" />
     <Compile Include="../Extensions/Plugins/ShellActions.cs" />
     <Compile Include="../Core/Store/StoreCatalog.cs" />
+    <Compile Include="../Core/LoadProgress.cs" />
+    <Compile Include="../Core/HookChain.cs" />
+    <Compile Include="../Core/UpdateChecksum.cs" />
   </ItemGroup>
 </Project>

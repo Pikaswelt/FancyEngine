@@ -107,4 +107,46 @@ Check(fallbackCat.Widgets.Count == 3 && fallbackCat.Widgets.All(w => StoreCatalo
 var parsedCat = StoreCatalogRules.ParseCatalog("""{"schemaVersion":1,"widgets":[{"id":"demo-w","name":"Demo","kind":"web","entry":"index.html"}],"layouts":[{"id":"demo-l","name":"Demo Layout"}]}""");
 Check(parsedCat != null && parsedCat.Widgets.Count == 1 && StoreCatalogRules.WidgetKeyFor(parsedCat.Widgets[0]) == "store:demo-w" && parsedCat.Layouts.Count == 1, "Katalog-Parser");
 
+using (var data = new MemoryStream("abc"u8.ToArray()))
+    Check(StoreCatalogRules.VerifySha256(data, "BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD"), "SHA-256 aus Stream");
+
+// Update-Prüfsumme
+var hash = new string('a', 64);
+string Release(string digest) => $$"""{"assets":[{"name":"Setup.exe","digest":"sha256:{{new string('b', 64)}}"},{"name":"FancyEngine-win-x64.zip","digest":{{digest}}}]}""";
+Check(UpdateChecksum.FromRelease(Release($"\"sha256:{hash}\""), "FancyEngine-win-x64.zip") == hash, "Prüfsumme des richtigen Assets");
+Check(UpdateChecksum.FromRelease(Release("null"), "FancyEngine-win-x64.zip") == null, "Release ohne Prüfsumme");
+Check(UpdateChecksum.FromRelease(Release($"\"sha512:{hash}\""), "FancyEngine-win-x64.zip") == null, "Fremdes Verfahren");
+Check(UpdateChecksum.FromRelease("<html>", "x.zip") == null && UpdateChecksum.FromRelease("[]", "x.zip") == null, "Unerwartete API-Antwort");
+Check(UpdateChecksum.FromFile($"{hash.ToUpper()}  FancyEngine-win-x64.zip\r\n", "FancyEngine-win-x64.zip") == hash, "sha256sum-Datei");
+Check(UpdateChecksum.FromFile($"{hash} *FancyEngine-win-x64.zip", "FancyEngine-win-x64.zip") == hash && UpdateChecksum.FromFile(hash, "x.zip") == hash, "Binärmarke und nackter Hash");
+Check(UpdateChecksum.FromFile($"{hash}  anderes.zip", "FancyEngine-win-x64.zip") == null && UpdateChecksum.FromFile("Not Found", "x.zip") == null, "Falsche Datei");
+
+// Ladebalken
+var load = new LoadProgress(4);
+Check(load.Value == 0, "Ladebalken beginnt leer");
+load.Step(); load.Step();
+Check(load.Value == 0.5, "Halb geladen");
+for (int i = 0; i < 9; i++) load.Step();
+Check(load.Value == 0.95, "Erst voll, wenn wirklich fertig");
+load.Complete();
+Check(load.Value == 1, "Fertig geladen");
+Check(LoadProgress.Glide(0.6, 0.4, 1) == 0.6 && LoadProgress.Glide(0, 1, 0.1) is > 0.3 and < 0.7 && LoadProgress.Glide(0, 1, 5) > 0.999, "Balken gleitet nur vorwärts");
+
+// Hook-Kette
+var chain = new HookChain<int>();
+var calls = new List<string>();
+var errors = 0;
+bool First(int message, in int info) { calls.Add("a"); return false; }
+bool Second(int message, in int info) { calls.Add("b"); return info == 7; }
+bool Broken(int message, in int info) => throw new InvalidOperationException();
+bool Send(int info) { calls.Clear(); return chain.Dispatch(1, info, _ => errors++); }
+Check(chain.IsEmpty && !Send(7), "Leere Kette schluckt nichts");
+chain.Add(First); chain.Add(Second); chain.Add(Second);
+Check(!Send(1) && calls.SequenceEqual(["b", "a"]), "Zuletzt angemeldet kommt zuerst, doppelt zählt einmal");
+Check(Send(7) && calls.SequenceEqual(["b"]), "Wer schluckt, beendet die Kette");
+chain.Add(Broken);
+Check(!Send(1) && errors == 1 && calls.Count == 2, "Fehler hält die Kette nicht auf");
+chain.Remove(Broken); chain.Remove(Second);
+Check(!Send(7) && calls.SequenceEqual(["a"]), "Abgemeldet");
+
 Console.WriteLine($"{count} Prüfungen erfolgreich.");
