@@ -149,4 +149,36 @@ Check(!Send(1) && errors == 1 && calls.Count == 2, "Fehler hält die Kette nicht
 chain.Remove(Broken); chain.Remove(Second);
 Check(!Send(7) && calls.SequenceEqual(["a"]), "Abgemeldet");
 
+// Musik
+const string id = "6rqhFgbbKwnb9MLmUQDhG6";
+Check(SpotifyLink.Parse($" https://open.spotify.com/intl-de/track/{id}?si=abc ")?.Uri == $"spotify:track:{id}", "Web-Link mit Sprache und Zusatz");
+Check(SpotifyLink.Parse($"open.spotify.com/playlist/{id}")?.Kind == "playlist" && SpotifyLink.Parse($"spotify:album:{id}")?.Name == "Album", "Playlist und Album");
+Check(SpotifyLink.Parse($"spotify:user:chris:playlist:{id}")?.Uri == $"spotify:playlist:{id}", "Alte Playlist-Adresse");
+Check(new[] { "", null, "C:\\Musik\\a.mp3", $"https://evil.example/open.spotify.com/track/{id}", $"https://open.spotify.com/artist/{id}", "spotify:track:kurz", $"spotify:track:{id}x", $"spotify:track:{id} --flag", $"file:///spotify:track:{id}" }
+    .All(t => SpotifyLink.Parse(t) == null), "Alles andere wird nicht geöffnet");
+Check(SpotifyLink.LooksLike("https://spotify.link/abc") && !SpotifyLink.LooksLike("C:\\Spotify\\a.mp3"), "Kurzlink wird erkannt, aber nicht als Datei verwechselt");
+Check(MusicRules.Area(true, true, true, true) == MusicArea.Lock && MusicRules.Area(false, true, true, true) == MusicArea.Boot &&
+      MusicRules.Area(false, false, true, true) == MusicArea.Modes && MusicRules.Area(false, false, false, true) == MusicArea.Desktop &&
+      MusicRules.Area(false, false, false, false) == MusicArea.None, "Was oben liegt, bestimmt die Musik");
+Check(MusicRules.Decide("duck", true, false) == MusicAction.Duck && MusicRules.Decide("duck", true, true) == MusicAction.Pause &&
+      MusicRules.Decide("pause", true, false) == MusicAction.Pause && MusicRules.Decide("ignore", true, true) == MusicAction.Play &&
+      MusicRules.Decide("pause", false, false) == MusicAction.Play, "Umgang mit fremdem Ton");
+Check(MusicRules.Gain(2, MusicAction.Play) == 1 && MusicRules.Gain(0.5, MusicAction.Play) == 0.25f && MusicRules.Gain(0.5, MusicAction.Duck) < 0.1f, "Lautstärke");
+var gate = new OtherAudioGate();
+Check(gate.Report(true, 0), "Läuft beim Start schon Ton, gleich warten");
+Check(gate.Report(false, 100) && gate.Report(false, 2000) && !gate.Report(false, 2700), "Erst nach einer Pause weiterspielen");
+Check(!gate.Report(true, 3000) && !gate.Report(false, 3400) && !gate.Report(true, 3500), "Kurzer Hinweiston zählt nicht");
+Check(gate.Report(true, 4500), "Anhaltender Ton zählt");
+var ramp = new GainRamp();
+ramp.To(1, 4);
+Check(ramp.Next() == 0.25f && !ramp.Settled, "Blende beginnt leise");
+for (int i = 0; i < 3; i++) ramp.Next();
+Check(ramp.Settled && ramp.Value == 1, "Blende kommt an");
+ramp.To(0, 0);
+Check(ramp.Settled && ramp.Value == 0, "Sofort stumm");
+var music = JsonSerializer.Deserialize<MusicOptions>("""{"Boot":null,"Lock":{"Source":null,"Volume":9},"OtherAudio":"x"}""")!;
+music.Normalize();
+Check(music.Lock.Volume == 1 && music.OtherAudio == "pause" && new[] { MusicArea.Desktop, MusicArea.Boot, MusicArea.Lock, MusicArea.Modes }
+    .All(a => music.Slot(a) is { Enabled: false, Source: "" }) && music.Slot(MusicArea.None) == null, "Kaputte Werte werden repariert, alles aus");
+
 Console.WriteLine($"{count} Prüfungen erfolgreich.");

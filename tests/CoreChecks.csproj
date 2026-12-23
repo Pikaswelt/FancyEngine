@@ -16,5 +16,6 @@
     <Compile Include="../Core/LoadProgress.cs" />
     <Compile Include="../Core/HookChain.cs" />
     <Compile Include="../Core/UpdateChecksum.cs" />
+    <Compile Include="../Core/Music/MusicRules.cs" />
   </ItemGroup>
 </Project>
