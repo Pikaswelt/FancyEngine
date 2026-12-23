@@ -8,7 +8,7 @@ Ein persönlicher Desktop für Windows. Wechsle zwischen Spielen und Arbeit, ord
 
 ## Dein erster Desktop
 
-**Alpenlicht** zeigt beim ersten Start nur Uhr, Datum und Dock. Das mitgelieferte Alpenbild liegt auf der FancyEngine-Ebene. Dein Windows-Hintergrund bleibt erhalten. Bei einer vorhandenen Einrichtung bleiben deine gespeicherten Widgets und Positionen bestehen. Du findest das neue Layout unter **Vorlagen**.
+**Alpenlicht** zeigt beim ersten Start nur Uhr, Datum und Dock. Das mitgelieferte Alpenbild liegt auf der FancyEngine-Ebene. Dein Windows-Hintergrund bleibt erhalten. Bei einer vorhandenen Einrichtung bleiben deine gespeicherten Widgets und Positionen bestehen. Du findest das neue Layout unter **Vorlagen**. Das Alpenbild mit dem Porsche ist KI-generiert.
 
 - **Offene Fenster** zeigt deine geöffneten Apps. Aktiviere ein Fenster oder platziere es links, rechts oder über die gesamte Arbeitsfläche eines Monitors.
 - **Kontrollzentrum** öffnet sich mit `Strg+Alt+K`. Wechsle das Profil, regle die Lautstärke und steuere deine Musik.
@@ -81,7 +81,7 @@ Einstellungen → **Lautstärke**: Headset/Lautsprecher, jede App einzeln und da
 ## Außerdem
 
 - **Einstellungen** mit Seitenleiste: Desktop, Dock, Aussehen (Akzentfarbe, Schrift), Sperrbildschirm, Start-Animation, System. Jede Änderung gilt sofort.
-- **Start-Animation**: Eine Leuchtlinie wächst zur Welle, dein Name baut sich Buchstabe für Buchstabe auf. Optional läuft stattdessen ein eigenes Video – das wird schon beim Start im Hintergrund geöffnet und bleibt bereit, damit die Animation **ohne Verzögerung** kommt.
+- **Start-Animation**: Eine Leuchtlinie wächst zur Welle, dein Name baut sich Buchstabe für Buchstabe auf. Optional läuft stattdessen ein eigenes Video – das wird außerhalb des Bildschirms geöffnet und erst gezeigt, wenn das erste Bild steht. Danach wird es wieder freigegeben. Ist ein Hintergrundbild gesetzt (bei Neuinstallationen immer), dient die Animation auch als Ladebildschirm: Sie bleibt mit Fortschrittsbalken stehen, bis der Desktop fertig ist.
 - **Sperrbildschirm mit PIN**: Uhr, weichgezeichneter Hintergrund und Ziffernblock. Gesperrt wird beim Start, nach Inaktivität und nach dem Standby.
 - **Startmenü** mit Suche über alle Apps (`Strg+Alt+Leertaste`), optional auch über die Windows-Taste.
 
