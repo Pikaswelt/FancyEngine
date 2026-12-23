@@ -91,7 +91,7 @@ internal static class DesktopLayer
         {
             // Läuft im Closed-Ereignis: EnsureHandle wirft dort und bräche das restliche Aufräumen des Fensters ab.
             // Ist das Handle schon weg, räumt der nächste Z-Order-Durchlauf den Eintrag weg.
-            BottomHandles.Remove(new WindowInteropHelper(w).Handle);
+            BottomHandles.Remove(new System.Windows.Interop.WindowInteropHelper(w).Handle);
         }
     }
 
