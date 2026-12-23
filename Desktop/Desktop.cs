@@ -89,8 +89,9 @@ internal static class DesktopLayer
         Attached.Remove(w);
         if (Embedded.Remove(w))
         {
-            var h = Native.Handle(w);
-            BottomHandles.Remove(h);
+            // Läuft im Closed-Ereignis: EnsureHandle wirft dort und bräche das restliche Aufräumen des Fensters ab.
+            // Ist das Handle schon weg, räumt der nächste Z-Order-Durchlauf den Eintrag weg.
+            BottomHandles.Remove(new WindowInteropHelper(w).Handle);
         }
     }
 
