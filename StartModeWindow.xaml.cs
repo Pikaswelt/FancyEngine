@@ -45,8 +45,14 @@ public partial class App
             var window = new StartModeWindow(preview);
             _modeWindow = window;
             window.Closed += (_,_) => _modeWindow = null;
-            window.ShowActivated = !_booting;
             window.IsEnabled = !_booting;
+            if (_booting)
+            {
+                // Hinter dem Intro ohne Fokus. WPF verbietet das bei maximierten Fenstern, darum vorerst nur bildschirmfüllend.
+                window.ShowActivated = false;
+                window.WindowState = WindowState.Normal;
+                Native.PlaceOn(window, Native.PrimaryScreenBounds(), topmost: false);
+            }
             window.Show();
             if (!_booting) window.Reveal();
         }
@@ -110,6 +116,8 @@ public partial class StartModeWindow : Window
     internal void Reveal()
     {
         IsEnabled = true;
+        ShowActivated = true;
+        WindowState = WindowState.Maximized;
         Topmost = true;
         Native.ForceForeground(this);
         Focus();
