@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using System.Windows;
 using System.Windows.Media;
 using WF = System.Windows.Forms;
@@ -42,21 +43,19 @@ public static class LinuxWindowDragEngine
     [DllImport("user32.dll")] static extern bool RedrawWindow(IntPtr hwnd, IntPtr lprcUpdate, IntPtr hrgnUpdate, uint flags);
     [DllImport("user32.dll")] static extern bool IsHungAppWindow(IntPtr hwnd);
 
-    enum DragMode { None, Move, Resize }
+    enum DragMode { Move, Resize }
 
-    static Native.LowLevelMouseProc? _proc;
-    static IntPtr _hook;
-    static bool _on;
+    static volatile bool _on;
     static bool _renderingHooked;
 
-    // Aktiver Drag-Zustand (vom Maus-Hook beschrieben, im Render-Tick angewendet)
-    static DragMode _mode;
-    static IntPtr _hwnd;
-    static int _startMouseX, _startMouseY;
-    static int _curMouseX, _curMouseY;
-    static int _origLeft, _origTop, _origWidth, _origHeight;
-    static int _resizeDirX, _resizeDirY; // -1 = links/oben, 0 = Mitte, +1 = rechts/unten
-    static bool _dirty;
+    /// <summary>Laufender Drag. Entsteht fertig auf dem Hook-Thread und ändert sich nie: der Render-Tick sieht nie halbe Werte.</summary>
+    /// <param name="DirX">-1 = links, 0 = Mitte, +1 = rechts</param>
+    /// <param name="DirY">-1 = oben, 0 = Mitte, +1 = unten</param>
+    sealed record Drag(DragMode Mode, IntPtr Hwnd, int MouseX, int MouseY, int Left, int Top, int Width, int Height, int DirX, int DirY);
+
+    static volatile Drag? _drag;
+    static long _mousePos; // x und y in einem Wert, vom Hook-Thread beschrieben
+    static volatile bool _dirty;
     static bool _addedLayered;
     static IntPtr _translucentHwnd;
     static HashSet<uint> _ownPids = new();
@@ -72,21 +71,15 @@ public static class LinuxWindowDragEngine
         }
         if (_on) return;
         _on = true;
-        _proc ??= MouseHookCallback;
-        _hook = Native.SetWindowsHookEx(Native.WH_MOUSE_LL, _proc, Native.GetModuleHandle(null), 0);
-        if (_hook == IntPtr.Zero) _on = false;
+        InputHooks.AddMouse(OnMouse);
     }
 
     public static void Stop()
     {
         _on = false;
-        EndDrag(restoreOnly: true);
-        if (_hook != IntPtr.Zero)
-        {
-            Native.UnhookWindowsHookEx(_hook);
-            _hook = IntPtr.Zero;
-        }
-        StopRendering();
+        InputHooks.RemoveMouse(OnMouse);
+        _drag = null;
+        FinishDrag();
     }
 
     static bool IsDown(int vk) => (Native.GetAsyncKeyState(vk) & 0x8000) != 0;
@@ -102,43 +95,32 @@ public static class LinuxWindowDragEngine
         };
     }
 
-    static IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
+    static bool OnMouse(int msg, in Native.MSLLHOOKSTRUCT info)
     {
-        if (nCode >= 0 && _on && !App.Current.IsCovered)
+        if (!_on || App.Current.IsCovered) return false;
+        var drag = _drag;
+        switch (msg)
         {
-            int msg = (int)wParam;
-            var info = Marshal.PtrToStructure<Native.MSLLHOOKSTRUCT>(lParam);
-
-            if (msg == Native.WM_LBUTTONDOWN && _mode == DragMode.None && IsModifierPressed())
-            {
-                if (TryBeginDrag(info.pt, DragMode.Move))
-                    return new IntPtr(1); // Klick schlucken, damit die App darunter nichts auslöst
-            }
-            else if (msg == Native.WM_RBUTTONDOWN && _mode == DragMode.None &&
-                     Config.Current.LinuxDragRightResize && IsModifierPressed())
-            {
-                if (TryBeginDrag(info.pt, DragMode.Resize))
-                    return new IntPtr(1); // Rechtsklick schlucken (kein Kontextmenü)
-            }
-            else if (msg == Native.WM_MOUSEMOVE && _mode != DragMode.None)
-            {
-                _curMouseX = info.pt.x;
-                _curMouseY = info.pt.y;
+            // Klick schlucken, damit die App darunter nichts auslöst (rechts: kein Kontextmenü)
+            case Native.WM_LBUTTONDOWN when drag == null && IsModifierPressed():
+                return TryBeginDrag(info.pt, DragMode.Move);
+            case Native.WM_RBUTTONDOWN when drag == null && Config.Current.LinuxDragRightResize && IsModifierPressed():
+                return TryBeginDrag(info.pt, DragMode.Resize);
+            case Native.WM_MOUSEMOVE when drag != null:
+                Volatile.Write(ref _mousePos, Pack(info.pt));
                 _dirty = true;
-            }
-            else if (msg == Native.WM_LBUTTONUP && _mode == DragMode.Move)
-            {
-                EndDrag(restoreOnly: false);
-                return new IntPtr(1);
-            }
-            else if (msg == Native.WM_RBUTTONUP && _mode == DragMode.Resize)
-            {
-                EndDrag(restoreOnly: false);
-                return new IntPtr(1);
-            }
+                return false;
+            case Native.WM_LBUTTONUP when drag?.Mode == DragMode.Move:
+            case Native.WM_RBUTTONUP when drag?.Mode == DragMode.Resize:
+                _drag = null;
+                Application.Current?.Dispatcher.BeginInvoke(FinishDrag);
+                return true;
+            default:
+                return false;
         }
-        return Native.CallNextHookEx(_hook, nCode, wParam, lParam);
     }
+
+    static long Pack(Native.POINT pt) => ((long)pt.x << 32) | (uint)pt.y;
 
     static bool TryBeginDrag(Native.POINT pt, DragMode mode)
     {
@@ -167,36 +149,28 @@ public static class LinuxWindowDragEngine
             rect.right = newLeft + newW;
         }
 
-        _hwnd = root;
-        _mode = mode;
-        _startMouseX = _curMouseX = pt.x;
-        _startMouseY = _curMouseY = pt.y;
-        _origLeft = rect.left;
-        _origTop = rect.top;
-        _origWidth = Math.Max(160, rect.right - rect.left);
-        _origHeight = Math.Max(100, rect.bottom - rect.top);
-
+        int width = Math.Max(160, rect.right - rect.left);
+        int height = Math.Max(100, rect.bottom - rect.top);
+        int dirX = 0, dirY = 0;
         if (mode == DragMode.Resize)
         {
             // 3×3-Quadranten wie KDE/Hyprland: nächste Ecke oder Kante greifen
-            double rx = (double)(pt.x - _origLeft) / _origWidth;
-            double ry = (double)(pt.y - _origTop) / _origHeight;
-            _resizeDirX = rx < 0.33 ? -1 : rx > 0.67 ? 1 : 0;
-            _resizeDirY = ry < 0.33 ? -1 : ry > 0.67 ? 1 : 0;
-            if (_resizeDirX == 0 && _resizeDirY == 0)
-            {
-                // Mitte angeklickt -> Standard: rechts unten skalieren
-                _resizeDirX = 1;
-                _resizeDirY = 1;
-            }
+            double rx = (double)(pt.x - rect.left) / width;
+            double ry = (double)(pt.y - rect.top) / height;
+            dirX = rx < 0.33 ? -1 : rx > 0.67 ? 1 : 0;
+            dirY = ry < 0.33 ? -1 : ry > 0.67 ? 1 : 0;
+            if (dirX == 0 && dirY == 0) dirX = dirY = 1; // Mitte angeklickt -> Standard: rechts unten skalieren
         }
 
+        var drag = new Drag(mode, root, pt.x, pt.y, rect.left, rect.top, width, height, dirX, dirY);
+        Volatile.Write(ref _mousePos, Pack(pt));
         _dirty = false;
+        _drag = drag;
         Application.Current?.Dispatcher.BeginInvoke(() =>
         {
-            if (_hwnd == root && _mode != DragMode.None)
+            if (_drag == drag)
             {
-                if (_mode == DragMode.Move && Config.Current.WobblyWindowsEnabled)
+                if (mode == DragMode.Move && Config.Current.WobblyWindowsEnabled)
                     WobblyWindowEngine.BeginExternalDrag(root);
                 else
                     ApplyDragTranslucency(root);
@@ -296,26 +270,12 @@ public static class LinuxWindowDragEngine
         catch { }
     }
 
-    static void EndDrag(bool restoreOnly)
+    /// <summary>Räumt nach dem Loslassen auf (UI-Thread).</summary>
+    static void FinishDrag()
     {
-        _mode = DragMode.None;
-        _hwnd = IntPtr.Zero;
-        _dirty = false;
-        if (restoreOnly)
-        {
-            RestoreDragTranslucency();
-            WobblyWindowEngine.EndExternalDrag();
-            StopRendering();
-        }
-        else
-        {
-            Application.Current?.Dispatcher.BeginInvoke(() =>
-            {
-                RestoreDragTranslucency();
-                WobblyWindowEngine.EndExternalDrag();
-                StopRendering();
-            });
-        }
+        RestoreDragTranslucency();
+        WobblyWindowEngine.EndExternalDrag();
+        StopRendering();
     }
 
     static void EnsureRendering()
@@ -334,55 +294,56 @@ public static class LinuxWindowDragEngine
 
     static void OnRenderFrame(object? sender, EventArgs e)
     {
-        if (_mode == DragMode.None || _hwnd == IntPtr.Zero)
+        var drag = _drag;
+        if (drag == null)
         {
             RestoreDragTranslucency();
             StopRendering();
             return;
         }
-        if (!Native.IsWindow(_hwnd))
+        if (!Native.IsWindow(drag.Hwnd))
         {
-            EndDrag(restoreOnly: true);
+            Interlocked.CompareExchange(ref _drag, null, drag);
+            FinishDrag();
             return;
         }
         if (!_dirty) return;
         _dirty = false;
 
-        int dx = _curMouseX - _startMouseX;
-        int dy = _curMouseY - _startMouseY;
+        long mouse = Volatile.Read(ref _mousePos);
+        int dx = (int)(mouse >> 32) - drag.MouseX;
+        int dy = (int)mouse - drag.MouseY;
 
-        if (_mode == DragMode.Move)
+        if (drag.Mode == DragMode.Move)
         {
-            Native.SetWindowPos(_hwnd, IntPtr.Zero, _origLeft + dx, _origTop + dy, 0, 0, MoveFlags);
+            Native.SetWindowPos(drag.Hwnd, IntPtr.Zero, drag.Left + dx, drag.Top + dy, 0, 0, MoveFlags);
         }
-        else if (_mode == DragMode.Resize)
+        else
         {
             const int minW = 240, minH = 140;
-            int left = _origLeft, top = _origTop, width = _origWidth, height = _origHeight;
+            int left = drag.Left, top = drag.Top, width = drag.Width, height = drag.Height;
 
-            if (_resizeDirX < 0)
+            if (drag.DirX < 0)
             {
-                int newW = Math.Max(minW, _origWidth - dx);
-                left = _origLeft + (_origWidth - newW);
-                width = newW;
+                width = Math.Max(minW, drag.Width - dx);
+                left = drag.Left + (drag.Width - width);
             }
-            else if (_resizeDirX > 0)
+            else if (drag.DirX > 0)
             {
-                width = Math.Max(minW, _origWidth + dx);
-            }
-
-            if (_resizeDirY < 0)
-            {
-                int newH = Math.Max(minH, _origHeight - dy);
-                top = _origTop + (_origHeight - newH);
-                height = newH;
-            }
-            else if (_resizeDirY > 0)
-            {
-                height = Math.Max(minH, _origHeight + dy);
+                width = Math.Max(minW, drag.Width + dx);
             }
 
-            Native.SetWindowPos(_hwnd, IntPtr.Zero, left, top, width, height, ResizeFlags);
+            if (drag.DirY < 0)
+            {
+                height = Math.Max(minH, drag.Height - dy);
+                top = drag.Top + (drag.Height - height);
+            }
+            else if (drag.DirY > 0)
+            {
+                height = Math.Max(minH, drag.Height + dy);
+            }
+
+            Native.SetWindowPos(drag.Hwnd, IntPtr.Zero, left, top, width, height, ResizeFlags);
         }
     }
 

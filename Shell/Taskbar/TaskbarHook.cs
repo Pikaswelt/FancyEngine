@@ -29,17 +29,15 @@ internal static class TaskbarShellHook
 
     public readonly record struct HitTarget(TargetKind Kind, Native.RECT Rect, IntPtr TaskbarHwnd);
 
-    static Native.LowLevelMouseProc? _mouseProc;
-    static IntPtr _mouseHook;
     static Native.WinEventProc? _fgProc;
     static IntPtr _fgHook;
     static DispatcherTimer? _refreshTimer;
-    static bool _running;
+    static volatile bool _running;
 
     static volatile HitTarget[] _targets = Array.Empty<HitTarget>();
     static int _refreshing;
     static long _lastRefreshTicks;
-    static bool _swallowNextLButtonUp;
+    static volatile bool _swallowNextLButtonUp;
 
     static long _lastStartClickTicks;
     static long _lastSearchClickTicks;
@@ -47,6 +45,7 @@ internal static class TaskbarShellHook
 
     public static event Action? StartButtonClicked;
     public static event Action? NativeStartOpened;
+    /// <summary>Kommt vom Hook-Thread: Fenster nur per Dispatcher anfassen.</summary>
     internal static event Action<Native.POINT>? UnhandledMouseDown;
     public static event Action<Native.RECT>? SearchBoxClicked;
 
@@ -84,8 +83,7 @@ internal static class TaskbarShellHook
         _running = true;
         _swallowNextLButtonUp = false;
 
-        _mouseProc ??= MouseHookCallback;
-        _mouseHook = Native.SetWindowsHookEx(Native.WH_MOUSE_LL, _mouseProc, Native.GetModuleHandle(null), 0);
+        InputHooks.AddMouse(OnMouse);
 
         _fgProc ??= ForegroundHookCallback;
         _fgHook = Native.SetWinEventHook(
@@ -112,11 +110,7 @@ internal static class TaskbarShellHook
     {
         _running = false;
         _swallowNextLButtonUp = false;
-        if (_mouseHook != IntPtr.Zero)
-        {
-            Native.UnhookWindowsHookEx(_mouseHook);
-            _mouseHook = IntPtr.Zero;
-        }
+        InputHooks.RemoveMouse(OnMouse);
         if (_fgHook != IntPtr.Zero)
         {
             Native.UnhookWinEvent(_fgHook);
@@ -176,14 +170,12 @@ internal static class TaskbarShellHook
         });
     }
 
-    static IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
+    static bool OnMouse(int msg, in Native.MSLLHOOKSTRUCT info)
     {
-        if (nCode >= 0 && _running && !App.Current.IsCovered)
+        if (msg != Native.WM_MOUSEMOVE && _running && !App.Current.IsCovered)
         {
-            int msg = (int)wParam;
             if (msg == Native.WM_LBUTTONDOWN)
             {
-                var info = Marshal.PtrToStructure<Native.MSLLHOOKSTRUCT>(lParam);
                 var pt = info.pt;
                 if (TryHitTaskbarTarget(pt, out var hit))
                 {
@@ -192,7 +184,7 @@ internal static class TaskbarShellHook
                         _swallowNextLButtonUp = true;
                         NoteStartRequest();
                         Application.Current?.Dispatcher.BeginInvoke(() => StartButtonClicked?.Invoke());
-                        return new IntPtr(1);
+                        return true;
                     }
                     if (hit.Kind == TargetKind.Search && WantSearchIntercept)
                     {
@@ -200,21 +192,21 @@ internal static class TaskbarShellHook
                         NoteSearchRequest();
                         var rect = hit.Rect;
                         Application.Current?.Dispatcher.BeginInvoke(() => SearchBoxClicked?.Invoke(rect));
-                        return new IntPtr(1);
+                        return true;
                     }
                 }
             }
             else if (msg == Native.WM_LBUTTONUP && _swallowNextLButtonUp)
             {
                 _swallowNextLButtonUp = false;
-                return new IntPtr(1);
+                return true;
             }
             // Start/Suche wurden oben bereits behandelt. Alle anderen Klicks
             // auch bei unverändertem Vordergrund an das offene Menü melden.
             if (msg is Native.WM_LBUTTONDOWN or Native.WM_RBUTTONDOWN or Native.WM_MBUTTONDOWN)
-                UnhandledMouseDown?.Invoke(Marshal.PtrToStructure<Native.MSLLHOOKSTRUCT>(lParam).pt);
+                UnhandledMouseDown?.Invoke(info.pt);
         }
-        return Native.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+        return false;
     }
 
     static bool TryHitTaskbarTarget(Native.POINT pt, out HitTarget match)

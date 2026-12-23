@@ -55,10 +55,10 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
     readonly float[] _spectrum128 = new float[128];
     static readonly float[] HannWindow = BuildHann(2048);
 
-    bool _ready;
+    volatile bool _ready;
     bool _initializing;
     bool _disposed;
-    bool _suspended;
+    volatile bool _suspended;
     bool _pauseSyncing;
     bool _pausePending;
     bool _audioSubscribedByPage;
@@ -74,10 +74,7 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
     string? _loadedTarget;
     DateTime _loadedWriteUtc;
     uint _browserPid;
-    IntPtr _mouseHook;
-    Native.LowLevelMouseProc? _mouseProc;
-    IntPtr _keyHook;
-    Native.LowLevelKeyboardProc? _keyProc;
+    volatile IntPtr _hostHwnd; // für den Hook-Thread, der das WPF-Fenster nicht anfassen darf
     DateTime _lastLeftClickUtc = DateTime.MinValue;
     GlobalSystemMediaTransportControlsSessionManager? _mediaMgr;
     GlobalSystemMediaTransportControlsSession? _mediaSession;
@@ -119,7 +116,9 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
             Native.PlaceOn(this, _bounds, topmost: false);
             DesktopLayer.LockZOrder(this, noActivate: true);
             DesktopLayer.Attach(this, bottom: true, embed: DesktopLayer.CanEmbed, bounds: _bounds);
-            InstallMouseHook();
+            _hostHwnd = Native.Handle(this);
+            InputHooks.AddMouse(OnMouse);
+            InputHooks.AddKeys(OnKey);
         };
         Loaded += (_, _) =>
         {
@@ -133,7 +132,8 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
         Closed += (_, _) =>
         {
             _disposed = true;
-            UninstallMouseHook();
+            InputHooks.RemoveMouse(OnMouse);
+            InputHooks.RemoveKeys(OnKey);
             _bridgeTimer.Stop();
             if (_audioStartedByMe)
             {
@@ -598,36 +598,6 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
         _ = PushProjectPropertiesAsync(target ?? _loadedTarget);
     }
 
-    void InstallMouseHook()
-    {
-        if (_mouseHook == IntPtr.Zero)
-        {
-            _mouseProc = OnLowLevelMouse;
-            _mouseHook = Native.SetWindowsHookEx(Native.WH_MOUSE_LL, _mouseProc, Native.GetModuleHandle(null), 0);
-        }
-        if (_keyHook == IntPtr.Zero)
-        {
-            _keyProc = OnLowLevelKey;
-            _keyHook = Native.SetWindowsHookEx(Native.WH_KEYBOARD_LL, _keyProc, Native.GetModuleHandle(null), 0);
-        }
-    }
-
-    void UninstallMouseHook()
-    {
-        if (_mouseHook != IntPtr.Zero)
-        {
-            Native.UnhookWindowsHookEx(_mouseHook);
-            _mouseHook = IntPtr.Zero;
-        }
-        _mouseProc = null;
-        if (_keyHook != IntPtr.Zero)
-        {
-            Native.UnhookWindowsHookEx(_keyHook);
-            _keyHook = IntPtr.Zero;
-        }
-        _keyProc = null;
-    }
-
     public void UpdateBounds(System.Drawing.Rectangle bounds)
     {
         if (_bounds == bounds) return;
@@ -639,19 +609,17 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
             Native.PlaceOn(this, _bounds, topmost: false);
     }
 
-    IntPtr OnLowLevelKey(int nCode, IntPtr wParam, IntPtr lParam)
+    // Laufen auf dem Hook-Thread: _web nur im Dispatcher anfassen. _ready heißt, dass CoreWebView2 da ist.
+    bool OnKey(int msg, in Native.KBDLLHOOKSTRUCT kb)
     {
-        if (nCode >= 0 && _ready && !_suspended && !DesktopLayer.IsBoundsCovered(_bounds) && _web.CoreWebView2 != null)
+        if (_ready && !_suspended && !_disposed && !DesktopLayer.IsBoundsCovered(_bounds))
         {
-            int msg = wParam.ToInt32();
             if (msg is Native.WM_KEYDOWN or Native.WM_KEYUP)
             {
                 try
                 {
-                    var hostHwnd = Native.Handle(this);
-                    if (Native.IsDesktopForeground(hostHwnd))
+                    if (Native.IsDesktopForeground(_hostHwnd))
                     {
-                        var kb = Marshal.PtrToStructure<Native.KBDLLHOOKSTRUCT>(lParam);
                         (string Key, string Code, int Vk) mapped = kb.vkCode switch
                         {
                             0x20 => (" ", "Space", 32),
@@ -678,22 +646,19 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
                 catch { }
             }
         }
-        return Native.CallNextHookEx(_keyHook, nCode, wParam, lParam);
+        return false; // nur mithören
     }
 
-    IntPtr OnLowLevelMouse(int nCode, IntPtr wParam, IntPtr lParam)
+    bool OnMouse(int msg, in Native.MSLLHOOKSTRUCT info)
     {
-        if (nCode >= 0 && _ready && !_suspended && !DesktopLayer.IsBoundsCovered(_bounds) && _web.CoreWebView2 != null)
+        if (msg != Native.WM_MOUSEMOVE && _ready && !_suspended && !_disposed && !DesktopLayer.IsBoundsCovered(_bounds))
         {
-            int msg = wParam.ToInt32();
             if (msg is Native.WM_LBUTTONDOWN or Native.WM_LBUTTONUP or Native.WM_RBUTTONDOWN or Native.WM_RBUTTONUP
                 or Native.WM_MBUTTONDOWN or Native.WM_MBUTTONUP or Native.WM_MOUSEWHEEL)
             {
                 try
                 {
-                    var info = Marshal.PtrToStructure<Native.MSLLHOOKSTRUCT>(lParam);
-                    var hostHwnd = Native.Handle(this);
-                    if (_bounds.Contains(info.pt.x, info.pt.y) && Native.IsPointOverDesktop(info.pt.x, info.pt.y, hostHwnd))
+                    if (_bounds.Contains(info.pt.x, info.pt.y) && Native.IsPointOverDesktop(info.pt.x, info.pt.y, _hostHwnd))
                     {
                         var scr = _bounds;
                         int lx = Math.Clamp(info.pt.x - scr.Left, 0, scr.Width);
@@ -725,7 +690,7 @@ public sealed class WebWallpaperWindow : Window, IVideoSurface
                 catch { }
             }
         }
-        return Native.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+        return false; // nur mithören
     }
 
     static string VirtualHostForDir(string dir)

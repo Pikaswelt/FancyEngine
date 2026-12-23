@@ -37,12 +37,11 @@ public sealed class AppWallpaperWindow : Window, IVideoSurface
     };
 
     Process? _childProc;
-    IntPtr _childHwnd;
-    IntPtr _mouseHook;
-    Native.LowLevelMouseProc? _mouseProc;
+    volatile IntPtr _childHwnd;
+    volatile IntPtr _hostHwnd; // für den Hook-Thread, der das WPF-Fenster nicht anfassen darf
     CancellationTokenSource? _launchCts;
     string? _loadedManifest;
-    bool _paused;
+    volatile bool _paused;
     System.Drawing.Rectangle _bounds;
     readonly bool _isPrimary;
 
@@ -68,7 +67,8 @@ public sealed class AppWallpaperWindow : Window, IVideoSurface
             Native.PlaceOn(this, _bounds, topmost: false);
             DesktopLayer.LockZOrder(this, noActivate: true);
             DesktopLayer.Attach(this, bottom: true, embed: DesktopLayer.CanEmbed, bounds: _bounds);
-            InstallMouseHook();
+            _hostHwnd = Native.Handle(this);
+            InputHooks.AddMouse(OnMouse);
         };
         Loaded += (_, _) =>
         {
@@ -81,30 +81,13 @@ public sealed class AppWallpaperWindow : Window, IVideoSurface
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
         Closed += (_, _) =>
         {
-            UninstallMouseHook();
+            InputHooks.RemoveMouse(OnMouse);
             DesktopLayer.CoveredChanged -= OnCovered;
             Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPower;
             Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
             DesktopLayer.Detach(this);
             StopChildProcess();
         };
-    }
-
-    void InstallMouseHook()
-    {
-        if (_mouseHook != IntPtr.Zero) return;
-        _mouseProc = OnLowLevelMouse;
-        _mouseHook = Native.SetWindowsHookEx(Native.WH_MOUSE_LL, _mouseProc, Native.GetModuleHandle(null), 0);
-    }
-
-    void UninstallMouseHook()
-    {
-        if (_mouseHook != IntPtr.Zero)
-        {
-            Native.UnhookWindowsHookEx(_mouseHook);
-            _mouseHook = IntPtr.Zero;
-        }
-        _mouseProc = null;
     }
 
     public void UpdateBounds(System.Drawing.Rectangle bounds)
@@ -120,34 +103,32 @@ public sealed class AppWallpaperWindow : Window, IVideoSurface
             Native.MoveWindow(_childHwnd, 0, 0, _bounds.Width, _bounds.Height, true);
     }
 
-    IntPtr OnLowLevelMouse(int nCode, IntPtr wParam, IntPtr lParam)
+    bool OnMouse(int msg, in Native.MSLLHOOKSTRUCT info)
     {
-        if (nCode >= 0 && !_paused && _childHwnd != IntPtr.Zero && !DesktopLayer.IsBoundsCovered(_bounds) && Native.IsWindow(_childHwnd))
+        var child = _childHwnd;
+        if (!_paused && child != IntPtr.Zero && !DesktopLayer.IsBoundsCovered(_bounds) && Native.IsWindow(child))
         {
-            int msg = wParam.ToInt32();
             if (msg is Native.WM_MOUSEMOVE or Native.WM_LBUTTONDOWN or Native.WM_LBUTTONUP
                 or Native.WM_RBUTTONDOWN or Native.WM_RBUTTONUP or Native.WM_MBUTTONDOWN or Native.WM_MBUTTONUP
                 or Native.WM_MOUSEWHEEL)
             {
                 try
                 {
-                    var info = Marshal.PtrToStructure<Native.MSLLHOOKSTRUCT>(lParam);
-                    var hostHwnd = Native.Handle(this);
-                    if (_bounds.Contains(info.pt.x, info.pt.y) && Native.IsPointOverDesktop(info.pt.x, info.pt.y, hostHwnd))
+                    if (_bounds.Contains(info.pt.x, info.pt.y) && Native.IsPointOverDesktop(info.pt.x, info.pt.y, _hostHwnd))
                     {
                         var pt = info.pt;
-                        Native.ScreenToClient(_childHwnd, ref pt);
+                        Native.ScreenToClient(child, ref pt);
                         IntPtr lp = new(unchecked((int)(((pt.y & 0xFFFF) << 16) | (pt.x & 0xFFFF))));
                         IntPtr wp = msg == Native.WM_MOUSEWHEEL
                             ? new((int)(info.mouseData & 0xFFFF0000))
                             : (msg == Native.WM_LBUTTONDOWN ? new IntPtr(1) : IntPtr.Zero);
-                        Native.PostMessage(_childHwnd, msg, wp, lp);
+                        Native.PostMessage(child, msg, wp, lp);
                     }
                 }
                 catch { }
             }
         }
-        return Native.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+        return false; // nur mithören
     }
 
     void OnDisplayChanged(object? sender, EventArgs e)
