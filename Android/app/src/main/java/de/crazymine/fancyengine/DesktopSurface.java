@@ -1,5 +1,6 @@
 package de.crazymine.fancyengine;
 
+import android.appwidget.AppWidgetHostView;
 import android.content.SharedPreferences;
 import android.graphics.*;
 import android.view.*;
@@ -7,7 +8,7 @@ import android.widget.ScrollView;
 import java.util.ArrayList;
 import java.util.List;
 
-/** A scrollable desktop. Each view keeps its own position, scale and opacity. */
+/** A scrollable desktop. Each view keeps its own position, width, height and opacity. */
 final class DesktopSurface extends ViewGroup {
     private final HomeActivity home;
     private final SharedPreferences prefs;
@@ -16,19 +17,30 @@ final class DesktopSurface extends ViewGroup {
     private final Paint pen = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final int gap;
     private int viewport;
-    private boolean editing, dragging, resizing, pending;
+    private static final int MOVE = 0, RIGHT = 1, BOTTOM = 2;
+    private int mode;
+    private boolean editing, dragging, pending;
     private View selected, pressed;
-    private float downX, downY, startX, startY, startScale;
+    private float downX, downY, startX, startY, startW, startH;
     private final int slop;
     private final List<Rect> used = new ArrayList<>();
 
     private static class Tile extends LayoutParams {
         final String id;
-        float x, y, scale = 1, opacity = 1;
+        /** Stretched content gets the exact size. Everything else is scaled to fit without distortion. */
+        final boolean stretch;
+        float x, y, opacity = 1;
+        /** Size chosen by the user in pixels, 0 while the content decides. */
+        float w, h;
+        /** Factor saved by versions up to 0.1.3, converted to a size once the content is measured. */
+        float legacy;
+        float boxW, boxH, scale = 1;
+        int sentW, sentH;
         boolean placed;
-        Tile(String id, int width, int height) {
+        Tile(String id, int width, int height, boolean stretch) {
             super(width, height);
             this.id = id;
+            this.stretch = stretch;
         }
     }
 
@@ -44,14 +56,17 @@ final class DesktopSurface extends ViewGroup {
         setFocusable(true);
     }
 
-    void add(String id, View view, int width, int height) {
-        Tile tile = new Tile(id, width, height);
+    void add(String id, View view, int width, int height, boolean stretch) {
+        Tile tile = new Tile(id, width, height, stretch);
         String key = prefix + id;
         if (prefs.contains(key + ".x")) {
+            float density = getResources().getDisplayMetrics().density;
             tile.placed = true;
-            tile.x = prefs.getFloat(key + ".x", 0) * getResources().getDisplayMetrics().density;
-            tile.y = prefs.getFloat(key + ".y", 0) * getResources().getDisplayMetrics().density;
-            tile.scale = prefs.getFloat(key + ".scale", 1);
+            tile.x = prefs.getFloat(key + ".x", 0) * density;
+            tile.y = prefs.getFloat(key + ".y", 0) * density;
+            tile.w = prefs.getFloat(key + ".w", 0) * density;
+            tile.h = prefs.getFloat(key + ".h", 0) * density;
+            tile.legacy = prefs.getFloat(key + ".scale", 0);
             tile.opacity = prefs.getFloat(key + ".opacity", 1);
         }
         view.setPivotX(0);
@@ -60,8 +75,8 @@ final class DesktopSurface extends ViewGroup {
     }
 
     private Tile tile(View v) { return (Tile)v.getLayoutParams(); }
-    private float width(View v) { return v.getMeasuredWidth() * tile(v).scale; }
-    private float height(View v) { return v.getMeasuredHeight() * tile(v).scale; }
+    private float width(View v) { return tile(v).boxW; }
+    private float height(View v) { return tile(v).boxH; }
     private static float clamp(float value, float max) { return Math.max(0, Math.min(value, max)); }
 
     private void save(View view, SharedPreferences.Editor edit) {
@@ -69,7 +84,8 @@ final class DesktopSurface extends ViewGroup {
         String key = prefix + tile.id;
         float density = getResources().getDisplayMetrics().density;
         edit.putFloat(key + ".x", tile.x / density).putFloat(key + ".y", tile.y / density)
-                .putFloat(key + ".scale", tile.scale).putFloat(key + ".opacity", tile.opacity);
+                .putFloat(key + ".w", tile.w / density).putFloat(key + ".h", tile.h / density)
+                .putFloat(key + ".opacity", tile.opacity).remove(key + ".scale");
     }
 
     void save() {
@@ -85,7 +101,8 @@ final class DesktopSurface extends ViewGroup {
         for (int i = 0; i < getChildCount(); i++) {
             Tile p = tile(getChildAt(i));
             p.placed = false;
-            p.opacity = p.scale = 1;
+            p.opacity = 1;
+            p.w = p.h = p.legacy = 0;
         }
         scroll.scrollTo(0, 0);
         requestLayout();
@@ -166,20 +183,40 @@ final class DesktopSurface extends ViewGroup {
         used.add(new Rect((int)p.x, (int)p.y, (int)p.x + cw + gap, (int)p.y + ch + gap));
     }
 
+    private static int exactly(float size) {
+        return MeasureSpec.makeMeasureSpec(Math.max(1, Math.round(size)), MeasureSpec.EXACTLY);
+    }
+
+    private void measureTile(View v, int w) {
+        Tile p = tile(v);
+        float baseW = p.width < 0 ? w : Math.min(p.width, w), baseH = p.height;
+        if (!p.stretch) {
+            v.measure(exactly(baseW), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
+            baseH = v.getMeasuredHeight();
+        }
+        if (w == 0) return;
+        if (p.legacy > 0) {
+            // Android widgets used the whole width before 0.2.0.
+            float oldW = v instanceof AppWidgetHostView ? w : baseW;
+            if (p.legacy != 1 || oldW != baseW) {
+                p.w = oldW * p.legacy;
+                p.h = baseH * p.legacy;
+            }
+            p.legacy = 0;
+        }
+        p.boxW = Math.min(w, p.w > 0 ? p.w : baseW);
+        p.boxH = p.h > 0 ? p.h : baseH;
+        p.scale = p.stretch ? 1 : TileSize.fit(baseW, baseH, p.boxW, p.boxH);
+        v.measure(exactly(p.boxW / p.scale), exactly(p.boxH / p.scale));
+    }
+
     @Override protected void onMeasure(int widthSpec, int heightSpec) {
         int w = MeasureSpec.getSize(widthSpec);
         viewport = MeasureSpec.getSize(heightSpec);
         if (viewport == 0) viewport = scroll.getHeight();
         used.clear();
         int bottom = viewport;
-        for (int i = 0; i < getChildCount(); i++) {
-            View v = getChildAt(i);
-            Tile p = tile(v);
-            int size = p.width < 0 ? w : Math.min(p.width, w);
-            v.measure(MeasureSpec.makeMeasureSpec(size, MeasureSpec.EXACTLY),
-                    MeasureSpec.makeMeasureSpec(Math.max(0,p.height), p.height < 0 ? MeasureSpec.UNSPECIFIED : MeasureSpec.EXACTLY));
-            if (w > 0) p.scale = Math.min(p.scale, (float)w / Math.max(1,v.getMeasuredWidth()));
-        }
+        for (int i = 0; i < getChildCount(); i++) measureTile(getChildAt(i), w);
         // Reserve existing positions before looking for a free spot for new items.
         if (w > 0 && viewport > 0) {
             for (int i = 0; i < getChildCount(); i++) {
@@ -209,8 +246,37 @@ final class DesktopSurface extends ViewGroup {
             View v = getChildAt(i);
             v.layout(0, 0, v.getMeasuredWidth(), v.getMeasuredHeight());
             locate(v);
+            if (v instanceof AppWidgetHostView && !dragging) resized((AppWidgetHostView)v);
         }
+        excludeSystemGestures();
     }
+
+    /** Tells the other app about the new size, so it can switch to a matching layout. */
+    @SuppressWarnings("deprecation")
+    private void resized(AppWidgetHostView v) {
+        Tile p = tile(v);
+        float density = getResources().getDisplayMetrics().density;
+        int w = Math.round(p.boxW / density), h = Math.round(p.boxH / density);
+        if (w == p.sentW && h == p.sentH) return;
+        p.sentW = w;
+        p.sentH = h;
+        v.post(() -> { if (v.isAttachedToWindow()) v.updateAppWidgetSize(null, w, h, w, h); });
+    }
+
+    /** Resizing at the screen edge must not trigger Android's back gesture. */
+    private void excludeSystemGestures() {
+        if (android.os.Build.VERSION.SDK_INT < 29) return;
+        List<Rect> areas = new ArrayList<>();
+        if (editing && selected != null) {
+            Tile p = tile(selected);
+            int middle = Math.round(p.y + p.boxH / 2), reach = home.dp(40);
+            areas.add(new Rect(0, middle - reach, getWidth(), middle + reach));
+            areas.add(new Rect(0, Math.round(p.y + p.boxH) - reach, getWidth(), Math.round(p.y + p.boxH) + reach / 2));
+        }
+        setSystemGestureExclusionRects(areas);
+    }
+
+    boolean emptyAt(float x, float y) { return hit(x, y) == null; }
 
     private View hit(float x, float y) {
         for (int i = getChildCount()-1; i >= 0; i--) {
@@ -221,15 +287,16 @@ final class DesktopSurface extends ViewGroup {
         return null;
     }
 
-    private void begin(View view, boolean resize) {
+    private void begin(View view, int how) {
         selected = view;
         dragging = view != null;
-        resizing = resize;
+        mode = how;
         if (dragging) {
             Tile p = tile(view);
             startX = p.x;
             startY = p.y;
-            startScale = p.scale;
+            startW = p.boxW;
+            startH = p.boxH;
             requestDisallowInterceptTouchEvent(true);
             view.bringToFront();
         }
@@ -245,14 +312,27 @@ final class DesktopSurface extends ViewGroup {
         cancel.recycle();
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
         edit(true);
-        begin(pressed, false);
+        begin(pressed, MOVE);
     };
 
-    private boolean handle(float x, float y) {
-        if (selected == null) return false;
+    /** The corner changes both sides, the grips in the middle of an edge only one. */
+    private int handle(float x, float y) {
+        if (selected == null) return MOVE;
         Tile p = tile(selected);
-        return Math.abs(x - (p.x + width(selected))) < home.dp(24)
-                && Math.abs(y - (p.y + height(selected))) < home.dp(24);
+        float right = x - (p.x + p.boxW), bottom = y - (p.y + p.boxH);
+        int out = home.dp(26);
+        float inX = Math.min(home.dp(22), p.boxW / 3), inY = Math.min(home.dp(22), p.boxH / 3);
+        boolean atRight = right > -inX && right < out, atBottom = bottom > -inY && bottom < out;
+        if (atRight && atBottom) return RIGHT | BOTTOM;
+        if (atRight && Math.abs(y - (p.y + p.boxH / 2)) < Math.max(home.dp(24), p.boxH / 4)) return RIGHT;
+        if (atBottom && Math.abs(x - (p.x + p.boxW / 2)) < Math.max(home.dp(24), p.boxW / 4)) return BOTTOM;
+        return MOVE;
+    }
+
+    private void resize(Tile p, float dx, float dy) {
+        p.w = (mode & RIGHT) == 0 ? startW : TileSize.clamp(startW + dx, home.dp(40), getWidth() - p.x);
+        p.h = (mode & BOTTOM) == 0 ? startH : TileSize.clamp(startH + dy, home.dp(28), home.dp(1600));
+        requestLayout();
     }
 
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
@@ -263,8 +343,8 @@ final class DesktopSurface extends ViewGroup {
             downY = y;
             pressed = hit(x,y);
             if (editing) {
-                boolean resize = handle(x,y);
-                begin(resize ? selected : pressed, resize);
+                int how = handle(x,y);
+                begin(how == MOVE ? pressed : selected, how);
             } else {
                 pending = true;
                 postDelayed(hold, ViewConfiguration.getLongPressTimeout());
@@ -282,11 +362,8 @@ final class DesktopSurface extends ViewGroup {
         Tile p = tile(selected);
         if (action == MotionEvent.ACTION_MOVE) {
             float dx = x - downX, dy = y - downY;
-            if (resizing) {
-                float w = selected.getMeasuredWidth(), h = selected.getMeasuredHeight();
-                float scale = startScale + (w * dx + h * dy) / (w*w + h*h);
-                p.scale = Math.min((getWidth() - p.x) / w, Math.max(.4f, Math.min(3f, scale)));
-            } else {
+            if (mode != MOVE) resize(p, dx, dy);
+            else {
                 p.x = clamp(startX + dx, getWidth() - width(selected));
                 p.y = Math.max(0, startY + dy);
             }
@@ -298,7 +375,8 @@ final class DesktopSurface extends ViewGroup {
             invalidate();
         } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
             if (action == MotionEvent.ACTION_CANCEL) {
-                p.x = startX; p.y = startY; p.scale = startScale;
+                p.x = startX; p.y = startY;
+                if (mode != MOVE) { p.w = startW; p.h = startH; }
                 locate(selected);
             }
             dragging = false;
@@ -325,14 +403,33 @@ final class DesktopSurface extends ViewGroup {
             pen.setStrokeWidth(home.dp(1));
             pen.setColor(v == selected ? home.accent() : 0x99ffffff);
             canvas.drawRoundRect(p.x+1,p.y+1,right-1,bottom-1, gap, gap,pen);
-            if (v == selected) {
+            if (v != selected) continue;
+            grip(canvas, right, (p.y + bottom) / 2, home.dp(3), home.dp(13));
+            grip(canvas, (p.x + right) / 2, bottom, home.dp(13), home.dp(3));
+            grip(canvas, right, bottom, gap, gap);
+            if (dragging && mode != MOVE) {
+                float density = getResources().getDisplayMetrics().density;
+                String size = Math.round(p.boxW / density) + " × " + Math.round(p.boxH / density);
+                pen.setTextSize(home.dp(13));
+                pen.setTextAlign(Paint.Align.CENTER);
+                float half = pen.measureText(size) / 2 + gap, x = (p.x + right) / 2, y = (p.y + bottom) / 2;
                 pen.setStyle(Paint.Style.FILL);
-                canvas.drawCircle(right-gap, bottom-gap, gap, pen);
-                pen.setColor(0xff171824);
-                pen.setStyle(Paint.Style.STROKE);
-                pen.setStrokeWidth(home.dp(1));
-                canvas.drawLine(right-11*gap/8f,bottom-5*gap/8f,right-5*gap/8f,bottom-11*gap/8f,pen);
+                pen.setColor(0xe6171824);
+                canvas.drawRoundRect(x - half, y - home.dp(14), x + half, y + home.dp(14), gap, gap, pen);
+                pen.setColor(0xffffffff);
+                canvas.drawText(size, x, y + home.dp(5), pen);
             }
         }
+    }
+
+    private void grip(Canvas canvas, float x, float y, float halfW, float halfH) {
+        float radius = Math.min(halfW, halfH);
+        pen.setStyle(Paint.Style.FILL);
+        pen.setColor(home.accent());
+        canvas.drawRoundRect(x - halfW, y - halfH, x + halfW, y + halfH, radius, radius, pen);
+        pen.setStyle(Paint.Style.STROKE);
+        pen.setStrokeWidth(home.dp(1));
+        pen.setColor(0xff171824);
+        canvas.drawRoundRect(x - halfW, y - halfH, x + halfW, y + halfH, radius, radius, pen);
     }
 }

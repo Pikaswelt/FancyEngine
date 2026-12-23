@@ -47,7 +47,7 @@ final class SoundBar extends LinearLayout {
             wave = new WaveView(home);
             wave.setContentDescription("Audiowelle einstellen");
             wave.setOnClickListener(v -> configure());
-            addView(wave, MATCH_PARENT, home.dp(54));
+            addView(wave, MATCH_PARENT, MATCH_PARENT);
             return;
         }
         wave = null;

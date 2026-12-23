@@ -1,5 +1,6 @@
 package de.crazymine.fancyengine;
 
+import android.annotation.SuppressLint;
 import android.app.*;
 import android.app.role.RoleManager;
 import android.appwidget.*;
@@ -27,7 +28,7 @@ public final class HomeActivity extends Activity {
     private static final String[] PROFILES = {"Alltag", "Arbeit", "Gaming"};
     private static final int[] ACCENTS = {0xffffba74, 0xff9adcf9, 0xffc7b1ff};
     private static final int WHITE = Color.WHITE;
-    private static final int PHOTO = 20, BIND = 21, CONFIGURE = 22, VIDEO = 23;
+    private static final int PHOTO = 20, BIND = 21, CONFIGURE = 22, VIDEO = 23, OWN_PICTURE = 24;
     private final ExecutorService worker = Executors.newFixedThreadPool(2);
     private final Map<String, Entry> apps = new LinkedHashMap<>();
     private AppIcons icons;
@@ -47,8 +48,11 @@ public final class HomeActivity extends Activity {
     private int profile, generation, pictureGeneration;
     private boolean ready, rebuildOnClose;
     private Dock dock;
-    private float downX, downY;
-    private boolean swipe;
+    private float downX, downY, tapX, tapY;
+    private long tapTime;
+    private boolean gesture;
+    /** Directions a view under the finger needs for its own scrolling. */
+    private final EnumSet<Gestures.Move> claimed = EnumSet.noneOf(Gestures.Move.class);
 
     private static class Entry {
         final String id, label;
@@ -171,7 +175,7 @@ public final class HomeActivity extends Activity {
         return v;
     }
 
-    private TextView button(String name, Runnable click) {
+    TextView button(String name, Runnable click) {
         TextView t = label(name, 15, WHITE);
         t.setGravity(Gravity.CENTER);
         t.setMinHeight(dp(48));
@@ -181,13 +185,13 @@ public final class HomeActivity extends Activity {
         return t;
     }
 
-    private void equal(LinearLayout row, View v) {
+    void equal(LinearLayout row, View v) {
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, WRAP_CONTENT, 1);
         p.setMargins(dp(2), dp(3), dp(2), dp(3));
         row.addView(v, p);
     }
 
-    private void space(LinearLayout parent, int height) {
+    void space(LinearLayout parent, int height) {
         parent.addView(new Space(this), 1, dp(height));
     }
 
@@ -310,7 +314,7 @@ public final class HomeActivity extends Activity {
 
     private View clockWidget() {
         LinearLayout area = box(true);
-        area.setGravity(Gravity.START);
+        area.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         area.setPadding(dp(12), 0, dp(12), 0);
         boolean compact = getResources().getConfiguration().screenHeightDp < 520;
 
@@ -399,7 +403,14 @@ public final class HomeActivity extends Activity {
         base.addView(editBar, MATCH_PARENT, dp(62));
         editBar.addView(tool("Hinzufügen", R.drawable.plus, () -> {
             surface.edit(false);
-            widgetMenu();
+            widgetMenu(WidgetPicker.FANCY);
+        }));
+        editBar.addView(tool("Inhalt bearbeiten", R.drawable.edit, () -> {
+            String id = surface.selection();
+            if (id == null) note("Tippe zuerst auf ein Element.");
+            else if (id.startsWith(HomeItems.OWN)) { surface.edit(false); new OwnEditor(this, id); }
+            else if (id.equals(HomeItems.COUNTDOWN)) { surface.edit(false); countdown(); }
+            else note("Dieses Element hat keinen eigenen Inhalt.");
         }));
         editBar.addView(tool("Deckkraft ändern", R.drawable.opacity, () -> surface.fade()));
         editBar.addView(tool("Positionen zurücksetzen", R.drawable.reset, () -> {
@@ -443,7 +454,7 @@ public final class HomeActivity extends Activity {
         }
     }
 
-    private LinearLayout sheet(String title) {
+    LinearLayout sheet(String title) {
         LinearLayout layout = box(true);
         layout.setGravity(Gravity.TOP);
         layout.setPadding(dp(16), dp(12), dp(16), dp(8));
@@ -455,7 +466,7 @@ public final class HomeActivity extends Activity {
         return layout;
     }
 
-    private void showSheet(LinearLayout layout) {
+    void showSheet(LinearLayout layout) {
         closePanel();
         content.getChildAt(0).setVisibility(View.INVISIBLE);
         content.setBackgroundColor(0xaa11121e);
@@ -467,7 +478,7 @@ public final class HomeActivity extends Activity {
         layout.animate().translationY(0).setDuration(140).start();
     }
 
-    private void drawer() {
+    void drawer() {
         if (appSheet == null) buildDrawer();
         showSheet(appSheet);
     }
@@ -576,7 +587,7 @@ public final class HomeActivity extends Activity {
         body.addView(row, MATCH_PARENT, WRAP_CONTENT);
     }
 
-    private TextView shortcut(String name, int symbol, Runnable tap) {
+    TextView shortcut(String name, int symbol, Runnable tap) {
         TextView t = button(name, tap);
         t.setGravity(Gravity.CENTER_VERTICAL);
         t.setCompoundDrawablePadding(dp(12));
@@ -584,7 +595,7 @@ public final class HomeActivity extends Activity {
         return t;
     }
 
-    private void section(LinearLayout body, String name) {
+    void section(LinearLayout body, String name) {
         space(body, 16);
         TextView t = label(name, 14, 0xffe6e5ec);
         t.setLetterSpacing(0.06f);
@@ -633,7 +644,9 @@ public final class HomeActivity extends Activity {
         section(body, "Startbildschirm");
         body.addView(shortcut("Hintergrund", R.drawable.picture, this::choosePicture), MATCH_PARENT, WRAP_CONTENT);
         space(body, 6);
-        pair(body, "Widgets", this::widgetMenu, "Anordnen", this::arrange);
+        pair(body, "Widgets", () -> widgetMenu(WidgetPicker.FANCY), "Anordnen", this::arrange);
+        space(body, 6);
+        body.addView(shortcut("Gesten", R.drawable.gesture, this::gestureMenu), MATCH_PARENT, WRAP_CONTENT);
         section(body, "Medienlautstärke");
         SeekBar volume = volumeSlider();
         body.addView(volume, MATCH_PARENT, dp(48));
@@ -854,20 +867,7 @@ public final class HomeActivity extends Activity {
         worker.execute(() -> {
             Bitmap photo = movie == null ? null : poster(movie);
             if (path != null && movie == null) {
-                Uri uri = Uri.parse(path);
-                BitmapFactory.Options opts = new BitmapFactory.Options();
-                opts.inSampleSize = 1;
-                opts.inJustDecodeBounds = true;
-                try {
-                    try (InputStream stream = getContentResolver().openInputStream(uri)) {
-                        BitmapFactory.decodeStream(stream, null, opts);
-                    }
-                    while (Math.max(opts.outWidth, opts.outHeight) / opts.inSampleSize > 3072) opts.inSampleSize *= 2;
-                    opts.inJustDecodeBounds = false;
-                    try (InputStream stream = getContentResolver().openInputStream(uri)) {
-                        photo = BitmapFactory.decodeStream(stream, null, opts);
-                    }
-                } catch (IOException | RuntimeException ignored) { }
+                photo = decode(Uri.parse(path), 3072);
             }
             boolean fallback = photo == null;
             Bitmap image = fallback ? BitmapFactory.decodeResource(getResources(), R.drawable.alpenlicht) : photo;
@@ -886,7 +886,6 @@ public final class HomeActivity extends Activity {
     private DesktopSurface surface;
     private LinearLayout editBar, dockBar;
     private ScrollView desktop;
-    private boolean hasSystemWidget;
     private TextView homeButton;
     private boolean choosingHome;
 
@@ -929,7 +928,7 @@ public final class HomeActivity extends Activity {
                 .setNegativeButton("Abbrechen", null).show();
     }
 
-    private HomeItems items() {
+    HomeItems items() {
         return new HomeItems(prefs.getString(key("items"), null), prefs.getInt(key("widget"), -1));
     }
 
@@ -938,7 +937,7 @@ public final class HomeActivity extends Activity {
         prefs.edit().remove(key("widget")).putString(key("items"), board.save()).apply();
     }
 
-    private void toggleItem(String id) {
+    void toggleItem(String id) {
         HomeItems board = items();
         boolean adding = !board.contains(id);
         if (adding) board.add(id);
@@ -959,7 +958,10 @@ public final class HomeActivity extends Activity {
     private void scrollToNewItem(String id) {
         DesktopSurface target = surface;
         target.post(() -> {
-            if (surface == target) target.select(id);
+            if (surface != target || panel != null) return;
+            // New items start in edit mode, so their size can be adjusted right away.
+            target.edit(true);
+            target.select(id);
         });
     }
 
@@ -967,7 +969,7 @@ public final class HomeActivity extends Activity {
         return Integer.parseInt(id.substring(HomeItems.WIDGET.length()));
     }
 
-    private String itemName(String id) {
+    String itemName(String id) {
         switch (id) {
             case HomeItems.CLOCK: return "Uhr und Datum";
             case HomeItems.SOUND: return "Audiowelle";
@@ -980,11 +982,12 @@ public final class HomeActivity extends Activity {
             AppWidgetProviderInfo provider = manager.getAppWidgetInfo(widgetId(id));
             return provider != null ? provider.loadLabel(getPackageManager()) : "Fehlendes Widget";
         }
+        if (id.startsWith(HomeItems.OWN)) return OwnWidget.name(own(id).text);
         Entry entry = apps.get(id.substring(HomeItems.APP.length()));
         return entry == null ? "Fehlende App" : entry.label;
     }
 
-    private void countdown() {
+    void countdown() {
         java.time.LocalDate current = java.time.LocalDate.ofEpochDay(prefs.getLong(key("target"),
                 java.time.LocalDate.now().plusDays(7).toEpochDay()));
         EditText event = new EditText(this);
@@ -1007,64 +1010,301 @@ public final class HomeActivity extends Activity {
                 }, current.getYear(), current.getMonthValue()-1, current.getDayOfMonth()).show()).show();
     }
 
-    private void widgetMenu() {
-        LinearLayout layout = sheet("Widgets");
-        showSheet(layout);
+    void widgetMenu(int tab) { new WidgetPicker(this, tab); }
+
+    void background(Runnable task) {
+        try { worker.execute(task); } catch (RejectedExecutionException closing) { }
+    }
+
+    // ---- Widgets designed by the user, shared by all profiles ----
+
+    List<String> ownWidgets() {
+        List<String> ids = new ArrayList<>();
+        for (String id : prefs.getString("own", "").split("\n")) if (!id.isEmpty()) ids.add(id);
+        return ids;
+    }
+
+    OwnWidget own(String id) { return OwnWidget.read(prefs.getString(id, null)); }
+
+    private File ownFile(String id) {
+        return new File(getFilesDir(), "own-" + id.substring(HomeItems.OWN.length()) + ".jpg");
+    }
+
+    Bitmap ownPicture(String id) { return BitmapFactory.decodeFile(ownFile(id).getPath()); }
+
+    void saveOwn(String id, OwnWidget widget, Bitmap picture) {
+        if (picture == null) ownFile(id).delete();
+        else try (OutputStream out = new FileOutputStream(ownFile(id))) {
+            picture.compress(Bitmap.CompressFormat.JPEG, 90, out);
+        } catch (IOException e) { note("Bild konnte nicht gespeichert werden"); }
+        widget.picture = picture != null;
+        List<String> ids = ownWidgets();
+        boolean fresh = !ids.contains(id);
+        if (fresh) ids.add(id);
+        prefs.edit().putString("own", String.join("\n", ids)).putString(id, widget.save()).apply();
+        if (fresh) {
+            HomeItems board = items();
+            board.add(id);
+            saveItems(board);
+        }
+        rebuildOnClose = true;
+        closePanel();
+        if (fresh) scrollToNewItem(id);
+    }
+
+    void deleteOwn(String id) {
+        List<String> ids = ownWidgets();
+        ids.remove(id);
+        SharedPreferences.Editor edit = prefs.edit().putString("own", String.join("\n", ids)).remove(id);
+        for (int i = 0; i < PROFILES.length; i++) {
+            String saved = prefs.getString("items" + i, null);
+            if (saved == null) continue;
+            HomeItems board = new HomeItems(saved, -1);
+            board.remove(id);
+            edit.putString("items" + i, board.save());
+        }
+        edit.apply();
+        ownFile(id).delete();
+        rebuildOnClose = true;
+    }
+
+    private java.util.function.Consumer<Bitmap> pictureTarget;
+
+    void pickPicture(java.util.function.Consumer<Bitmap> target) {
+        pictureTarget = target;
+        try {
+            startActivityForResult(new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("image/*"), OWN_PICTURE);
+        } catch (ActivityNotFoundException e) { note("Keine Dateiauswahl verfügbar"); }
+    }
+
+    private Bitmap decode(Uri uri, int limit) {
+        BitmapFactory.Options opts = new BitmapFactory.Options();
+        opts.inSampleSize = 1;
+        opts.inJustDecodeBounds = true;
+        try {
+            try (InputStream stream = getContentResolver().openInputStream(uri)) {
+                BitmapFactory.decodeStream(stream, null, opts);
+            }
+            while (Math.max(opts.outWidth, opts.outHeight) / opts.inSampleSize > limit) opts.inSampleSize *= 2;
+            opts.inJustDecodeBounds = false;
+            try (InputStream stream = getContentResolver().openInputStream(uri)) {
+                return BitmapFactory.decodeStream(stream, null, opts);
+            }
+        } catch (IOException | RuntimeException unreadable) { return null; }
+    }
+
+    void pickApp(java.util.function.Consumer<String> target) {
+        List<Entry> all = new ArrayList<>(apps.values());
+        String[] names = new String[all.size()];
+        for (int i = 0; i < names.length; i++) names[i] = all.get(i).label;
+        new AlertDialog.Builder(this).setTitle("App auswählen")
+                .setItems(names, (d, i) -> target.accept(HomeItems.APP + all.get(i).id)).show();
+    }
+
+    String tapName(String tap) {
+        return tap.isEmpty() ? "Nichts tun" : tap.startsWith(HomeItems.APP) ? itemName(tap) + " öffnen" : tap;
+    }
+
+    void runTap(String tap) {
+        if (tap.startsWith(HomeItems.APP)) {
+            Entry entry = apps.get(tap.substring(HomeItems.APP.length()));
+            if (entry == null) note("App nicht installiert");
+            else launch(entry);
+        } else if (!tap.isEmpty()) open(new Intent(Intent.ACTION_VIEW, Uri.parse(tap)));
+    }
+
+    String profileName() { return PROFILES[profile]; }
+
+    // ---- Gestures ----
+
+    private Gestures.Act gestureAction(Gestures.Move move) {
+        return Gestures.action(prefs.getString("gesture." + move.name(), null), move);
+    }
+
+    private void gestureMenu() {
+        LinearLayout layout = sheet("Gesten");
         ScrollView scroll = new ScrollView(this);
         LinearLayout body = box(true);
         body.setGravity(Gravity.START);
-        scroll.addView(body);
+        scroll.addView(body, MATCH_PARENT, WRAP_CONTENT);
         layout.addView(scroll);
-        section(body, "FancyEngine");
-        String[] ids = {HomeItems.SOUND, HomeItems.MEDIA, HomeItems.CLOCK, HomeItems.MONTH, HomeItems.COUNTDOWN, HomeItems.POWER};
-        int[] symbols = {R.drawable.audio, R.drawable.play, R.drawable.clock, R.drawable.calendar, R.drawable.timer, R.drawable.battery};
-        HomeItems board = items();
-        for (int i = 0; i < ids.length; i++) {
-            String id = ids[i];
-            boolean present = board.contains(id);
+        section(body, "Auf dem Startbildschirm");
+        Gestures.Act[] acts = Gestures.Act.values();
+        String[] names = new String[acts.length];
+        for (int i = 0; i < acts.length; i++) names[i] = acts[i].label;
+        for (Gestures.Move move : Gestures.Move.values()) {
             LinearLayout row = box(false);
+            row.setPadding(dp(14), dp(8), dp(14), dp(8));
+            row.setMinimumHeight(dp(56));
             row.setBackground(shape(0x24ffffff, 16));
-            ImageView symbol = new ImageView(this);
-            symbol.setScaleType(ImageView.ScaleType.CENTER);
-            symbol.setImageResource(symbols[i]);
-            symbol.setColorFilter(accent());
-            row.addView(symbol, dp(48), dp(58));
-            row.addView(label(itemName(id), 16, WHITE), new LinearLayout.LayoutParams(0, WRAP_CONTENT, 1));
-            Runnable toggle = () -> {
-                if (id.equals(HomeItems.COUNTDOWN) && !present) countdown();
-                else toggleItem(id);
-            };
-            row.addView(tool(itemName(id) + (present ? " entfernen" : " hinzufügen"),
-                    present ? R.drawable.close : R.drawable.plus, toggle));
-            action(row, toggle);
+            row.addView(label(move.label, 15, WHITE), new LinearLayout.LayoutParams(0, WRAP_CONTENT, 1));
+            TextView value = label(gestureAction(move).label, 14, accent());
+            row.addView(value);
+            action(row, () -> new AlertDialog.Builder(this).setTitle(move.label)
+                    .setSingleChoiceItems(names, gestureAction(move).ordinal(), (d, i) -> {
+                        prefs.edit().putString("gesture." + move.name(), acts[i].name()).apply();
+                        value.setText(acts[i].label);
+                        d.dismiss();
+                        if (needsService(acts[i]) && !GestureService.active()) enableService();
+                    }).setNegativeButton("Abbrechen", null).show());
             body.addView(row, MATCH_PARENT, WRAP_CONTENT);
+            space(body, 6);
+        }
+        section(body, "In allen Apps");
+        boolean system = GestureService.systemGestures(this);
+        TextView info = label(system
+                ? "Auf diesem Gerät ist die Gestensteuerung von Android aktiv. Zurück, Home und letzte Apps funktionieren damit bereits per Wischen."
+                : "Falls dein Handy die Gestensteuerung bei anderen Launchern abschaltet, übernimmt FancyEngine sie: vom Rand wischen für Zurück, von unten für Home, dabei kurz halten für die letzten Apps.",
+                14, 0xffc6c7d2);
+        body.addView(info, MATCH_PARENT, WRAP_CONTENT);
+        space(body, 8);
+        if (!system) {
+            Switch strips = new Switch(this);
+            strips.setText("Zurück, Home und letzte Apps wischen");
+            strips.setMinHeight(dp(48));
+            strips.setChecked(GestureService.active() && prefs.getBoolean(GestureService.STRIPS, true));
+            strips.setOnCheckedChangeListener((v, on) -> {
+                prefs.edit().putBoolean(GestureService.STRIPS, on).apply();
+                GestureService.refresh();
+                if (on && !GestureService.active()) enableService();
+            });
+            body.addView(strips, MATCH_PARENT, WRAP_CONTENT);
             space(body, 8);
         }
-        section(body, "Weitere Elemente");
-        body.addView(shortcut("Android-Widget hinzufügen", R.drawable.widget, this::pickWidget), MATCH_PARENT, WRAP_CONTENT);
-        space(body, 8);
-        body.addView(shortcut("App hinzufügen", R.drawable.apps, () -> {
-            drawer();
-            note("App gedrückt halten und „Auf Startbildschirm“ wählen");
-        }), MATCH_PARENT, WRAP_CONTENT);
-        space(body, 8);
-        body.addView(shortcut("Anordnen", R.drawable.arrange, this::arrange), MATCH_PARENT, WRAP_CONTENT);
+        body.addView(button("Navigation in Android öffnen", () -> open(new Intent(Settings.ACTION_SETTINGS))), MATCH_PARENT, WRAP_CONTENT);
+        space(body, 12);
+        showSheet(layout);
+    }
+
+    private static boolean needsService(Gestures.Act act) {
+        return act == Gestures.Act.LOCK || act == Gestures.Act.RECENTS || act == Gestures.Act.QUICK_SETTINGS;
+    }
+
+    private void enableService() {
+        new AlertDialog.Builder(this).setTitle("FancyEngine Gesten einschalten")
+                .setMessage("Android erlaubt diese Aktionen nur über eine Bedienungshilfe. Öffne dort „FancyEngine Gesten“ und schalte sie ein. FancyEngine liest dabei keine Bildschirminhalte.\n\nIst der Schalter gesperrt, öffne zuerst die App-Info von FancyEngine und erlaube über die drei Punkte eingeschränkte Einstellungen.")
+                .setPositiveButton("Einstellungen", (d, i) -> open(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)))
+                .setNeutralButton("App-Info", (d, i) -> open(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.fromParts("package", getPackageName(), null))))
+                .setNegativeButton("Später", null).show();
+    }
+
+    private void global(int action) { if (!GestureService.perform(action)) enableService(); }
+
+    @SuppressLint("WrongConstant")
+    private void notifications() {
+        if (GestureService.perform(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS)) return;
+        try {
+            Object bar = getSystemService("statusbar");
+            bar.getClass().getMethod("expandNotificationsPanel").invoke(bar);
+        } catch (ReflectiveOperationException | RuntimeException unavailable) { enableService(); }
+    }
+
+    private void run(Gestures.Move move) {
+        switch (gestureAction(move)) {
+            case APPS: drawer(); break;
+            case SEARCH:
+                drawer();
+                search.requestFocus();
+                search.post(() -> getSystemService(InputMethodManager.class).showSoftInput(search, 0));
+                break;
+            case CONTROLS: controls(); break;
+            case WIDGETS: widgetMenu(WidgetPicker.FANCY); break;
+            case ARRANGE: arrange(); break;
+            case NEXT_PROFILE: switchProfile((profile + 1) % PROFILES.length); note(PROFILES[profile]); break;
+            case PREVIOUS_PROFILE: switchProfile((profile + PROFILES.length - 1) % PROFILES.length); note(PROFILES[profile]); break;
+            case NOTIFICATIONS: notifications(); break;
+            case QUICK_SETTINGS: global(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS); break;
+            case RECENTS: global(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_RECENTS); break;
+            case LOCK:
+                if (Build.VERSION.SDK_INT >= 28) global(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN);
+                else note("Erst ab Android 9 verfügbar");
+                break;
+            default:
+        }
+    }
+
+    /** Lists and sliders below the finger keep their own swipes. */
+    private void claim(View v, int x, int y, Rect area) {
+        if (!v.isShown() || !v.getGlobalVisibleRect(area) || !area.contains(x, y)) return;
+        if (v.canScrollVertically(1)) claimed.add(Gestures.Move.UP);
+        if (v.canScrollVertically(-1)) claimed.add(Gestures.Move.DOWN);
+        if (v.canScrollHorizontally(1) || v instanceof AbsSeekBar) claimed.add(Gestures.Move.LEFT);
+        if (v.canScrollHorizontally(-1) || v instanceof AbsSeekBar) claimed.add(Gestures.Move.RIGHT);
+        if (!(v instanceof ViewGroup)) return;
+        ViewGroup group = (ViewGroup)v;
+        for (int i = 0; i < group.getChildCount(); i++) claim(group.getChildAt(i), x, y, area);
+    }
+
+    private boolean emptySpot(float x, float y) {
+        Rect area = new Rect();
+        if (!desktop.getGlobalVisibleRect(area) || !area.contains((int)x, (int)y)) return false;
+        int[] origin = new int[2];
+        surface.getLocationInWindow(origin);
+        return surface.emptyAt(x - origin[0], y - origin[1]);
+    }
+
+    /** Returns the gesture that ends with this event, if there is one. */
+    private Gestures.Move finished(MotionEvent event) {
+        if (!gesture || surface.editing()) return null;
+        float dx = event.getX() - downX, dy = event.getY() - downY;
+        long time = event.getEventTime() - event.getDownTime();
+        Gestures.Move move = time > 900 ? null : Gestures.swipe(dx, dy, dp(64));
+        if (move != null) {
+            tapTime = 0;
+            if (claimed.contains(move)) return null;
+            // On sheets only swiping down is used, to close them.
+            return panel == null || move == Gestures.Move.DOWN ? move : null;
+        }
+        boolean tap = panel == null && time < 250 && Math.hypot(dx, dy) < dp(12) && emptySpot(downX, downY);
+        boolean twice = tap && tapTime > 0 && event.getEventTime() - tapTime < 350
+                && Math.hypot(downX - tapX, downY - tapY) < dp(48);
+        tapTime = tap && !twice ? event.getEventTime() : 0;
+        tapX = downX;
+        tapY = downY;
+        return twice ? Gestures.Move.DOUBLE_TAP : null;
     }
 
     void editingChanged(boolean editing) {
         dockBar.setVisibility(editing ? View.GONE : View.VISIBLE);
         editBar.setVisibility(editing ? View.VISIBLE : View.GONE);
-        if (editing) note("Element ziehen · An der unteren rechten Ecke skalieren");
+        if (editing) note("Ziehen zum Verschieben · Griffe rechts, unten und an der Ecke ändern die Größe");
     }
 
-    private void arrange() {
+    void arrange() {
         closePanel();
         surface.edit(true);
     }
 
-    private void populate(DesktopSurface area) {
+    int widgetWidth(String id) {
+        switch (id) {
+            case HomeItems.CLOCK: return dp(232);
+            case HomeItems.SOUND: return dp(308);
+            case HomeItems.POWER: return dp(212);
+            case HomeItems.COUNTDOWN: return dp(222);
+        }
+        return id.startsWith(HomeItems.OWN) ? dp(220) : dp(320);
+    }
+
+    View widgetView(String id) {
         FancyWidgets fancy = new FancyWidgets(this);
-        hasSystemWidget = false;
+        switch (id) {
+            case HomeItems.CLOCK: return clockWidget();
+            case HomeItems.SOUND: return new SoundBar(this, true);
+            case HomeItems.MEDIA: return new SoundBar(this, false);
+            case HomeItems.MONTH: return fancy.calendar();
+            case HomeItems.POWER: return fancy.battery();
+            case HomeItems.COUNTDOWN:
+                return fancy.countdown(prefs.getString(key("event"), "Countdown"), prefs.getLong(key("target"),
+                        java.time.LocalDate.now().plusDays(7).toEpochDay()), this::countdown);
+        }
+        if (!id.startsWith(HomeItems.OWN) || !prefs.contains(id)) return null;
+        OwnWidget own = own(id);
+        return fancy.own(own, own.picture ? ownPicture(id) : null, true);
+    }
+
+    private void populate(DesktopSurface area) {
         for (String id : items().all()) {
             if (id.startsWith(HomeItems.APP)) {
                 Entry entry = apps.get(id.substring(HomeItems.APP.length()));
@@ -1078,36 +1318,16 @@ public final class HomeActivity extends Activity {
                 cell.setPadding(dp(2), dp(6), dp(2), dp(6));
                 icons.bind(entry.id, entry.info, cell);
                 action(cell, () -> launch(entry));
-                area.add(id, cell, dp(76), WRAP_CONTENT);
-                continue;
+                FrameLayout frame = new FrameLayout(this);
+                frame.addView(cell, new FrameLayout.LayoutParams(dp(76), WRAP_CONTENT, Gravity.CENTER));
+                area.add(id, frame, dp(76), WRAP_CONTENT, false);
+            } else if (id.startsWith(HomeItems.WIDGET)) {
+                addWidget(area, widgetId(id));
+            } else {
+                View tile = widgetView(id);
+                boolean wave = id.equals(HomeItems.SOUND);
+                if (tile != null) area.add(id, tile, widgetWidth(id), wave ? dp(54) : WRAP_CONTENT, wave);
             }
-            View tile;
-            int width = dp(320);
-            switch (id) {
-                case HomeItems.CLOCK:
-                    tile = clockWidget();
-                    width = dp(232);
-                    break;
-                case HomeItems.SOUND:
-                    tile = new SoundBar(this, true);
-                    width = dp(308);
-                    break;
-                case HomeItems.MEDIA: tile = new SoundBar(this, false); break;
-                case HomeItems.MONTH: tile = fancy.calendar(); break;
-                case HomeItems.POWER: tile = fancy.battery(); width = dp(212); break;
-                case HomeItems.COUNTDOWN:
-                    tile = fancy.countdown(prefs.getString(key("event"), "Countdown"),
-                            prefs.getLong(key("target"), 0), this::countdown);
-                    width = dp(222);
-                    break;
-                default:
-                    if (id.startsWith(HomeItems.WIDGET)) {
-                        hasSystemWidget = true;
-                        addWidget(area, widgetId(id));
-                    }
-                    continue;
-            }
-            area.add(id, tile, width, WRAP_CONTENT);
         }
     }
 
@@ -1118,27 +1338,16 @@ public final class HomeActivity extends Activity {
         }
     }
 
-    private void pickWidget() {
-        List<AppWidgetProviderInfo> providers = new ArrayList<>();
-        for (AppWidgetProviderInfo p : manager.getInstalledProviders()) {
-            if ((p.widgetCategory & AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN) != 0) providers.add(p);
-        }
-        if (providers.isEmpty()) { note("Keine Widgets verfügbar"); return; }
-        PackageManager pm = getPackageManager();
-        providers.sort(Comparator.comparing(p -> p.loadLabel(pm), Collator.getInstance(Locale.GERMAN)));
-        String[] names = new String[providers.size()];
-        for (int i = 0; i < names.length; i++) names[i] = providers.get(i).loadLabel(pm);
-        new AlertDialog.Builder(this).setTitle("Widget · " + PROFILES[profile]).setItems(names, (d, i) -> {
-            int id = widgets.allocateAppWidgetId();
-            prefs.edit().putInt("pending", id).apply();
-            ComponentName provider = providers.get(i).provider;
-            try {
-                if (manager.bindAppWidgetIdIfAllowed(id, provider)) configure(id);
-                else startActivityForResult(new Intent(AppWidgetManager.ACTION_APPWIDGET_BIND)
-                        .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
-                        .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, provider), BIND);
-            } catch (RuntimeException e) { finishWidget(id, false); }
-        }).show();
+    void bindWidget(AppWidgetProviderInfo info) {
+        int id = widgets.allocateAppWidgetId();
+        prefs.edit().putInt("pending", id).apply();
+        try {
+            if (manager.bindAppWidgetIdIfAllowed(id, info.getProfile(), info.provider, null)) configure(id);
+            else startActivityForResult(new Intent(AppWidgetManager.ACTION_APPWIDGET_BIND)
+                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, info.provider)
+                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER_PROFILE, info.getProfile()), BIND);
+        } catch (RuntimeException e) { finishWidget(id, false); }
     }
 
     private void configure(int id) {
@@ -1176,15 +1385,10 @@ public final class HomeActivity extends Activity {
         AppWidgetProviderInfo p = manager.getAppWidgetInfo(id);
         if (p == null) return;
         AppWidgetHostView view = widgets.createView(this, id, p);
-        int height = Math.max(dp(96), Math.min(dp(360), p.minHeight + dp(16)));
-        area.add(HomeItems.WIDGET + id, view, MATCH_PARENT, height);
-        view.post(() -> {
-            if (!view.isAttachedToWindow()) return;
-            float density = getResources().getDisplayMetrics().density;
-            int w = Math.round(view.getWidth() / density);
-            int h = Math.round(height / density);
-            view.updateAppWidgetSize(null, w, h, w, h);
-        });
+        int[] cells = WidgetPicker.cells(p);
+        int width = Math.max(p.minWidth, dp(cells[0] * 74));
+        int height = Math.max(dp(64), Math.min(dp(360), Math.max(p.minHeight + dp(16), dp(cells[1] * 74))));
+        area.add(HomeItems.WIDGET + id, view, width, height, true);
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
@@ -1197,6 +1401,19 @@ public final class HomeActivity extends Activity {
                 loadPicture();
                 closePanel();
             } catch (SecurityException e) { note("Zugriff auf dieses Bild nicht möglich"); }
+        } else if (request == OWN_PICTURE) {
+            java.util.function.Consumer<Bitmap> target = pictureTarget;
+            pictureTarget = null;
+            if (target == null || result != RESULT_OK || data == null || data.getData() == null) return;
+            Uri uri = data.getData();
+            background(() -> {
+                Bitmap image = decode(uri, 1280);
+                runOnUiThread(() -> {
+                    if (isDestroyed()) return;
+                    if (image == null) note("Bild nicht lesbar");
+                    else target.accept(image);
+                });
+            });
         } else if (request == BIND || request == CONFIGURE) {
             int id = prefs.getInt("pending", -1);
             if (id == -1) return;
@@ -1206,18 +1423,23 @@ public final class HomeActivity extends Activity {
     }
 
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
-        if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+        int step = event.getActionMasked();
+        if (step == MotionEvent.ACTION_DOWN) {
             downX = event.getX();
             downY = event.getY();
-            swipe = panel == null && !surface.editing() && !hasSystemWidget && !desktop.canScrollVertically(1)
-                    && !desktop.canScrollVertically(-1);
-        }
-        if (event.getActionMasked() == MotionEvent.ACTION_UP && swipe && !surface.editing() && panel == null
-                && downY - event.getY() > dp(75) && Math.abs(event.getX() - downX) < dp(60)) {
-            event.setAction(MotionEvent.ACTION_CANCEL);
-            super.dispatchTouchEvent(event);
-            drawer();
-            return true;
+            gesture = !surface.editing();
+            claimed.clear();
+            claim(content, (int)downX, (int)downY, new Rect());
+        } else if (step == MotionEvent.ACTION_POINTER_DOWN || step == MotionEvent.ACTION_CANCEL) gesture = false;
+        else if (step == MotionEvent.ACTION_UP) {
+            Gestures.Move move = finished(event);
+            if (move != null) {
+                event.setAction(MotionEvent.ACTION_CANCEL);
+                super.dispatchTouchEvent(event);
+                if (panel != null) closePanel();
+                else run(move);
+                return true;
+            }
         }
         return super.dispatchTouchEvent(event);
     }

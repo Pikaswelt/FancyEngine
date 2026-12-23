@@ -1,7 +1,7 @@
 package de.crazymine.fancyengine;
 
 import android.content.Intent;
-import android.graphics.Color;
+import android.graphics.*;
 import android.os.BatteryManager;
 import android.provider.CalendarContract;
 import android.view.Gravity;
@@ -27,7 +27,7 @@ final class FancyWidgets {
         LinearLayout box = home.box(true);
         box.setPadding(home.dp(14), home.dp(8), home.dp(14), home.dp(12));
         box.setBackground(home.shape(0xdd161826, 22));
-        box.setGravity(Gravity.START);
+        box.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         return box;
     }
 
@@ -59,7 +59,8 @@ final class FancyWidgets {
         for (int i = -7; i < 7 * ((start + month.lengthOfMonth() + 6) / 7); i++) {
             if (i % 7 == 0) {
                 row = home.box(false);
-                card.addView(row, MATCH_PARENT, WRAP_CONTENT);
+                // Extra height is shared by the weeks.
+                card.addView(row, new LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, 1));
             }
             int day = i - start + 1;
             TextView t = home.label(i < 0 ? days[i + 7] : "", 14, i < 0 ? home.accent() : Color.WHITE);
@@ -113,16 +114,77 @@ final class FancyWidgets {
         return box;
     }
 
+    View own(OwnWidget w, Bitmap picture, boolean live) {
+        TextView t = home.label("", w.size, w.color);
+        t.setPadding(home.dp(16), home.dp(12), home.dp(16), home.dp(12));
+        t.setMinHeight(home.dp(56));
+        t.setGravity(Gravity.CENTER_VERTICAL | new int[]{Gravity.START, Gravity.CENTER_HORIZONTAL, Gravity.END}[w.align]);
+        if (w.bold) t.setTypeface(Typeface.DEFAULT_BOLD);
+        int alpha = Math.round(w.opacity * 2.55f);
+        if (picture != null) {
+            t.setBackground(new Picture(picture, home.dp(w.radius), alpha));
+            t.setShadowLayer(home.dp(4), 0, home.dp(1), 0xcc000000);
+        } else {
+            android.graphics.drawable.GradientDrawable card = home.shape(w.card & 0xffffff | alpha << 24, w.radius);
+            if (alpha == 0) card.setStroke(0, 0);
+            t.setBackground(card);
+        }
+        BatteryManager bm = home.getSystemService(BatteryManager.class);
+        refresh(t, () -> {
+            String text = OwnWidget.fill(w.text, java.time.LocalDateTime.now(),
+                    bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY), home.profileName());
+            android.text.SpannableString styled = new android.text.SpannableString(text);
+            int line = text.indexOf('\n');
+            if (w.headline && !text.isEmpty()) styled.setSpan(new android.text.style.RelativeSizeSpan(2.2f), 0,
+                    line < 0 ? text.length() : line, 0);
+            if (!styled.toString().contentEquals(t.getText())) t.setText(styled);
+        });
+        if (live && !w.tap.isEmpty()) home.action(t, () -> home.runTap(w.tap));
+        return t;
+    }
+
+    /** Picture as card background, cropped to fill any size. */
+    private static final class Picture extends android.graphics.drawable.Drawable {
+        private final Paint pen = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        private final Bitmap image;
+        private final BitmapShader shader;
+        private final float radius;
+
+        Picture(Bitmap image, float radius, int alpha) {
+            this.image = image;
+            this.radius = radius;
+            shader = new BitmapShader(image, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+            pen.setShader(shader);
+            pen.setAlpha(alpha);
+        }
+
+        @Override protected void onBoundsChange(Rect b) {
+            float scale = Math.max((float)b.width() / image.getWidth(), (float)b.height() / image.getHeight());
+            Matrix m = new Matrix();
+            m.setScale(scale, scale);
+            m.postTranslate((b.width() - image.getWidth() * scale) / 2, (b.height() - image.getHeight() * scale) / 2);
+            shader.setLocalMatrix(m);
+        }
+
+        @Override public void draw(Canvas canvas) { canvas.drawRoundRect(new RectF(getBounds()), radius, radius, pen); }
+        @Override public void setAlpha(int alpha) { }
+        @Override public void setColorFilter(ColorFilter filter) { pen.setColorFilter(filter); }
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+    }
+
+    /** Right after the next full minute, but at least every 30 seconds. */
+    private static long next() { return Math.min(30000, 60050 - System.currentTimeMillis() % 60000); }
+
     private void refresh(View view, Runnable task) {
         task.run();
         view.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
             final Runnable tick = new Runnable() {
                 public void run() {
                     if (view.isShown()) task.run();
-                    view.postDelayed(this, 30000);
+                    view.postDelayed(this, next());
                 }
             };
-            public void onViewAttachedToWindow(View v) { v.postDelayed(tick, 30000); }
+            public void onViewAttachedToWindow(View v) { v.postDelayed(tick, next()); }
             public void onViewDetachedFromWindow(View v) { v.removeCallbacks(tick); }
         });
     }

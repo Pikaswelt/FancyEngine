@@ -10,13 +10,27 @@ FancyEngine ist ein Launcher für Smartphones und Tablets ab Android 8. Du kanns
 4. Im **Kontrollzentrum** kannst du ein Bild, ein Video oder ein Widget auswählen, die Medienlautstärke regeln und Android-Einstellungen öffnen.
 5. Über **Kontrollzentrum** und **Als Standard-Launcher festlegen** kannst du FancyEngine als Startbildschirm festlegen. Dort kannst du auch wieder zum bisherigen Launcher wechseln. Android bietet die Auswahl außerdem in den Einstellungen unter **Apps**, **Standard-Apps**, **Start-App** an. Die Bezeichnungen hängen vom Hersteller ab.
 
-## Apps und Widgets ab 0.1.3
+## Widgets ab 0.2.0
 
-Öffne im Kontrollzentrum **Widgets**. Mit dem Plus fügst du Uhr und Datum, Soundbar, Kalender, Countdown oder Akku hinzu. Der Countdown lässt sich durch Antippen ändern. **Android-Widget hinzufügen** öffnet die Auswahl installierter Widgets. Bisherige Android-Widgets bleiben beim Update erhalten.
+Öffne im Kontrollzentrum **Widgets**. Jede Karte zeigt eine Vorschau, zum Hinzufügen tippst du sie an.
 
-Halte ein Element auf dem Startbildschirm gedrückt oder öffne **Anordnen**. Ziehe es an die gewünschte Stelle. Ziehe zum Skalieren am Punkt unten rechts. Die Leiste unten bietet Hinzufügen, Deckkraft, Zurücksetzen, Entfernen und **Fertig**. Positionen gelten pro Profil und Bildschirmausrichtung.
+- **FancyEngine:** Uhr und Datum, Audiowelle, Mediensteuerung, Kalender, Countdown und Akku.
+- **Apps:** Widgets deiner installierten Apps, nach App sortiert und mit Suche. Die Vorschau stammt von der jeweiligen App.
+- **Eigene:** Widgets, die du selbst gestaltest.
 
-### Audiowelle und Mediensteuerung
+Halte ein Element auf dem Startbildschirm gedrückt oder öffne **Anordnen**. Ziehe es an die gewünschte Stelle. Der Griff rechts ändert die Breite, der Griff unten die Höhe und der Punkt an der Ecke beides. Das gilt für FancyEngine-Widgets, eigene Widgets, Widgets anderer Apps und App-Symbole. Die Leiste unten bietet Hinzufügen, Bearbeiten, Deckkraft, Zurücksetzen, Entfernen und **Fertig**. Positionen und Größen gelten pro Profil und Bildschirmausrichtung. Bisherige Widgets bleiben beim Update erhalten.
+
+### Eigene Widgets
+
+Wähle unter **Eigene** den Punkt **Neues Widget erstellen** und beginne mit einer Vorlage oder eigenem Text. `{zeit}`, `{datum}`, `{tag}`, `{akku}` und `{profil}` zeigen aktuelle Werte. `{tage:24.12.2027}` zählt die Tage bis zu einem Datum. Du kannst Schriftgröße, Farben, Deckkraft, Ecken, Ausrichtung und ein Hintergrundbild einstellen. Beim Antippen öffnet das Widget auf Wunsch eine App oder eine Webseite.
+
+## Gesten ab 0.2.0
+
+Auf dem Startbildschirm öffnet Wischen nach oben alle Apps und Wischen nach unten die Benachrichtigungen. Seitliches Wischen wechselt das Profil, Doppeltippen öffnet das Kontrollzentrum. Unter **Kontrollzentrum**, **Gesten** kannst du jede Geste anders belegen.
+
+Manche Hersteller schalten die Android-Gestensteuerung bei fremden Launchern ab. Dann kannst du dort **Zurück, Home und letzte Apps wischen** einschalten: vom linken oder rechten Rand für Zurück, von unten für Home, dabei kurz halten für die letzten Apps. Android verlangt dafür die Bedienungshilfe **FancyEngine Gesten**. Sie liest keine Bildschirminhalte. Auch Sperren, Schnelleinstellungen und letzte Apps als Geste brauchen sie. Ist der Schalter bei Android gesperrt, öffne die App-Info von FancyEngine und erlaube über die drei Punkte eingeschränkte Einstellungen.
+
+## Audiowelle und Mediensteuerung
 
 Tippe auf die Audiowelle, um zwischen fließenden Kurven und Zacken zu wechseln, die Ruhebewegung abzuschalten oder Empfindlichkeit und Punktzahl einzustellen. Die Ruhebewegung ist eine Animation wie auf dem PC. Für Musik nutzt die Welle die lokale Audioausgabe. Android verlangt dafür die Mikrofonberechtigung. FancyEngine speichert oder überträgt keine Audiodaten. Geschützte Inhalte und Wiedergabe auf anderen Geräten können ohne Signal bleiben.
 
