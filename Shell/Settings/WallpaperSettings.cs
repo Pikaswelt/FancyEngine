@@ -1142,6 +1142,9 @@ public partial class SettingsWindow
                 Toggle(s.WallpaperAutoMuteOnAudio, v => { s.WallpaperAutoMuteOnAudio = v; WallpaperEngine.UpdateAudio(); }), "\uE8D6"),
             Row("Pausieren, wenn verdeckt", "Spart Leistung: Hintergrund pausiert pro Bildschirm, sobald dort ein maximiertes Fenster oder Spiel liegt",
                 Toggle(s.WallpaperPauseWhenCovered, v => s.WallpaperPauseWhenCovered = v), "")));
+
+        p.Children.Add(Section("Musik zum Hintergrund"));
+        p.Children.Add(MusicCard(s.Music.Desktop, "Läuft auf dem Desktop, egal ob Bild oder Video. Der Ton des Hintergrundvideos ist dann aus.", OtherAudioRow()));
         return p;
     }
 

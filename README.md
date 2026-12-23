@@ -82,6 +82,7 @@ Einstellungen → **Lautstärke**: Headset/Lautsprecher, jede App einzeln und da
 
 - **Einstellungen** mit Seitenleiste: Desktop, Dock, Aussehen (Akzentfarbe, Schrift), Sperrbildschirm, Start-Animation, System. Jede Änderung gilt sofort.
 - **Start-Animation**: Eine Leuchtlinie wächst zur Welle, dein Name baut sich Buchstabe für Buchstabe auf. Optional läuft stattdessen ein eigenes Video – das wird außerhalb des Bildschirms geöffnet und erst gezeigt, wenn das erste Bild steht. Danach wird es wieder freigegeben. Ist ein Hintergrundbild gesetzt (bei Neuinstallationen immer), dient die Animation auch als Ladebildschirm: Sie bleibt mit Fortschrittsbalken stehen, bis der Desktop fertig ist.
+- **Musik je Bereich**: Desktop, Ladebildschirm, Sperrbildschirm und Startmodus-Auswahl können je eine eigene Musikdatei (mp3, wav, m4a, flac …) oder einen Spotify-Link (Titel, Album, Playlist) abspielen, unabhängig von Bild oder Video. Spielt eine andere App Ton, pausiert die Musik oder wird leiser. Spotify-Links öffnet die installierte Spotify-App; FancyEngine lädt nichts herunter und braucht keine Zugangsdaten. Standardmäßig ist alles aus.
 - **Sperrbildschirm mit PIN**: Uhr, weichgezeichneter Hintergrund und Ziffernblock. Gesperrt wird beim Start, nach Inaktivität und nach dem Standby.
 - **Startmenü** mit Suche über alle Apps (`Strg+Alt+Leertaste`), optional auch über die Windows-Taste.
 

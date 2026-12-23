@@ -455,6 +455,9 @@ public partial class SettingsWindow
                 "", winLockStatus),
             Row("Video-Ton aus", "Animierte Sperrbildschirm-Videos stumm abspielen", Toggle(s.LockVideoMuted, v => s.LockVideoMuted = v), "")));
 
+        p.Children.Add(Section("Musik"));
+        p.Children.Add(MusicCard(s.Music.Lock, "Läuft, solange der FancyEngine-Sperrbildschirm zu sehen ist. Der Ton des Sperrbildschirm-Videos ist dann aus."));
+
         // ---- Verhalten & Vorschau ----
         p.Children.Add(Section("Verhalten"));
         var lockNowBtn = Btn("Jetzt sperren (Live-Video)", () => { SaveNow(); App.Current.Lock(); }, accent: true);
@@ -506,6 +509,9 @@ public partial class SettingsWindow
                 if (d.ShowDialog(this) == true) { video.Text = d.FileName; s.BootStyle = "video"; RefreshPage("boot"); }
             })), ""),
             Row("Vorschau", null, Btn("Abspielen", () => { SaveNow(); App.Current.PlayBoot(null); }, accent: true), "")));
+
+        p.Children.Add(Section("Musik"));
+        p.Children.Add(MusicCard(s.Music.Boot, "Läuft beim Laden, solange das Intro zu sehen ist. Eine Datei startet sofort, Spotify ist für das kurze Intro oft zu langsam."));
 
         // ---- Text über dem Video ----
         p.Children.Add(Section("Text über dem Video"));

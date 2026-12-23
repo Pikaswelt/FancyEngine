@@ -40,6 +40,8 @@ public partial class SettingsWindow
             Row("Begrüßungsname", "Leer verwendet deinen Windows-Namen.", Input(o.User, v => o.User = v)),
             Row("Untertitel", null, Input(o.Subtitle, v => o.Subtitle = v)),
             Row("Startbildschirm gestalten", "Objekte verschieben, gestalten und ausblenden. Die Vorschau startet keine Apps.", Btn("Vorschau & Editor", () => App.Current.PreviewModes(), true))));
+        page.Children.Add(Section("Musik"));
+        page.Children.Add(MusicCard(Config.Current.Music.Modes, "Läuft, solange du einen Startmodus auswählst."));
         page.Children.Add(Section("Modus bearbeiten · beim Start vorausgewählt"));
         var tabs = new WrapPanel();
         foreach (var item in o.Modes)

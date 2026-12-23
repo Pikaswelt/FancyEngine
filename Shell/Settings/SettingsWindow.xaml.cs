@@ -33,7 +33,7 @@ public partial class SettingsWindow : Window
         ("search",    "\uE721", "Windows-Suche",      null,                 "suchfeld suchleiste aktuelle suchen bing google hintergrundbild win+s"),
         ("taskbar",   "",      "Taskleiste",         null,                 "transparent translucenttb blur acryl klar ausblenden"),
 
-        ("wallpaper", "",      "Hintergründe",       "HINTERGRUND & OPTIK","wallpaper video youtube web szene zufall zeitplan bibliothek monitor"),
+        ("wallpaper", "",      "Hintergründe",       "HINTERGRUND & OPTIK","wallpaper video youtube web szene zufall zeitplan bibliothek monitor musik spotify lied"),
         ("weimport",  "\uE896", "Wallpaper Engine",   null,                 "steam workshop import sync konvertieren pkg"),
         ("look",      "",      "Design & Farben",    null,                 "akzentfarbe schrift font app hintergrund name theme"),
         ("windows",   "\uE737", "Fenster & Effekte",  null,                 "wobbly wackeln jelly smooth titelleiste tab animation swipe einblenden alt ziehen verschieben skalieren linux"),
@@ -45,9 +45,9 @@ public partial class SettingsWindow : Window
 
         ("taskmgr",   "\uE9D9", "Task-Manager",       "SYSTEM & SICHERHEIT","prozesse cpu ram leistung taskmanager"),
         ("notify",    "",      "Benachrichtigungen", null,                 "mitteilungen toast banner nicht stören dnd"),
-        ("lock",      "",      "Sperrbildschirm",    null,                 "pin sperren win+l lockscreen video passwort"),
-        ("startmodes", "\uE8A9", "Startmodi", null, "startmodus start modi start-modus start-modi startmodi editor vorschau startbildschirm startprofile auswahl autostart apps skripte gaming fokus intro"),
-        ("boot",      "",      "Start-Intro",        null,                 "boot animation startanimation video balken wipe streifen"),
+        ("lock",      "",      "Sperrbildschirm",    null,                 "pin sperren win+l lockscreen video passwort musik spotify wartebildschirm"),
+        ("startmodes", "\uE8A9", "Startmodi", null, "startmodus start modi start-modus start-modi startmodi editor vorschau startbildschirm startprofile auswahl autostart apps skripte gaming fokus intro musik spotify"),
+        ("boot",      "",      "Start-Intro",        null,                 "boot animation startanimation video balken wipe streifen musik spotify ladebildschirm"),
         ("mcp",       "\uE99A", "KI & MCP",           null,                 "ki ai mcp server agent claude antigravity popups"),
         ("system",    "",      "System & Updates",   null,                 "autostart github update tastenkürzel hotkeys zurücksetzen ordner beenden"),
     ];
