@@ -306,6 +306,23 @@ public static class AutoUpdater
                 }
             }
 
+            // Nur entpacken, was nachweislich genau das veröffentlichte Paket ist
+            NotifyStatus($"Prüfe Update {remoteLabel} …");
+            var sha256 = await ResolveSha256Async(tag, zipUrl);
+            bool intact = false;
+            if (sha256 != null)
+                await using (var zip = File.OpenRead(zipPath))
+                    intact = await Task.Run(() => StoreCatalogRules.VerifySha256(zip, sha256));
+            if (!intact)
+            {
+                try { Directory.Delete(workDir, recursive: true); } catch { }
+                var msg = sha256 == null
+                    ? $"Update {remoteLabel} nicht installiert: Die Prüfsumme ist gerade nicht abrufbar. Bitte später noch einmal versuchen."
+                    : $"Update {remoteLabel} nicht installiert: Der Download ist beschädigt oder verändert (Prüfsumme stimmt nicht).";
+                NotifyStatus(msg, isError: true);
+                return (false, msg);
+            }
+
             NotifyStatus($"Entpacke Update {remoteLabel} …");
             ExtractZipSafely(zipPath, stageDir);
 
@@ -645,6 +662,26 @@ public static class AutoUpdater
         }
         catch (Exception ex) { Config.Log(ex); }
         return list;
+    }
+
+    /// <summary>Prüfsumme des Pakets: zuerst von der GitHub-API, sonst (z. B. API-Limit erreicht) aus der .sha256-Datei im Release.</summary>
+    static async Task<string?> ResolveSha256Async(string tag, string zipUrl)
+    {
+        var asset = Uri.UnescapeDataString(new Uri(zipUrl).Segments[^1]);
+        try
+        {
+            using var resp = await ApiHttp.GetAsync($"https://api.github.com/repos/{RepoSlug}/releases/tags/{Uri.EscapeDataString(tag)}");
+            if (resp.IsSuccessStatusCode && UpdateChecksum.FromRelease(await resp.Content.ReadAsStringAsync(), asset) is { } digest)
+                return digest;
+        }
+        catch (Exception ex) { Config.Log(ex); }
+        try
+        {
+            using var resp = await DownloadHttp.GetAsync(zipUrl + ".sha256");
+            if (resp.IsSuccessStatusCode) return UpdateChecksum.FromFile(await resp.Content.ReadAsStringAsync(), asset);
+        }
+        catch (Exception ex) { Config.Log(ex); }
+        return null;
     }
 
     static async Task<string?> TryResolveZipAssetFromApiAsync(string tag)

@@ -81,6 +81,14 @@ public static class StoreCatalogRules
         return string.Equals(actual, expectedHex.Trim(), StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>Wie oben, liest große Dateien aber stückweise.</summary>
+    public static bool VerifySha256(Stream data, string? expectedHex)
+    {
+        if (string.IsNullOrWhiteSpace(expectedHex)) return false;
+        var actual = Convert.ToHexString(SHA256.HashData(data));
+        return string.Equals(actual, expectedHex.Trim(), StringComparison.OrdinalIgnoreCase);
+    }
+
     public static string WidgetKeyFor(StoreWidgetEntry entry)
     {
         if (string.Equals(entry.Kind, "native", StringComparison.OrdinalIgnoreCase) &&

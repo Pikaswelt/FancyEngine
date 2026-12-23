@@ -69,6 +69,7 @@ jobs:
         shell: bash
         run: |
           ls -lh publish/TaskbarTap.dll FancyEngine-win-x64.zip "setup-out/FancyEngine-Setup-${{ steps.ver.outputs.version }}.exe"
+          sha256sum FancyEngine-win-x64.zip > FancyEngine-win-x64.zip.sha256
           test -s publish/TaskbarTap.dll
           test -s FancyEngine-win-x64.zip
           test -s "setup-out/FancyEngine-Setup-${{ steps.ver.outputs.version }}.exe"
@@ -81,22 +82,30 @@ jobs:
         shell: bash
         run: |
           SETUP_EXE="setup-out/FancyEngine-Setup-${VER}.exe"
-          cat <<'EOF' > release-notes.md
-          ## FancyEngine v0.6.30
+          # Text aus der Nachricht eines annotierten Tags (git tag -a v1.2.3), sonst aus den Commits seit dem letzten Release
+          NOTES=""
+          git fetch --force --depth=1 origin "refs/tags/$TAG:refs/tags/$TAG" || true
+          if [ "$(git cat-file -t "refs/tags/$TAG" 2>/dev/null)" = "tag" ]; then
+            NOTES="$(git for-each-ref --format='%(contents:body)' "refs/tags/$TAG")"
+            SUBJECT="$(git for-each-ref --format='%(contents:subject)' "refs/tags/$TAG")"
+            if [ -z "$NOTES" ] && [ "${SUBJECT#v}" != "$VER" ]; then NOTES="$SUBJECT"; fi
+          fi
+          if [ -z "$NOTES" ]; then
+            NOTES="$(gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$TAG" --jq .body)"
+          fi
+          {
+            printf '## FancyEngine v%s\n\n' "$VER"
+            printf '%s\n\n' "$NOTES"
+            printf '### Download\n'
+            printf -- '- **`FancyEngine-Setup-%s.exe`** – Empfohlener 1-Klick-Installer (kein Admin, kein .NET nötig)\n' "$VER"
+            printf -- '- **`FancyEngine-win-x64.zip`** – Portable / Auto-Updater-Archiv (kein Admin, kein .NET nötig)\n'
+          } > release-notes.md
 
-          - Neue optionale Startmodi mit eigenen Bildern, Farben, Apps und Skripten.
-          - Der Layout-Editor bietet Drag-and-drop, eigene Texte und Bilder sowie eine Vollbildvorschau mit F11.
-          - Kompaktes Update-Fenster mit direkter Installation.
-
-          ### Download
-          - **`FancyEngine-Setup-0.6.30.exe`** – Empfohlener 1-Klick-Installer (kein Admin, kein .NET nötig)
-          - **`FancyEngine-win-x64.zip`** – Portable / Auto-Updater-Archiv (kein Admin, kein .NET nötig)
-          EOF
-
+          ASSETS=(FancyEngine-win-x64.zip FancyEngine-win-x64.zip.sha256 "$SETUP_EXE")
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" FancyEngine-win-x64.zip "$SETUP_EXE" --clobber
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
             gh release edit "$TAG" --title "FancyEngine $TAG" --notes-file release-notes.md --latest --prerelease=false
           else
-            gh release create "$TAG" FancyEngine-win-x64.zip "$SETUP_EXE" \
+            gh release create "$TAG" "${ASSETS[@]}" \
               --title "FancyEngine $TAG" --notes-file release-notes.md --latest
           fi
