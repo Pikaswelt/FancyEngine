@@ -23,8 +23,17 @@ public static class Install
         !string.IsNullOrEmpty(Exe) &&
         (Path.GetDirectoryName(Exe) ?? "").TrimEnd('\\').Equals(InstallDir.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>Wie <see cref="EnsureRegistered"/>, aber abseits der Oberfläche. WScript.Shell braucht einen STA-Thread.</summary>
+    public static void EnsureRegisteredAsync()
+    {
+        if (!IsInstalledCopy) return;
+        var thread = new System.Threading.Thread(EnsureRegistered) { Name = "FancyEngine-Register", IsBackground = true };
+        thread.SetApartmentState(System.Threading.ApartmentState.STA);
+        thread.Start();
+    }
+
     /// <summary>Beim Start aus dem Installationsordner: Einträge anlegen bzw. aktuell halten.</summary>
-    public static void EnsureRegistered()
+    static void EnsureRegistered()
     {
         if (!IsInstalledCopy) return;
         try

@@ -259,7 +259,7 @@ public partial class App : Application
     {
         TraceMark(null);
         _ = AppIndex.GetAsync();                            // App-Liste erst nach dem Start vorwärmen
-        Install.EnsureRegistered();                         // Startmenü + "Installierte Apps"
+        Install.EnsureRegisteredAsync();                    // Startmenü + "Installierte Apps"
         System.Threading.Tasks.Task.Run(Autostart.Upgrade); // Autostart ohne Windows-Startverzögerung
         try { System.Diagnostics.Process.GetCurrentProcess().PriorityClass = System.Diagnostics.ProcessPriorityClass.Normal; } catch { }
         TraceMark("Registrierung");

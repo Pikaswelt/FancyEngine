@@ -729,7 +729,7 @@ public static class WallpaperEngine
     {
         var s = Config.Current;
         if (s.WallpaperMuted) return true;
-        if (s.WallpaperAutoMuteOnAudio && WallpaperAudioDucking.OtherAudioActive) return true;
+        if (s.WallpaperAutoMuteOnAudio && WallpaperAudioDucking.ShouldMute) return true;
         return false;
     }
 
@@ -738,7 +738,7 @@ public static class WallpaperEngine
         var s = Config.Current;
         bool muted = prof.WallpaperMuted ?? true;
         if (muted) return true;
-        if (s.WallpaperAutoMuteOnAudio && WallpaperAudioDucking.OtherAudioActive) return true;
+        if (s.WallpaperAutoMuteOnAudio && WallpaperAudioDucking.ShouldMute) return true;
         return false;
     }
 
@@ -1288,11 +1288,18 @@ internal static class WallpaperAudioDucking
 {
     static readonly object PidLock = new();
     static readonly System.Collections.Generic.HashSet<uint> ExtraOwnRoots = new();
+    static readonly object AudioLock = new();
     static DispatcherTimer? _timer;
-    static MMDeviceEnumerator? _enum;
+    static MMDeviceEnumerator? _enum; // unter AudioLock
+    static bool _shutdown;            // unter AudioLock
     static long _lastOtherAudioTick;
 
-    public static bool OtherAudioActive { get; private set; }
+    // Nur vom UI-Thread benutzt
+    static bool _otherAudio, _known, _checking;
+    static int _run; // zählt bei jedem Stopp hoch: ein Ergebnis von davor gilt nicht mehr
+
+    /// <summary>Andere App spielt Ton – oder das steht noch nicht fest (dann lieber still als kurz dazwischenplärren).</summary>
+    public static bool ShouldMute => _otherAudio || !_known;
 
     public static void RegisterOwnPid(uint pid)
     {
@@ -1313,10 +1320,8 @@ internal static class WallpaperAudioDucking
         if (!need)
         {
             _timer?.Stop();
-            if (OtherAudioActive)
-            {
-                OtherAudioActive = false;
-            }
+            _otherAudio = _known = false;
+            _run++;
             return;
         }
 
@@ -1335,20 +1340,45 @@ internal static class WallpaperAudioDucking
     static void Check()
     {
         if (App.Exiting) { _timer?.Stop(); return; }
-        bool busy = DesktopLayer.ForegroundIsFullscreen() || DetectOtherAudioSession();
+        if (DesktopLayer.ForegroundIsFullscreen()) { Report(true); return; }
+        if (_checking) return;
+        _checking = true;
+        int run = _run;
+        var ui = Dispatcher.CurrentDispatcher;
+        // Die Abfrage aller Audio-Sitzungen und Prozesse dauert spürbar – nicht auf dem UI-Thread
+        System.Threading.Tasks.Task.Run(() =>
+        {
+            bool other = DetectOtherAudioSession();
+            ui.BeginInvoke(() =>
+            {
+                _checking = false;
+                if (run == _run) Report(other);
+                else if (_timer?.IsEnabled == true) Check(); // inzwischen neu gestartet
+            });
+        });
+    }
+
+    static void Report(bool busy)
+    {
         long now = Environment.TickCount64;
         if (busy) _lastOtherAudioTick = now;
 
         // 1,6 s Nachlauf, damit zwischen zwei Spotify-Songs nicht kurz der Wallpaper-Ton aufblitzt
         bool active = busy || (now - _lastOtherAudioTick < 1600 && _lastOtherAudioTick != 0);
-        if (active != OtherAudioActive)
+        if (active != _otherAudio || !_known)
         {
-            OtherAudioActive = active;
+            _otherAudio = active;
+            _known = true;
             WallpaperEngine.UpdateAudio();
         }
     }
 
     static bool DetectOtherAudioSession()
+    {
+        lock (AudioLock) return !_shutdown && ScanSessions();
+    }
+
+    static bool ScanSessions()
     {
         try
         {
@@ -1391,8 +1421,16 @@ internal static class WallpaperAudioDucking
     public static void Shutdown()
     {
         _timer?.Stop();
-        try { _enum?.Dispose(); } catch { }
-        _enum = null;
+        _run++;
+        // Hängt gerade eine Abfrage, räumt das Prozessende auf – das Beenden soll nicht darauf warten
+        if (!System.Threading.Monitor.TryEnter(AudioLock, 300)) return;
+        try
+        {
+            _shutdown = true;
+            try { _enum?.Dispose(); } catch { }
+            _enum = null;
+        }
+        finally { System.Threading.Monitor.Exit(AudioLock); }
     }
 }
 
