@@ -25,7 +25,7 @@ function Save-Screen([string] $name) {
   } catch { Write-Host "Kein Bildschirmfoto: $_" }
 }
 
-function Test-Start([string] $name, [string[]] $arguments) {
+function Test-Start([string] $name, [string[]] $arguments, [switch] $Locked) {
   Write-Host "== $name"
   $trace = Join-Path $config 'startup.txt'
   if (Test-Path $trace) { Remove-Item $trace }
@@ -51,6 +51,11 @@ function Test-Start([string] $name, [string[]] $arguments) {
   Write-Host ("Läuft, antwortet={0}, {1:0} MB" -f $p.Responding, ($p.PrivateMemorySize64 / 1MB))
   if (-not $p.Responding) { throw "${name}: Oberfläche reagiert nicht" }
 
+  # Der Sperrbildschirm lässt sich absichtlich nicht von außen beenden
+  if ($Locked) {
+    $p.Kill(); [void] $p.WaitForExit(10000)
+    return
+  }
   # Beenden wie der Installer
   $quit = [System.Threading.EventWaitHandle]::OpenExisting('Local\FancyEngine.Quit')
   [void] $quit.Set(); $quit.Dispose()
@@ -58,5 +63,8 @@ function Test-Start([string] $name, [string[]] $arguments) {
 }
 
 Test-Start 'erststart' @()
-Test-Start 'nach-update' @('--no-boot')
+Test-Start 'nach-update' @('--no-boot') -Locked
+# Aufräumen beim Beenden darf keine Ausnahme mehr werfen
+$log = Join-Path $config 'error.log'
+if ((Test-Path $log) -and (Select-String -Path $log -Pattern 'DesktopLayer.Detach' -Quiet)) { throw 'Aufräumen der Desktop-Fenster fehlgeschlagen' }
 Write-Host 'Starttest erfolgreich.'
