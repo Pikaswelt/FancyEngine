@@ -5,6 +5,10 @@
   #define PublishDir "..\publish"
 #endif
 
+#ifndef Arch
+  #define Arch "x64"
+#endif
+
 [Setup]
 AppId={{8E9E4C5A-9A7D-4B21-A4B8-7F2C1E3D5A90}}
 AppName=FancyEngine
@@ -16,8 +20,8 @@ DisableDirPage=yes
 DisableProgramGroupPage=yes
 DirExistsWarning=no
 PrivilegesRequired=lowest
-ArchitecturesAllowed=x64
-ArchitecturesInstallIn64BitMode=x64
+ArchitecturesAllowed={#Arch}
+ArchitecturesInstallIn64BitMode={#Arch}
 SetupIconFile=..\app.ico
 Compression=lzma2/max
 SolidCompression=yes

@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using FancyEngine;
 using System.Text.Json;
 
@@ -114,6 +115,8 @@ using (var data = new MemoryStream("abc"u8.ToArray()))
 var hash = new string('a', 64);
 string Release(string digest) => $$"""{"assets":[{"name":"Setup.exe","digest":"sha256:{{new string('b', 64)}}"},{"name":"FancyEngine-win-x64.zip","digest":{{digest}}}]}""";
 Check(UpdateChecksum.FromRelease(Release($"\"sha256:{hash}\""), "FancyEngine-win-x64.zip") == hash, "Prüfsumme des richtigen Assets");
+Check(UpdateChecksum.PackageName(Architecture.X64) == "FancyEngine-win-x64.zip" && UpdateChecksum.PackageName(Architecture.Arm64) == "FancyEngine-win-arm64.zip", "Paket passend zur Bauart");
+Check(UpdateChecksum.IsForeignPackage("FancyEngine-win-arm64.zip", Architecture.X64) && !UpdateChecksum.IsForeignPackage("FancyEngine-win-x64.zip", Architecture.Arm64), "Kein ARM64-Paket auf x64");
 Check(UpdateChecksum.FromRelease(Release("null"), "FancyEngine-win-x64.zip") == null, "Release ohne Prüfsumme");
 Check(UpdateChecksum.FromRelease(Release($"\"sha512:{hash}\""), "FancyEngine-win-x64.zip") == null, "Fremdes Verfahren");
 Check(UpdateChecksum.FromRelease("<html>", "x.zip") == null && UpdateChecksum.FromRelease("[]", "x.zip") == null, "Unerwartete API-Antwort");

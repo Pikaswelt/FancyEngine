@@ -8,6 +8,7 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -32,7 +33,7 @@ public static class AutoUpdater
     const string LatestRedirectUrl = $"https://github.com/{RepoSlug}/releases/latest";
     const string ReleasesAtomUrl = $"https://github.com/{RepoSlug}/releases.atom";
     const string ReleasesListApi = $"https://api.github.com/repos/{RepoSlug}/releases?per_page=15";
-    const string DefaultZipAsset = "FancyEngine-win-x64.zip";
+    static readonly string DefaultZipAsset = UpdateChecksum.PackageName(RuntimeInformation.ProcessArchitecture);
 
     static readonly Regex TagFromUrlRx = new(@"/releases/tag/([^/?#""'<>\s]+)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
@@ -707,7 +708,7 @@ public static class AutoUpdater
             var dl = a.TryGetProperty("browser_download_url", out var u) ? u.GetString() : null;
             if (string.IsNullOrWhiteSpace(dl) || !IsAllowedUpdateUrl(dl) || !name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) continue;
             if (name.Equals(DefaultZipAsset, StringComparison.OrdinalIgnoreCase)) return dl;
-            fallbackZip ??= dl;
+            if (!UpdateChecksum.IsForeignPackage(name, RuntimeInformation.ProcessArchitecture)) fallbackZip ??= dl;
         }
         return fallbackZip;
     }
