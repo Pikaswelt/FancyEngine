@@ -4,6 +4,9 @@ on:
   push:
     tags:
       - "v*"
+    # Probelauf: baut und testet alles, veröffentlicht aber nichts
+    branches:
+      - "release-test/**"
   workflow_dispatch:
     inputs:
       tag:
@@ -15,8 +18,19 @@ permissions:
   contents: write
 
 jobs:
-  release:
-    runs-on: windows-latest
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-latest
+          - arch: arm64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
+    # Scheitert nur ARM64, erscheint der Release trotzdem mit x64
+    continue-on-error: ${{ matrix.arch == 'arm64' }}
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
 
@@ -24,10 +38,10 @@ jobs:
         with:
           dotnet-version: 9.0.x
 
-      - name: MSVC-Umgebung für TaskbarTap.dll laden (x64)
+      - name: MSVC-Umgebung für TaskbarTap.dll laden
         uses: ilammy/msvc-dev-cmd@v1
         with:
-          arch: x64
+          arch: ${{ matrix.arch }}
 
       - name: TaskbarTap.dll bauen (Windows 11 XAML-Taskleisten-TAP)
         shell: cmd
@@ -38,17 +52,25 @@ jobs:
       - name: Version bestimmen
         id: ver
         shell: bash
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          TAG="${{ inputs.tag || github.ref_name }}"
-          VER="${TAG#v}"
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          case "$TAG" in
+            v*) VER="${TAG#v}" ;;
+            *) VER="$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' FancyEngine.csproj | tr -d '\r')" ;;
+          esac
           echo "version=$VER" >> "$GITHUB_OUTPUT"
 
-      - name: FancyEngine veröffentlichen (win-x64, self-contained – kein .NET / kein Admin nötig)
-        run: dotnet publish FancyEngine.csproj -c Release -r win-x64 --self-contained true -p:Version=${{ steps.ver.outputs.version }} -o publish
+      - name: Checks
+        run: dotnet run --project tests/CoreChecks.csproj -c Release
+
+      - name: FancyEngine veröffentlichen (self-contained – kein .NET / kein Admin nötig)
+        run: dotnet publish FancyEngine.csproj -c Release -r win-${{ matrix.arch }} --self-contained true -p:Version=${{ steps.ver.outputs.version }} -o publish
 
       - name: ZIP-Archiv erstellen (Auto-Updater & Portable)
-        run: Compress-Archive -Path publish\* -DestinationPath FancyEngine-win-x64.zip -Force
+        run: |
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          Compress-Archive -Path publish\* -DestinationPath out\FancyEngine-win-${{ matrix.arch }}.zip -Force
 
       - name: Nativen Setup-Installer bauen (Inno Setup, kein .NET / kein Admin nötig)
         shell: pwsh
@@ -60,28 +82,63 @@ jobs:
             $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           }
           $pubDir = (Resolve-Path publish).Path
-          $outDir = Join-Path (Get-Location).Path "setup-out"
-          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
-          & $iscc "/DAppVersion=${{ steps.ver.outputs.version }}" "/DPublishDir=$pubDir" "/O$outDir" "/FFancyEngine-Setup-${{ steps.ver.outputs.version }}" "Installer\FancyEngine.iss"
+          $outDir = (Resolve-Path out).Path
+          $suffix = if ('${{ matrix.arch }}' -eq 'x64') { '' } else { '-${{ matrix.arch }}' }
+          & $iscc "/DAppVersion=${{ steps.ver.outputs.version }}" "/DArch=${{ matrix.arch }}" "/DPublishDir=$pubDir" "/O$outDir" "/FFancyEngine-Setup-${{ steps.ver.outputs.version }}$suffix" "Installer\FancyEngine.iss"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Artefakte prüfen
         shell: bash
         run: |
-          ls -lh publish/TaskbarTap.dll FancyEngine-win-x64.zip "setup-out/FancyEngine-Setup-${{ steps.ver.outputs.version }}.exe"
-          sha256sum FancyEngine-win-x64.zip > FancyEngine-win-x64.zip.sha256
           test -s publish/TaskbarTap.dll
-          test -s FancyEngine-win-x64.zip
-          test -s "setup-out/FancyEngine-Setup-${{ steps.ver.outputs.version }}.exe"
+          cd out
+          sha256sum "FancyEngine-win-${{ matrix.arch }}.zip" > "FancyEngine-win-${{ matrix.arch }}.zip.sha256"
+          ls -lh
+          test -s "FancyEngine-win-${{ matrix.arch }}.zip"
+          test "$(ls FancyEngine-Setup-*.exe | wc -l)" = 1
+
+      - name: Starttest (Erststart und Start nach Update)
+        shell: pwsh
+        run: ./tests/SmokeStart.ps1 -Exe publish\FancyEngine.exe -OutDir smoke
+
+      - name: Bilder vom Starttest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: starttest-${{ matrix.arch }}
+          path: smoke/*.png
+          if-no-files-found: ignore
+          retention-days: 3
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paket-${{ matrix.arch }}
+          path: out/*
+          compression-level: 0
+          retention-days: 1
+
+  publish:
+    needs: windows
+    if: github.ref_type == 'tag' || inputs.tag
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: paket-*
+          path: pakete
+          merge-multiple: true
 
       - name: GitHub Release veröffentlichen
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.ver.outputs.tag }}
-          VER: ${{ steps.ver.outputs.version }}
+          TAG: ${{ inputs.tag || github.ref_name }}
         shell: bash
         run: |
-          SETUP_EXE="setup-out/FancyEngine-Setup-${VER}.exe"
+          VER="${TAG#v}"
+          test -s pakete/FancyEngine-win-x64.zip
+          test -s "pakete/FancyEngine-Setup-${VER}.exe"
           # Text aus der Nachricht eines annotierten Tags (git tag -a v1.2.3), sonst aus den Commits seit dem letzten Release
           NOTES=""
           git fetch --force --depth=1 origin "refs/tags/$TAG:refs/tags/$TAG" || true
@@ -93,19 +150,27 @@ jobs:
           if [ -z "$NOTES" ]; then
             NOTES="$(gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$TAG" --jq .body)"
           fi
+          BASE="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
+          ANDROID="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=50" --jq '[.[] | select(.tag_name | startswith("android-v")) | select(.draft | not)][0].tag_name // empty')"
           {
             printf '## FancyEngine v%s\n\n' "$VER"
             printf '%s\n\n' "$NOTES"
             printf '### Download\n'
-            printf -- '- **`FancyEngine-Setup-%s.exe`** – Empfohlener 1-Klick-Installer (kein Admin, kein .NET nötig)\n' "$VER"
-            printf -- '- **`FancyEngine-win-x64.zip`** – Portable / Auto-Updater-Archiv (kein Admin, kein .NET nötig)\n'
+            printf -- '- **Windows 10/11 (x64):** [FancyEngine-Setup-%s.exe](%s/FancyEngine-Setup-%s.exe) oder portabel als [ZIP](%s/FancyEngine-win-x64.zip)\n' "$VER" "$BASE" "$VER" "$BASE"
+            if [ -s "pakete/FancyEngine-Setup-${VER}-arm64.exe" ]; then
+              printf -- '- **Windows 11 (ARM64, neu):** [FancyEngine-Setup-%s-arm64.exe](%s/FancyEngine-Setup-%s-arm64.exe) oder portabel als [ZIP](%s/FancyEngine-win-arm64.zip)\n' "$VER" "$BASE" "$VER" "$BASE"
+            fi
+            if [ -n "$ANDROID" ]; then
+              printf -- '- **Android:** eigene App mit eigener Version, [%s](https://github.com/%s/releases/tag/%s)\n' "$ANDROID" "$GITHUB_REPOSITORY" "$ANDROID"
+            fi
+            printf '\nAdmin-Rechte und .NET sind nicht nötig.\n'
           } > release-notes.md
+          cat release-notes.md
 
-          ASSETS=(FancyEngine-win-x64.zip FancyEngine-win-x64.zip.sha256 "$SETUP_EXE")
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "${ASSETS[@]}" --clobber
+            gh release upload "$TAG" pakete/* --clobber
             gh release edit "$TAG" --title "FancyEngine $TAG" --notes-file release-notes.md --latest --prerelease=false
           else
-            gh release create "$TAG" "${ASSETS[@]}" \
+            gh release create "$TAG" pakete/* \
               --title "FancyEngine $TAG" --notes-file release-notes.md --latest
           fi
