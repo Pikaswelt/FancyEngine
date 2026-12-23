@@ -98,6 +98,7 @@ public partial class SearchWindow : Window
     bool _bgIsVideo;
     bool _bgVideoOpened;
     bool _videoPlaying;
+    readonly IdleVideoRelease _bgRelease;
     System.Drawing.Rectangle _lastBounds;
 
     // Ziehen zum Verschieben
@@ -115,12 +116,13 @@ public partial class SearchWindow : Window
     {
         InitializeComponent();
         _presentation = new PopupPresentation(this);
+        _bgRelease = new IdleVideoRelease(CustomBgVideo, CustomBgImage, () => StopBgVideo(release: true));
 
         CustomBgVideo.MediaOpened += (_, _) =>
         {
             _bgVideoOpened = true;
             if (CustomBgVideo.NaturalVideoWidth > 0) CustomBgVideo.Opacity = 1;
-            if (!IsOpen) { try { CustomBgVideo.Pause(); } catch { } _videoPlaying = false; }
+            if (!IsOpen) { try { CustomBgVideo.Pause(); } catch { } _videoPlaying = false; _bgRelease.Schedule(); }
         };
         CustomBgVideo.MediaEnded += (_, _) =>
         {
@@ -268,6 +270,7 @@ public partial class SearchWindow : Window
         if (ResizeGripTopRight.IsMouseCaptured) ResizeGripTopRight.ReleaseMouseCapture();
         SetQuickCustomize(false);
         PauseBgVideo();
+        _bgRelease.Schedule();
         Root.BeginAnimation(OpacityProperty, null);
         Slide.BeginAnimation(TranslateTransform.YProperty, null);
         Root.Opacity = 0;
@@ -369,6 +372,7 @@ public partial class SearchWindow : Window
                     try
                     {
                         _bgVideoOpened = false;
+                        _bgRelease.Reset();
                         CustomBgVideo.Stop();
                         CustomBgVideo.Opacity = 0;
                         CustomBgVideo.Source = new Uri(fullPath, UriKind.Absolute);
@@ -459,9 +463,11 @@ public partial class SearchWindow : Window
 
     void ResumeBgVideo()
     {
-        if (!_bgIsVideo || CustomBgVideo.Source == null) return;
+        if (!_bgIsVideo) return;
         try
         {
+            _bgRelease.Restore(_loadedBgMedia);
+            if (CustomBgVideo.Source == null) return;
             CustomBgVideo.IsMuted = Config.Current.Search.BackgroundVideoMuted;
             CustomBgVideo.Visibility = Visibility.Visible;
             if (_bgVideoOpened && CustomBgVideo.NaturalVideoWidth > 0) CustomBgVideo.Opacity = 1;
@@ -482,6 +488,7 @@ public partial class SearchWindow : Window
     {
         _videoPlaying = false;
         _bgVideoOpened = false;
+        _bgRelease.Reset();
         try
         {
             CustomBgVideo.Stop();

@@ -1163,7 +1163,7 @@ public static class WallpaperPoster
         return c;
     }
 
-    static bool IsBlank(BitmapSource b)
+    internal static bool IsBlank(BitmapSource b)
     {
         int stride = b.PixelWidth * 4;
         var px = new byte[stride * b.PixelHeight];

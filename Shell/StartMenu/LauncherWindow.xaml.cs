@@ -51,6 +51,8 @@ public partial class LauncherWindow : Window
     bool _videoPlaying;
     bool _usingWebBgVideo;
     WebVideoBackdropWindow? _webBgBackdrop;
+    readonly IdleVideoRelease _bgRelease;
+    string? _nativeBgVideo; // lief schon einmal nativ: beim erneuten Öffnen nicht auf WebView2 ausweichen
     readonly DispatcherTimer _bgVideoWatchdog = new() { Interval = TimeSpan.FromMilliseconds(1300) };
     string? _lastAccentKey;
     string? _pinnedCacheKey;
@@ -87,6 +89,7 @@ public partial class LauncherWindow : Window
     {
         InitializeComponent();
         _presentation = new PopupPresentation(this);
+        _bgRelease = new IdleVideoRelease(CustomBgVideo, CustomBgImage, () => StopBgVideo(release: true));
         Closed += (_, _) => RestoreTaskbar();
         var name = Environment.UserName;
         UserText.Text = name;
@@ -105,6 +108,7 @@ public partial class LauncherWindow : Window
             _bgVideoWatchdog.Stop();
             if (CustomBgVideo.NaturalVideoWidth > 0)
             {
+                _nativeBgVideo = _loadedBgMedia;
                 if (firstOpen && IsOpen)
                 {
                     CustomBgVideo.Opacity = 1;
@@ -122,6 +126,7 @@ public partial class LauncherWindow : Window
                 // Vorgeladenes Video direkt auf Frame 0 pausieren -> 0 % Idle-CPU & 0 ms Startzeit beim Öffnen
                 try { CustomBgVideo.Pause(); } catch { }
                 _videoPlaying = false;
+                _bgRelease.Schedule();
             }
         };
         CustomBgVideo.MediaEnded += (_, _) =>
@@ -397,6 +402,7 @@ public partial class LauncherWindow : Window
         _dragCandidate = _draggingMenu = false;
         if (MenuCard.IsMouseCaptured) MenuCard.ReleaseMouseCapture();
         PauseBgVideo();
+        _bgRelease.Schedule();
         _webBgBackdrop?.PauseAndHide();
         ClearOpenAnimations();
         Root.Opacity = 0;
@@ -517,14 +523,15 @@ public partial class LauncherWindow : Window
             _webBgBackdrop?.Play();
             return;
         }
-        if (CustomBgVideo.Source == null) return;
         try
         {
+            _bgRelease.Restore(_loadedBgMedia);
+            if (CustomBgVideo.Source == null) return;
             CustomBgVideo.IsMuted = Config.Current.Launcher.BackgroundVideoMuted;
             CustomBgVideo.Visibility = Visibility.Visible;
             if (_bgVideoOpened && CustomBgVideo.NaturalVideoWidth > 0)
                 CustomBgVideo.Opacity = 1;
-            else
+            else if (!string.Equals(_nativeBgVideo, _loadedBgMedia, StringComparison.OrdinalIgnoreCase))
             {
                 _bgVideoWatchdog.Stop();
                 _bgVideoWatchdog.Start();
@@ -547,6 +554,7 @@ public partial class LauncherWindow : Window
         _videoPlaying = false;
         _bgVideoOpened = false;
         _bgVideoWatchdog.Stop();
+        _bgRelease.Reset();
         try
         {
             CustomBgVideo.Stop();
@@ -923,6 +931,7 @@ public partial class LauncherWindow : Window
                         try
                         {
                             _bgVideoOpened = false;
+                            _bgRelease.Reset();
                             CustomBgVideo.Stop();
                             CustomBgVideo.Opacity = 0;
                             CustomBgVideo.Source = new Uri(fullPath, UriKind.Absolute);
