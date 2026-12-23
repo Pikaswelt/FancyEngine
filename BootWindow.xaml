@@ -22,6 +22,21 @@
         <StackPanel.RenderTransform><TranslateTransform x:Name="OverlayShift" Y="18"/></StackPanel.RenderTransform>
       </StackPanel>
 
+      <!-- Optionales Bild hinter dem Wellen-Intro, abgedunkelt für lesbaren Text -->
+      <Grid x:Name="Backdrop" Visibility="Collapsed">
+        <Image x:Name="BackdropImage" Stretch="UniformToFill" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        <Rectangle Fill="#66000000"/>
+        <Rectangle>
+          <Rectangle.Fill>
+            <RadialGradientBrush RadiusX="0.55" RadiusY="0.55">
+              <GradientStop Color="#99000000" Offset="0"/>
+              <GradientStop Color="#59000000" Offset="0.55"/>
+              <GradientStop Color="#00000000" Offset="1"/>
+            </RadialGradientBrush>
+          </Rectangle.Fill>
+        </Rectangle>
+      </Grid>
+
       <Grid x:Name="Anim">
         <Ellipse x:Name="Glow" Width="1100" Height="460" Opacity="0" IsHitTestVisible="False"/>
 
@@ -35,6 +50,16 @@
           <TextBlock x:Name="SubText" FontSize="15" Foreground="#B3FFFFFF" HorizontalAlignment="Center" Opacity="0">
             <TextBlock.RenderTransform><TranslateTransform x:Name="SubShift" Y="10"/></TextBlock.RenderTransform>
           </TextBlock>
+
+          <!-- Ladeanzeige: nur mit Hintergrundbild und nur, solange der Desktop dahinter noch entsteht -->
+          <StackPanel x:Name="Loader" Width="300" Margin="0,34,0,0" Opacity="0" Visibility="Collapsed">
+            <Border Height="3" CornerRadius="1.5" Background="#33FFFFFF">
+              <Border x:Name="LoadBar" CornerRadius="1.5">
+                <Border.RenderTransform><ScaleTransform x:Name="LoadScale" ScaleX="0"/></Border.RenderTransform>
+              </Border>
+            </Border>
+            <TextBlock x:Name="LoadText" FontSize="12.5" Foreground="#99FFFFFF" HorizontalAlignment="Center" Margin="0,12,0,0"/>
+          </StackPanel>
         </StackPanel>
       </Grid>
     </Grid>

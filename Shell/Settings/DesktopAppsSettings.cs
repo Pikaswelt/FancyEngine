@@ -25,6 +25,8 @@ public partial class SettingsWindow
                 Toggle(s.HideDesktopIcons, v => s.HideDesktopIcons = v), ""),
             Row("Symbolgröße", "Für alle Desktop-Apps (einzelne kannst du im Anordnen-Modus an der Ecke ziehen)",
                 SliderBox(28, 96, s.DesktopIconSize, v => $"{v:0} px", v => s.DesktopIconSize = v, snap: 2), ""),
+            Row("Raster beginnt", "An welchem Rand neue und neu angeordnete Apps stehen",
+                Segmented([("left", "Links"), ("right", "Rechts")], s.DesktopAppsSide == "right" ? "right" : "left", v => s.DesktopAppsSide = v, "apps"), "\uE8E2"),
             Row("Anordnen & Raster", "Apps kannst du jederzeit direkt auf dem Desktop ziehen (rastet sauber im Raster ein · Alt = frei). Oder alle sauber neu anordnen:",
                 Buttons(
                     Btn(App.Current.EditMode ? "Fertig" : "Widgets anordnen", () => { App.Current.SetEditMode(!App.Current.EditMode); RefreshPage("apps"); }, accent: true),

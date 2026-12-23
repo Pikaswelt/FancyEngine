@@ -474,6 +474,7 @@ public partial class SettingsWindow
         var p = Page("Start-Intro", "Wird beim Start von FancyEngine angezeigt. Ein Klick oder Tastendruck überspringt das Intro sofort.");
         var s = Config.Current;
         var video = Input(s.BootVideoPath ?? "", v => s.BootVideoPath = string.IsNullOrWhiteSpace(v) ? null : v.Trim(), 220);
+        var image = Input(s.BootImagePath ?? "", v => s.BootImagePath = string.IsNullOrWhiteSpace(v) ? null : v.Trim(), 220);
         p.Children.Add(Card(
             Row("Start-Intro abspielen", null, Toggle(s.BootAnimation, v => s.BootAnimation = v), ""),
             Row("Stil", "Standard = Video oder Welle mit Übergangs-Balken · Logo-Banner = kompaktes Streifen-Intro",
@@ -494,6 +495,11 @@ public partial class SettingsWindow
                 SliderBox(1, 30, s.BootMaxSeconds, v => $"{v:0} s", v => s.BootMaxSeconds = v, snap: 1), ""),
             Row("Name", "Großer Schriftzug in der Animation", Input(s.Title, v => s.Title = v.Trim().Length > 0 ? v.Trim() : "FancyEngine"), ""),
             Row("Untertitel", "Platzhalter wie {user} oder {os} erlaubt (siehe unten)", Input(s.BootSubtitle, v => s.BootSubtitle = v), ""),
+            Row("Hintergrundbild", "Optional: Bild hinter dem Schriftzug (leer = schwarz, ein eigenes Video hat Vorrang)", Buttons(image, Btn("…", () =>
+            {
+                var d = new OpenFileDialog { Filter = "Bilder|*.jpg;*.jpeg;*.png;*.bmp|Alle Dateien|*.*" };
+                if (d.ShowDialog(this) == true) image.Text = d.FileName;
+            })), "\uE8B9"),
             Row("Eigenes Video", "Optional: .mp4 / .wmv (aktiv bei Stil „Eigenes Video“)", Buttons(video, Btn("…", () =>
             {
                 var d = new OpenFileDialog { Filter = "Videos|*.mp4;*.wmv;*.avi;*.mov|Alle Dateien|*.*" };

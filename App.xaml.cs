@@ -54,10 +54,11 @@ public partial class App : Application
     KeyboardHook? _kb;
     HwndSource? _msg;
     readonly DispatcherTimer _idleTimer = new() { Interval = TimeSpan.FromSeconds(15) };
-    bool _booting;
+    volatile bool _booting; // auch vom Hook-Thread gelesen (IsCovered)
     bool _bootPending; // Intro steht noch aus (läuft direkt nach der ersten PIN-Eingabe)
     bool _taskMgrPending; // Task-Manager nach dem Entsperren direkt öffnen (bei --taskmgr mit aktivem LockOnStart)
     bool _deferred;    // Hintergrundarbeit wartet, bis das Intro durch ist
+    LoadProgress? _loading; // Ladebildschirm: das Intro mit Hintergrundbild bleibt stehen, bis der Desktop dahinter fertig ist
 
     public bool IsLocked => _lock != null;
     /// <summary>Sperrbildschirm oder Intro verdecken den Bildschirm.</summary>
@@ -135,7 +136,11 @@ public partial class App : Application
         bool launchTaskMgr = e.Args.Contains("--taskmgr");
         _modesPending = Config.Current.StartModes.Enabled && !launchTaskMgr;
         _bootPending = Config.Current.BootAnimation && !e.Args.Contains("--no-boot") && !launchTaskMgr;
-        if (Config.Current.LockOnStart)
+        // Allererster Start: gleich mit dem Intro begrüßen, es gibt noch keine PIN und nichts zu sperren
+        bool firstRun = Config.FirstRun && !launchTaskMgr;
+        // Ohne Hintergrundbild (bestehende Einstellungen) läuft das Intro wie bisher einfach durch
+        if (_bootPending && BootWindow.HasBackdrop) _loading = new LoadProgress(StartupStepCount());
+        if (Config.Current.LockOnStart && !firstRun)
         {
             // Zuerst sofort den Sperrbildschirm zeigen (mit oder ohne PIN), erst danach den Rest aufbauen.
             // Das Intro bzw. --taskmgr startet direkt nach dem Entsperren (OnUnlocked) und ist bis dahin schon bereit.
@@ -168,7 +173,6 @@ public partial class App : Application
             CreateTray();
             FinishStartup(openLockSetup: !launchTaskMgr);
             ShowPendingModes();
-            WarmBootLater(); // Intro samt Video im Hintergrund bereitstellen
             if (launchTaskMgr) Dispatcher.BeginInvoke(() => OpenTaskManager(force: true), DispatcherPriority.Loaded);
         }
     }
@@ -233,6 +237,7 @@ public partial class App : Application
         foreach (var step in ApplySteps())
         {
             TraceMark(step);
+            _loading?.Step();
             await Dispatcher.Yield(DispatcherPriority.Background);
             if (Exiting) return;
             TraceMark(null);
@@ -241,6 +246,8 @@ public partial class App : Application
         _ = Dispatcher.BeginInvoke(() =>
         {
             TraceLabel("Alles bereit");
+            _loading?.Complete();
+            _loading = null;
             // Läuft das Intro, wartet alles andere: das Video soll die Leitung für sich haben
             if (_booting) _deferred = true;
             else StartWork();
@@ -318,6 +325,16 @@ public partial class App : Application
         foreach (var step in ApplySteps()) TraceMark(step);
     }
 
+    /// <summary>Schritte in <see cref="ApplySteps"/>, die immer anfallen (alles nach Widgets und Desktop-Apps).</summary>
+    const int FixedApplySteps = 12;
+
+    /// <summary>Grobe Zahl der Startschritte für den Ladebalken; ausgelassene Schritte gleicht er am Ende aus.</summary>
+    static int StartupStepCount()
+    {
+        var s = Config.Current;
+        return FixedApplySteps + s.DesktopApps.Count + WidgetTypes.Count(w => s.Widget(w.Key).Enabled);
+    }
+
     /// <summary>Die einzelnen Schritte von <see cref="ApplySettings"/>; beim Start liegt dazwischen jeweils eine Pause.</summary>
     IEnumerable<string> ApplySteps()
     {
@@ -364,7 +381,8 @@ public partial class App : Application
         DesktopLayer.EnsureHooks();
         yield return "DesktopLayer";
         // Während das Intro läuft kein zweites Video starten – das würde das Intro ausbremsen
-        if (!_booting) WallpaperEngine.Apply();
+        // (hinter dem Ladebildschirm schon: dort steht nur ein Bild, und der Desktop soll danach fertig sein)
+        if (!_booting || _loading != null) WallpaperEngine.Apply();
         yield return "Wallpaper";
         TaskbarEngine.Apply();
         yield return "Taskbar";
@@ -662,8 +680,15 @@ public partial class App : Application
     {
         if (_boot != null) return _boot;
         var w = new BootWindow();
+        if (_loading != null)
+        {
+            w.Hold = () => _loading != null;
+            w.Progress = () => _loading?.Value ?? 1;
+        }
         w.Done += () =>
         {
+            w.Hold = null;
+            w.Progress = null;
             _booting = false;
             WallpaperEngine.Apply();               // jetzt darf das Hintergrund-Video starten
             if (_deferred) { _deferred = false; StartWork(); }
@@ -682,9 +707,6 @@ public partial class App : Application
         if (string.Equals(Config.Current.BootStyle, "stripe", StringComparison.OrdinalIgnoreCase)) return; // Streifen-Intro ist immer sofort bereit
         Boot().Prepare();
     }
-
-    /// <summary>Wärmt das Intro schon nach dem Start vor, damit es später ohne Verzögerung kommt.</summary>
-    public void WarmBootLater() => Dispatcher.BeginInvoke(WarmBoot, DispatcherPriority.ApplicationIdle);
 
     /// <summary>Spielt die Start-Animation sofort ab (Streifen-Logo, Wellen-Intro oder eigenes Video).</summary>
     public void PlayBoot(Action? then)

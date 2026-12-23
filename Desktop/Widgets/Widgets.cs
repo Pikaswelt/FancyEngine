@@ -951,13 +951,18 @@ public sealed class DesktopAppWidget : WidgetWindow
             .ToList();
         int index = sameMonApps.FindIndex(a => string.Equals(a.Id, _app.Id, StringComparison.OrdinalIgnoreCase));
         if (index < 0) index = 0;
+        return GridSlot(index, wa);
+    }
+
+    /// <summary>Rasterplatz der n-ten App: Spalten von oben, je nach Einstellung vom linken oder rechten Rand aus.</summary>
+    static Point GridSlot(int index, Rect wa)
+    {
         var (cellW, cellH) = DesktopGridMetrics();
-        double startX = wa.Left + 18;
-        double startY = wa.Top + 56;
         int perCol = Math.Max(1, (int)Math.Floor((wa.Height - 130) / cellH));
         int col = index / perCol;
-        int row = index % perCol;
-        return new Point(startX + col * cellW, startY + row * cellH);
+        if (Config.Current.DesktopAppsSide == "right")
+            col = Math.Max(0, (int)Math.Floor((wa.Width - 36) / cellW) - 1 - col);
+        return new Point(wa.Left + 18 + col * cellW, wa.Top + 56 + index % perCol * cellH);
     }
 
     protected override Point SnapDroppedPosition(Point pos)
@@ -998,10 +1003,9 @@ public sealed class DesktopAppWidget : WidgetWindow
                 }
                 else
                 {
-                    int oi = monApps.IndexOf(other);
-                    int perCol = Math.Max(1, (int)Math.Floor((wa.Height - 130) / cellH));
-                    ox = startX + (oi / perCol) * cellW;
-                    oy = startY + (oi % perCol) * cellH;
+                    var slot = GridSlot(monApps.IndexOf(other), wa);
+                    ox = slot.X;
+                    oy = slot.Y;
                 }
                 if (Math.Abs(ox - tx) < cellW * 0.55 && Math.Abs(oy - ty) < cellH * 0.55)
                     return true;

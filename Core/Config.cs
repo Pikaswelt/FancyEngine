@@ -364,6 +364,8 @@ public sealed class ShellSettings
     public bool HideDesktopIcons { get; set; } = true;
     public double DesktopIconSize { get; set; } = 46;
     public List<DesktopApp> DesktopApps { get; set; } = new();
+    /// <summary>Raster der Desktop-Apps: left oder right (bei Neuinstallationen rechts, links steht dort die Uhr).</summary>
+    public string DesktopAppsSide { get; set; } = "left";
 
     // Animierter Hintergrund
     public bool WallpaperEnabled { get; set; } = true;
@@ -523,7 +525,10 @@ public sealed class ShellSettings
     /// <summary>Maximale Gesamtdauer des Intros in Sekunden (gilt auch für eigene Videos).</summary>
     public double BootMaxSeconds { get; set; } = 5;
     public string? BootVideoPath { get; set; }
-    public string BootSubtitle { get; set; } = "Willkommen zurück, {user}";
+    /// <summary>Bild hinter dem Wellen-Intro (Pfad oder mitgelieferte Datei). Leer = schwarz.</summary>
+    public string? BootImagePath { get; set; }
+    public const string DefaultBootSubtitle = "Willkommen zurück, {user}";
+    public string BootSubtitle { get; set; } = DefaultBootSubtitle;
     public bool BootOverlayEnabled { get; set; } = true;
     public string BootOverlayText { get; set; } = "{title}\n{greeting}, {user}\n{os} · {day}, {time}";
     /// <summary>top, center, bottom</summary>
@@ -548,6 +553,8 @@ public sealed class ShellSettings
     public bool LockOnResume { get; set; } = true;
     public int AutoLockMinutes { get; set; } = 10;
     public string? WallpaperPath { get; set; }
+    /// <summary>Beim Start läuft der Hintergrund noch nicht: dann das eingestellte Bild zeigen statt des alten Windows-Hintergrunds.</summary>
+    public bool LockUsesSavedWallpaper { get; set; }
     public bool LockVideoMuted { get; set; } = true;
     /// <summary>Ersetzt die Windows-Sperre (Win+L) durch den animierten FancyEngine-Video-Sperrbildschirm.</summary>
     public bool ReplaceWinLock { get; set; } = true;
@@ -786,7 +793,7 @@ public static class Config
             {
                 if (File.Exists(FilePath))
                     Current = JsonSerializer.Deserialize<ShellSettings>(File.ReadAllText(FilePath), Json) ?? new();
-                else Current = FreshDesktop();
+                else Current = FirstRunDesktop();
             }
             catch
             {
@@ -867,6 +874,25 @@ public static class Config
     }
 
     public static string WallpaperDir => Path.Combine(Dir, "Wallpapers");
+
+    /// <summary>Allererster Start auf diesem PC (es gab noch keine Einstellungen).</summary>
+    public static bool FirstRun { get; private set; }
+
+    /// <summary>Jede Desktop-App ist ein eigenes Fenster – bei sehr vollen Desktops bleiben die Windows-Symbole.</summary>
+    const int MaxFirstRunApps = 40;
+
+    static ShellSettings FirstRunDesktop()
+    {
+        FirstRun = true;
+        var settings = FreshDesktop();
+        settings.BootImagePath = AppBackdrops.DefaultFileName;
+        settings.LockUsesSavedWallpaper = true;
+        settings.DesktopAppsSide = "right";
+        var items = ShellSettings.DesktopFolderItems();
+        if (items.Count <= MaxFirstRunApps) settings.DesktopApps = items;
+        else settings.HideDesktopIcons = false;
+        return settings;
+    }
 
     static ShellSettings FreshDesktop()
     {

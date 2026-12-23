@@ -29,12 +29,25 @@ public partial class BootWindow : Window
     readonly System.Diagnostics.Stopwatch _wipeWatch = new();
     EventHandler? _wipeHandler;
     TimeSpan? _start;
-    DispatcherTimer? _maxTimer;
+    double _released, _lastFrame, _loadShown;
+    bool _holding;
+    DispatcherTimer? _maxTimer, _releaseTimer;
     string? _videoPath;
+    string? _backdropPath;
     string _title = "";
 
     /// <summary>Das Intro ist durch und das Fenster wieder versteckt.</summary>
     public event Action? Done;
+
+    /// <summary>Solange das zutrifft, bleibt das Wellen-Intro als Ladebildschirm stehen (dahinter entsteht der Desktop).</summary>
+    public Func<bool>? Hold { get; set; }
+    /// <summary>Echter Ladefortschritt von 0 bis 1 für den Balken.</summary>
+    public Func<double>? Progress { get; set; }
+    const double MaxHoldSeconds = 15;
+
+    /// <summary>Zeigt das Intro ein eigenes Hintergrundbild? Video und Logo-Banner haben keins.</summary>
+    public static bool HasBackdrop =>
+        !string.Equals(Config.Current.BootStyle, "stripe", StringComparison.OrdinalIgnoreCase) && BackdropPath() != null;
 
     public BootWindow()
     {
@@ -94,6 +107,7 @@ public partial class BootWindow : Window
             _openTimer?.Stop();
             _openTimer = null;
             _maxTimer?.Stop();
+            _releaseTimer?.Stop();
             DropVideo();
             if (_playing)
             {
@@ -119,6 +133,7 @@ public partial class BootWindow : Window
         Show();
         UpdateLayout();
         PreloadVideo(forceDecode: true);
+        LoadBackdrop();
         _prepared = true;
         _wasWarm = true;
     }
@@ -136,7 +151,10 @@ public partial class BootWindow : Window
         _playing = true;
         _finishing = false;
         _waitingReveal = false;
+        _holding = false;
         _start = null;
+        _released = _lastFrame = _loadShown = 0;
+        _releaseTimer?.Stop();
         Reset();
 
         _since.Restart();
@@ -372,6 +390,7 @@ public partial class BootWindow : Window
         else
         {
             ContentHost.Background = Brushes.Black;
+            LoadBackdrop();
             RevealOnScreen();
             RunWipeIn(() =>
             {
@@ -382,10 +401,36 @@ public partial class BootWindow : Window
         }
     }
 
-    /// <summary>Harte Obergrenze: spätestens nach BootMaxSeconds (inklusive Ausblenden) ist das Intro vorbei.</summary>
-    void StartMaxTimer()
+    /// <summary>Lädt das Bild hinter dem Wellen-Intro in Bildschirmbreite. Ohne Bild bleibt es schwarz.</summary>
+    void LoadBackdrop()
     {
-        double max = Math.Clamp(Config.Current.BootMaxSeconds, 1, 60);
+        var path = BackdropPath();
+        if (path != _backdropPath)
+        {
+            BackdropImage.Source = AppBackdrops.LoadBitmap(path, Native.PrimaryScreenBounds().Width);
+            _backdropPath = path;
+        }
+        Backdrop.Visibility = BackdropImage.Source != null ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    static string? BackdropPath()
+    {
+        var s = Config.Current;
+        bool video = !string.IsNullOrWhiteSpace(s.BootVideoPath) && File.Exists(s.BootVideoPath);
+        return video ? null : AppBackdrops.ResolvePath(s.BootImagePath);
+    }
+
+    void DropBackdrop()
+    {
+        BackdropImage.Source = null;
+        _backdropPath = null;
+        Backdrop.Visibility = Visibility.Collapsed;
+    }
+
+    /// <summary>Harte Obergrenze: spätestens nach BootMaxSeconds (inklusive Ausblenden) ist das Intro vorbei.</summary>
+    void StartMaxTimer(double played = 0)
+    {
+        double max = _holding ? MaxHoldSeconds : Math.Clamp(Config.Current.BootMaxSeconds, 1, 60) - played;
         _maxTimer?.Stop();
         _maxTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(Math.Max(0.3, max - WipeSeconds)) };
         _maxTimer.Tick += (_, _) => { _maxTimer!.Stop(); Finish(); };
@@ -527,6 +572,14 @@ public partial class BootWindow : Window
         SubText.BeginAnimation(OpacityProperty, A(0, 1, 1.5, 0.7));
         SubShift.BeginAnimation(TranslateTransform.YProperty, A(10, 0, 1.5, 0.8, outE));
 
+        // Wird dahinter noch geladen? Dann bleibt das Intro stehen und zeigt den Fortschritt
+        _holding = Hold?.Invoke() == true;
+        if (_holding)
+        {
+            Loader.Visibility = Visibility.Visible;
+            Loader.BeginAnimation(OpacityProperty, A(0, 1, 0.35, 0.5));
+        }
+
         // Welle wird per Frame berechnet
         _running = true;
         CompositionTarget.Rendering += OnFrame;
@@ -537,9 +590,26 @@ public partial class BootWindow : Window
         var now = ((RenderingEventArgs)e).RenderingTime;
         _start ??= now;
         double t = (now - _start.Value).TotalSeconds;
-        double intensity = 0.06 + 0.85 * Smooth(0.35, 1.3, t) * (1 - Smooth(2.6, 3.3, t));
+        if (_holding)
+        {
+            _released = t;
+            if (Hold?.Invoke() != true)
+            {
+                _holding = false;
+                // Ab hier gilt wieder die eingestellte Höchstdauer, der Balken darf aber noch voll werden
+                StartMaxTimer(Math.Min(t, Math.Clamp(Config.Current.BootMaxSeconds, 1, 60) - WipeSeconds - 0.7));
+            }
+        }
+        if (Loader.Visibility == Visibility.Visible)
+        {
+            _loadShown = LoadProgress.Glide(_loadShown, _holding ? Progress?.Invoke() ?? 0 : 1, t - _lastFrame);
+            LoadScale.ScaleX = _loadShown;
+        }
+        _lastFrame = t;
+        double fade = Math.Max(2.6, _released);
+        double intensity = 0.06 + 0.85 * Smooth(0.35, 1.3, t) * (1 - Smooth(fade, fade + 0.7, t));
         Wave.Synthetic(t, intensity);
-        if (t >= Duration) Finish();
+        if (t >= fade + (Duration - 2.6)) Finish();
     }
 
     static double Smooth(double a, double b, double x)
@@ -577,16 +647,16 @@ public partial class BootWindow : Window
         RunWipeOut(() =>
         {
             StopLoop();
-            // Nicht Video.Stop() aufrufen (leert den Decoder) – stattdessen pausiert auf Frame 0 halten!
             Video.Pause();
             Video.IsMuted = true;
-            Video.Position = TimeSpan.Zero;
             var b = Native.PrimaryScreenBounds();
             Native.PlaceOn(this, new System.Drawing.Rectangle(-32000, -32000, b.Width, b.Height), topmost: false);
             Hide();
+            DropBackdrop();
             _playing = false;
             _finishing = false;
             _waitingReveal = false;
+            ReleaseVideoLater();
             Done?.Invoke();
         });
     }
@@ -604,11 +674,17 @@ public partial class BootWindow : Window
         Wave.Configure(120, 1, c);
         Wave.IdleLevel = 0;
 
+        LoadBar.Background = Theme.Frozen(new SolidColorBrush(c));
+        LoadText.FontFamily = font;
+        LoadText.Text = Config.FirstRun ? "Dein Desktop wird eingerichtet …" : "Desktop wird geladen …";
+
         var now = DateTime.Now;
         TopText.FontFamily = font;
         TopText.Text = Txt.Spaced($"{now:dddd} · {now:HH:mm}".ToUpper());
         SubText.FontFamily = font;
-        SubText.Text = Txt.Expand(s.BootSubtitle ?? "");
+        // "Willkommen zurück" passt beim allerersten Start noch nicht
+        var subtitle = Config.FirstRun && s.BootSubtitle == ShellSettings.DefaultBootSubtitle ? "Willkommen, {user}" : s.BootSubtitle;
+        SubText.Text = Txt.Expand(subtitle ?? "");
 
         if (!rebuildLetters && _title == s.Title) return;
         _title = s.Title;
@@ -637,6 +713,9 @@ public partial class BootWindow : Window
         Clear(TopText, OpacityProperty); TopText.Opacity = 0;
         Clear(SubText, OpacityProperty); SubText.Opacity = 0;
         Clear(SubShift, TranslateTransform.YProperty); SubShift.Y = 10;
+        Clear(Loader, OpacityProperty); Loader.Opacity = 0;
+        Loader.Visibility = Visibility.Collapsed;
+        LoadScale.ScaleX = 0;
         Clear(Overlay, OpacityProperty); Overlay.Opacity = 0;
         Overlay.Visibility = Visibility.Collapsed;
         Overlay.Children.Clear();
@@ -675,6 +754,27 @@ public partial class BootWindow : Window
             Config.Log(ex);
             DropVideo();
         }
+    }
+
+    /// <summary>
+    /// Nach dem Intro gibt es das Video frei: geöffnet belegt es dauerhaft rund 100 MB. Kurz verzögert, damit das
+    /// Aufräumen nicht in den Wechsel zum Desktop fällt. Beim nächsten Abspielen öffnet PlayVideo es außerhalb des Bildschirms neu.
+    /// </summary>
+    void ReleaseVideoLater()
+    {
+        if (Video.Source == null) return;
+        if (_releaseTimer == null)
+        {
+            _releaseTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(3) };
+            _releaseTimer.Tick += (_, _) =>
+            {
+                _releaseTimer.Stop();
+                if (_playing) return;
+                DropVideo();
+                ContentHost.Background = Brushes.Black;
+            };
+        }
+        _releaseTimer.Start();
     }
 
     void DropVideo()

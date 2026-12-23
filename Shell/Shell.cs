@@ -891,6 +891,9 @@ public static class WallpaperProvider
         if (!string.IsNullOrWhiteSpace(custom) && File.Exists(custom)) return custom;
         var active = WallpaperEngine.ActiveFile;
         if (!string.IsNullOrWhiteSpace(active) && File.Exists(active)) return active;
+        if (Config.Current.LockUsesSavedWallpaper && !Config.Current.WallpaperRandomEnabled
+            && Config.Current.WallpaperFile is { } saved && File.Exists(saved)
+            && (WallpaperEngine.IsVideo(saved) || WallpaperEngine.IsImage(saved))) return saved;
         return FindWindowsWallpaperPath();
     }
 
