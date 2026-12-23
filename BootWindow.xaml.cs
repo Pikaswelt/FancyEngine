@@ -178,7 +178,7 @@ public partial class BootWindow : Window
         if (!string.IsNullOrWhiteSpace(_videoPath))
             ContentHost.Background = WallpaperPoster.Brush(_videoPath, applyToDesktop: false);
         Video.Position = TimeSpan.Zero;
-        Video.IsMuted = false;
+        Video.IsMuted = MusicEngine.Owns(MusicArea.Boot);
         Video.Play();
 
         // Einen Render-Frame abwarten, damit Frame 0 auf der GPU liegt, dann per Balken (Links -> Rechts) einblenden

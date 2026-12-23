@@ -574,6 +574,20 @@ internal static class DesktopLayer
         return r.left <= b.Left && r.top <= b.Top && r.right >= b.Right && r.bottom >= b.Bottom;
     }
 
+    /// <summary>
+    /// Wie <see cref="ForegroundIsFullscreen"/>, aber ohne eigene Fenster (Startmenü), Alt+Tab und normal maximierte
+    /// Fenster – die sind bei ausgeblendeter Taskleiste genauso groß wie der Bildschirm.
+    /// </summary>
+    internal static bool FullscreenAppInFront()
+    {
+        if (!ForegroundIsFullscreen()) return false;
+        var fg = Native.GetForegroundWindow();
+        Native.GetWindowThreadProcessId(fg, out var pid);
+        if (pid == (uint)Environment.ProcessId) return false;
+        if (Native.IsZoomed(fg) && (Native.GetWindowLong(fg, -16 /* GWL_STYLE */) & Native.WS_CAPTION) == Native.WS_CAPTION) return false;
+        return ClassName(fg) is not ("XamlExplorerHostIslandWindow" or "MultitaskingViewFrame" or "Shell_TrayWnd");
+    }
+
     internal static string ClassName(IntPtr h)
     {
         var sb = new StringBuilder(64);

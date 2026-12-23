@@ -63,6 +63,8 @@ public partial class App : Application
     public bool IsLocked => _lock != null;
     /// <summary>Sperrbildschirm oder Intro verdecken den Bildschirm.</summary>
     public bool IsCovered => _lock != null || _booting;
+    /// <summary>Welcher Bereich gerade zu sehen ist und damit die Musik bestimmt.</summary>
+    internal MusicArea CurrentMusicArea => MusicRules.Area(_lock != null, _booting, _modeWindow != null, _workStarted);
     public bool EditMode { get; private set; }
 
     protected override void OnStartup(StartupEventArgs e)
@@ -279,6 +281,7 @@ public partial class App : Application
         PrewarmSearch();                                    // Custom Windows-Suche im Hintergrund vorwärmen (0 ms Öffnen)
         TraceMark("Suche vorwärmen");
         AutoUpdater.ScheduleAutoCheck();                    // prüft beim Start und alle 2 Minuten auf GitHub-Updates (einmaliges Popup pro Sitzung)
+        MusicEngine.Update();
         if (!_booting) Native.TrimMemory();
     }
 
@@ -433,6 +436,7 @@ public partial class App : Application
         _launcher?.RefreshLiveCustomization();
         _search?.RefreshLiveCustomization();
         if (_workStarted) { ProfileManager.Evaluate(); UsageTracker.Apply(); }
+        MusicEngine.Update();
     }
 
     internal void CloseWidget(string key)
@@ -627,6 +631,7 @@ public partial class App : Application
 
         _kb!.BlockSystemKeys = true;
         _kb.Update();
+        MusicEngine.Update();
     }
 
     /// <summary>Zeigt eine unverbindliche Vorschau des Sperrbildschirms (auch ohne PIN).</summary>
@@ -634,6 +639,8 @@ public partial class App : Application
     {
         if (_lock != null || _booting) return;
         var w = new LockWindow(previewMode: true);
+        MusicEngine.SetPreview(MusicArea.Lock);
+        w.Closed += (_, _) => MusicEngine.SetPreview(MusicArea.None);
         w.Show();
         Native.ForceForeground(w);
     }
@@ -652,6 +659,7 @@ public partial class App : Application
         // Erst das Intro (deckt den Bildschirm ab), dann kommt der Desktop zum Vorschein – kein Flackern
         if (boot) PlayStartupIntro();
         else ShowPendingModes();
+        MusicEngine.Update();
         foreach (var b in _blackouts) b.Close();
         _blackouts.Clear();
         if (openTaskMgr) Dispatcher.BeginInvoke(() => OpenTaskManager(force: true), DispatcherPriority.Loaded);
@@ -695,6 +703,7 @@ public partial class App : Application
             var then = _bootThen;
             _bootThen = null;
             then?.Invoke();
+            MusicEngine.Update();
         };
         _boot = w;
         return w;
@@ -727,12 +736,15 @@ public partial class App : Application
                 var t = _bootThen;
                 _bootThen = null;
                 t?.Invoke();
+                MusicEngine.Update();
             };
             stripe.Play();
+            MusicEngine.Update();
             return;
         }
 
         Boot().Play();
+        MusicEngine.Update();
     }
 
     // ---------- Messwerte (FANCYENGINE_TRACE=1 schreibt nach %APPDATA%\FancyEngine\startup.txt) ----------
@@ -1034,6 +1046,7 @@ public partial class App : Application
         ProfileManager.Stop();
         AutoUpdater.Stop();
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+        MusicEngine.Shutdown();
         AudioMonitor.Instance.Stop();
         VolumeEngine.Shutdown();
         RgbEngine.Shutdown();

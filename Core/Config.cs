@@ -432,6 +432,9 @@ public sealed class ShellSettings
     /// <summary>Startet die heruntergeladene OpenRGB-Engine bei Bedarf automatisch im Hintergrund.</summary>
     public bool KeyboardRgbOpenRgbAutoStart { get; set; } = true;
 
+    /// <summary>Musik für Desktop, Ladebildschirm, Sperrbildschirm und Startmodus-Auswahl (alles aus, bis es jemand einschaltet).</summary>
+    public MusicOptions Music { get; set; } = new();
+
     // Musik-Widget
     public bool MediaSpotifyOnly { get; set; } = true;
     public bool MediaHideWhenIdle { get; set; }
@@ -809,6 +812,8 @@ public static class Config
             Current.StartModes.Normalize();
             Current.Profiles ??= new();
             Current.Profiles.Normalize();
+            Current.Music ??= new();
+            Current.Music.Normalize();
             Current.DockItems ??= ShellSettings.DefaultDockItems();
             Current.Widgets ??= new();
             Current.InstalledStoreWidgets ??= new();

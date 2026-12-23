@@ -44,7 +44,7 @@ public partial class App
         {
             var window = new StartModeWindow(preview);
             _modeWindow = window;
-            window.Closed += (_,_) => _modeWindow = null;
+            window.Closed += (_,_) => { _modeWindow = null; MusicEngine.Update(); };
             window.IsEnabled = !_booting;
             if (_booting)
             {
@@ -55,6 +55,7 @@ public partial class App
             }
             window.Show();
             if (!_booting) window.Reveal();
+            MusicEngine.Update();
         }
         catch (Exception ex) { _modeWindow = null; Config.Log(ex); }
     }

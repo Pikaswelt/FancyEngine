@@ -728,7 +728,7 @@ public static class WallpaperEngine
     public static bool EffectiveMuted()
     {
         var s = Config.Current;
-        if (s.WallpaperMuted) return true;
+        if (s.WallpaperMuted || MusicEngine.SilencesWallpaper) return true;
         if (s.WallpaperAutoMuteOnAudio && WallpaperAudioDucking.ShouldMute) return true;
         return false;
     }
@@ -737,7 +737,7 @@ public static class WallpaperEngine
     {
         var s = Config.Current;
         bool muted = prof.WallpaperMuted ?? true;
-        if (muted) return true;
+        if (muted || MusicEngine.SilencesWallpaper) return true;
         if (s.WallpaperAutoMuteOnAudio && WallpaperAudioDucking.ShouldMute) return true;
         return false;
     }
@@ -1316,7 +1316,8 @@ internal static class WallpaperAudioDucking
     public static void Sync(bool hasVideo)
     {
         var s = Config.Current;
-        bool need = hasVideo && s.WallpaperAutoMuteOnAudio;
+        // Spielt eigene Musik, ist das Video ohnehin stumm
+        bool need = hasVideo && s.WallpaperAutoMuteOnAudio && !MusicEngine.SilencesWallpaper;
         if (!need)
         {
             _timer?.Stop();
@@ -1375,22 +1376,46 @@ internal static class WallpaperAudioDucking
 
     static bool DetectOtherAudioSession()
     {
-        lock (AudioLock) return !_shutdown && ScanSessions();
-    }
-
-    static bool ScanSessions()
-    {
-        try
+        lock (AudioLock)
         {
-            _enum ??= new MMDeviceEnumerator();
-            using var dev = _enum.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
-            var sessions = dev.AudioSessionManager.Sessions;
+            if (_shutdown) return false;
             try
             {
+                _enum ??= new MMDeviceEnumerator();
+                using var dev = _enum.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
                 uint[] extra;
                 lock (PidLock) extra = ExtraOwnRoots.ToArray();
                 // Eigene Prozess-Hierarchie inkl. WebView2-BrowserProcessId & App-Wallpaper-Child ausschließen!
-                var ownPids = Native.GetOwnProcessTreePids(extra);
+                return ScanSessions(dev, Native.GetOwnProcessTreePids(extra));
+            }
+            catch { return false; }
+        }
+    }
+
+    /// <summary>
+    /// FancyEngine selbst, sein WebView2 und App-Hintergründe – aber nicht, was der Nutzer über Dock oder Startmenü
+    /// gestartet hat: Diese Apps sind zwar auch Kindprozesse, ihr Ton ist für die Musik aber fremd.
+    /// </summary>
+    internal static System.Collections.Generic.HashSet<uint> OwnPidsWithoutLaunchedApps()
+    {
+        uint[] extra;
+        lock (PidLock) extra = ExtraOwnRoots.ToArray();
+        var tree = Native.GetOwnProcessTreePids(extra);
+        var own = Native.GetProcessTreePids(extra);
+        own.Add((uint)Environment.ProcessId);
+        foreach (var p in System.Diagnostics.Process.GetProcessesByName("msedgewebview2"))
+            using (p) if (tree.Contains((uint)p.Id)) own.Add((uint)p.Id);
+        return own;
+    }
+
+    /// <summary>Spielt auf diesem Gerät gerade eine App hörbar Ton, die nicht zu <paramref name="ownPids"/> gehört?</summary>
+    internal static bool ScanSessions(MMDevice dev, System.Collections.Generic.HashSet<uint> ownPids)
+    {
+        try
+        {
+            var sessions = dev.AudioSessionManager.Sessions;
+            try
+            {
                 for (int i = 0; i < sessions.Count; i++)
                 {
                     var ses = sessions[i];

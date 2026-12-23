@@ -23,6 +23,7 @@ public partial class LockWindow : Window
     bool _pinVisible, _allowClose, _busy;
     readonly bool _previewMode;
     readonly bool _hasVideo;
+    readonly bool _muteVideo = Config.Current.LockVideoMuted || MusicEngine.Owns(MusicArea.Lock);
     readonly string? _videoPath;
     readonly System.Drawing.Rectangle _screen;
     readonly System.Windows.Media.Effects.BlurEffect? _videoBlur;
@@ -60,7 +61,7 @@ public partial class LockWindow : Window
             };
             if (!WallpaperEngine.IsWebVideo(_videoPath))
             {
-                WallpaperVideo.IsMuted = Config.Current.LockVideoMuted;
+                WallpaperVideo.IsMuted = _muteVideo;
                 WallpaperVideo.Volume = 1.0;
                 try
                 {
@@ -252,7 +253,7 @@ public partial class LockWindow : Window
                 WallpaperLayer.BeginAnimation(OpacityProperty, fadeOut);
                 Fallback.BeginAnimation(OpacityProperty, fadeOut);
             });
-            _webBackdrop.Load(_videoPath, Config.Current.LockVideoMuted, autoplay: true);
+            _webBackdrop.Load(_videoPath, _muteVideo, autoplay: true);
             SyncWebBackdrop();
         }
         catch (Exception ex) { Config.Log(ex); }
