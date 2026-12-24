@@ -184,4 +184,33 @@ music.Normalize();
 Check(music.Lock.Volume == 1 && music.OtherAudio == "pause" && new[] { MusicArea.Desktop, MusicArea.Boot, MusicArea.Lock, MusicArea.Modes }
     .All(a => music.Slot(a) is { Enabled: false, Source: "" }) && music.Slot(MusicArea.None) == null, "Kaputte Werte werden repariert, alles aus");
 
+// Windows 11 meldet das Startmenü als „SearchHost“: der Auslöser entscheidet, nicht der Prozessname
+ShellReaction Route(string process, ShellCause cause, bool keys = true, bool click = true, bool search = true) =>
+    ShellRouting.Decide(process, cause, keys, click, search);
+const string startHost = "StartMenuExperienceHost", searchHost = "SearchHost";
+Check(Route(searchHost, ShellCause.NativeKey, keys: false, click: false) == ShellReaction.Ignore, "Neuinstallation: Windows-Taste öffnet nur das Windows-Startmenü");
+Check(Route(searchHost, ShellCause.None, keys: false, click: false) == ShellReaction.Ignore, "Ohne Auslöser nie die Suche öffnen");
+Check(Route(searchHost, ShellCause.StartHandled) == ShellReaction.Dismiss && Route(startHost, ShellCause.StartHandled) == ShellReaction.Dismiss, "Eigenes Startmenü ist schon offen");
+Check(Route(searchHost, ShellCause.SearchHandled) == ShellReaction.Dismiss, "Eigene Suche ist schon offen");
+Check(Route(searchHost, ShellCause.None) == ShellReaction.OpenStart && Route(startHost, ShellCause.None) == ShellReaction.OpenStart, "Windows-Taste im Admin-Fenster");
+Check(Route(searchHost, ShellCause.NativeKey) == ShellReaction.Ignore, "Win-Kombinationen bleiben bei Windows");
+Check(Route(searchHost, ShellCause.SearchClick) == ShellReaction.OpenSearch && Route(searchHost, ShellCause.SearchClick, search: false) == ShellReaction.Ignore, "Klick ins Suchfeld");
+Check(Route(searchHost, ShellCause.StartClick, click: false) == ShellReaction.Ignore && Route(searchHost, ShellCause.StartClick) == ShellReaction.OpenStart, "Klick auf Start");
+Check(Route(searchHost, ShellCause.TaskbarClick) == ShellReaction.Rescan && Route(startHost, ShellCause.TaskbarClick) == ShellReaction.OpenStart, "Verschobene Taskleiste");
+Check(Route("explorer", ShellCause.StartHandled) == ShellReaction.Ignore, "Andere Programme");
+
+// Startbildschirm: alte Layouts behalten ihre Positionen im neuen Grundriss
+var oldModes = JsonSerializer.Deserialize<StartModeOptions>("""{"Layout":{"greeting":{"X":100,"Y":50},"skip":{"X":0,"Y":0,"Opacity":0.5},"card-b":{"X":10,"Y":0}},"Modes":[{"LayerId":"a"},{"LayerId":"b"},{"LayerId":"b","Image":null}]}""")!;
+oldModes.Normalize();
+var greeting = oldModes.Layout["greeting"];
+Check(ModeGrid.Base["greeting"].X + greeting.X == 156 && ModeGrid.Base["greeting"].Y + greeting.Y == 188, "Verschobenes bleibt stehen");
+Check(oldModes.Layout["skip"] is { X: 0, Y: 0 }, "Unverschobenes folgt dem neuen Grundriss");
+Check(ModeGrid.Card(1).X + oldModes.Layout["card-b"].X == 44 + 510 + 10, "Karten ebenso");
+Check(oldModes.Modes[2].LayerId != "b" && oldModes.Modes[2].Image == "", "Doppelte Kennungen und fehlende Bilder");
+oldModes = JsonSerializer.Deserialize<StartModeOptions>(JsonSerializer.Serialize(oldModes))!;
+double before = oldModes.Layout["greeting"].X;
+oldModes.Normalize();
+Check(oldModes.Layout["greeting"].X == before, "Nur einmal umrechnen");
+Check(ModeMotion.Resolve(null, "up") == "up" && ModeMotion.Resolve("float", "up") == "float" && ModeMotion.Resolve("junk", "junk") == "none", "Animation: eigene vor allgemeiner");
+
 Console.WriteLine($"{count} Prüfungen erfolgreich.");

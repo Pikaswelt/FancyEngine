@@ -20,21 +20,24 @@ public partial class StartModeWindow
         Background = inspecting ? Surface.Background : Paint("#060914","#060914");
         Outline.Visibility = Visibility.Collapsed;
         if (!inspecting && Current is Part p) Choose(p);
+        if (inspecting) PlayEntrance();
+        else SelectMode(index); // Dauerbewegungen anhalten
         Surface.Focusable = true;
         Surface.Focus();
     }
 
     void Remember()
     {
-        undo.Push(Copy(draft));
+        undo.Push(draft.Copy());
         redo.Clear();
     }
 
-    void Restore(Stack<Dictionary<string,ModeLayer>> from,Stack<Dictionary<string,ModeLayer>> to)
+    void Restore(Stack<Design> from,Stack<Design> to)
     {
         if (from.Count == 0) return;
-        to.Push(Copy(draft));
+        to.Push(draft.Copy());
         draft = from.Pop();
+        BuildGlobalMotion();
         SelectMode(index);
     }
 
@@ -42,7 +45,7 @@ public partial class StartModeWindow
     {
         Remember();
         selected = "extra-" + Guid.NewGuid().ToString("N");
-        draft[selected] = layer;
+        draft.Layout[selected] = layer;
         SelectMode(index);
     }
 
@@ -50,10 +53,8 @@ public partial class StartModeWindow
     {
         e.Handled = true;
         var hit = e.OriginalSource as DependencyObject;
-        while (hit != null && hit != Surface)
         {
-            var p = parts.FirstOrDefault(v => v.Element == hit);
-            if (p != null)
+            if (PartAt(hit) is Part p)
             {
                 if (inspecting)
                 {
@@ -64,6 +65,7 @@ public partial class StartModeWindow
                 Choose(p);
                 Surface.Focusable = true;
                 Surface.Focus();
+                if (e.ClickCount == 2 && HasMedia(p)) { PickMedia(p); return; }
                 drag = e.GetPosition(Surface);
                 startX = Canvas.GetLeft(p.Element) - p.X;
                 startY = Canvas.GetTop(p.Element) - p.Y;
@@ -71,7 +73,6 @@ public partial class StartModeWindow
                 Surface.CaptureMouse();
                 return;
             }
-            hit = VisualTreeHelper.GetParent(hit);
         }
     }
 
@@ -124,7 +125,8 @@ public partial class StartModeWindow
         return b;
     }
 
-    void Choose(Part p)
+    /// <param name="refresh">false: Objekt nicht neu zeichnen, damit eine gerade gestartete Animation weiterläuft</param>
+    void Choose(Part p, bool refresh = true)
     {
         selected = p.Key;
         rebuilding = true;
@@ -133,17 +135,19 @@ public partial class StartModeWindow
         rebuilding = false;
         Properties.Children.Clear();
         var state = State(p);
-        ApplyPart(p);
+        if (refresh) ApplyPart(p);
         var actions = new WrapPanel();
         Properties.Children.Add(actions);
         ActionButton(actions,state.Hidden ? "+ Wieder einfügen" : "Entfernen",() => ToggleLayer(p));
         ActionButton(actions,"Zurücksetzen",() =>
         {
             Remember();
-            draft[p.Key] = new() { Picture = state.Picture, Text = p.Key.StartsWith("extra-") ? state.Text : null };
+            bool extra = p.Key.StartsWith("extra-");
+            draft.Layout[p.Key] = extra ? new() { Picture = state.Picture, Text = state.Text } : new();
             SelectMode(index);
         });
         if (state.Hidden) return;
+        if (HasMedia(p)) MediaSection(p);
         if (p.Original != null && state.Picture == null)
         {
             var input = new TextBox { Text = state.Text ?? p.Original, MaxLength = 180, Margin = new Thickness(0,4,0,7) };
@@ -174,7 +178,7 @@ public partial class StartModeWindow
             });
         if (p.Element != Hero)
         {
-            ActionButton(format,"Nach vorn",() => { Remember(); state.Z = draft.Values.Max(x => x.Z)+1; ApplyPart(p); });
+            ActionButton(format,"Nach vorn",() => { Remember(); state.Z = draft.Layout.Values.Max(x => x.Z)+1; ApplyPart(p); });
             ActionButton(format,"Zurück",() => { Remember(); state.Z = 0; ApplyPart(p); });
         }
         if (p.Key is "apps-1" or "apps1" or "modes-1" or "modes1")
@@ -197,5 +201,6 @@ public partial class StartModeWindow
         }
         Range("Größe",state.Scale,.2,3,v => state.Scale = v);
         Range("Deckkraft",state.Opacity,.05,1,v => state.Opacity = v);
+        if (p.Element != Hero) MotionSection(p);
     }
 }

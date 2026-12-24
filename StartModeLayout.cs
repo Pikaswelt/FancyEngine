@@ -14,20 +14,41 @@ public partial class StartModeWindow
     sealed record Part(string Key, string Name, FrameworkElement Element, double X, double Y, string? Original, Brush? Ink);
     readonly List<Part> parts = new();
     readonly List<FrameworkElement> generated = new();
-    Dictionary<string, ModeLayer> draft = new();
-    readonly Stack<Dictionary<string, ModeLayer>> undo = new(), redo = new();
+    readonly List<ModeMedia> media = new(), hoverMedia = new();
+    Design draft = null!;
+    readonly Stack<Design> undo = new(), redo = new();
     string selected = "greeting";
     bool rebuilding;
     Point? drag;
     double startX, startY;
     bool moved;
 
-    static Dictionary<string, ModeLayer> Copy(Dictionary<string, ModeLayer> layout) =>
-        layout.ToDictionary(p => p.Key, p => p.Value.Copy());
+    /// <summary>Motive eines Modus: Hintergrund, Karte und mitgeliefertes Ersatzmotiv.</summary>
+    sealed record ModeArt(string Image, string Card, int Artwork);
+
+    /// <summary>Alles, was der Editor ändern kann – Entwurf bis zum Speichern und Stand für Rückgängig.</summary>
+    sealed record Design(Dictionary<string, ModeLayer> Layout, Dictionary<string, ModeArt> Art, string Entrance, bool HeroMotion)
+    {
+        public static Design From(StartModeOptions o) =>
+            new(CopyLayers(o.Layout), o.Modes.ToDictionary(m => m.LayerId, m => new ModeArt(m.Image, m.CardImage, m.Artwork)), o.Entrance, o.HeroMotion);
+
+        public Design Copy() => this with { Layout = CopyLayers(Layout), Art = new(Art) };
+
+        public void ApplyTo(StartModeOptions o)
+        {
+            o.Layout = CopyLayers(Layout.Where(p => !p.Value.IsDefault));
+            foreach (var m in o.Modes)
+                if (Art.TryGetValue(m.LayerId, out var art)) (m.Image, m.CardImage, m.Artwork) = (art.Image, art.Card, art.Artwork);
+            (o.Entrance, o.HeroMotion) = (Entrance, HeroMotion);
+        }
+
+        static Dictionary<string, ModeLayer> CopyLayers(IEnumerable<KeyValuePair<string, ModeLayer>> layers) =>
+            layers.ToDictionary(p => p.Key, p => p.Value.Copy());
+    }
 
     void InitLayout()
     {
-        draft = Copy(options.Layout);
+        draft = Design.From(options);
         if (!preview) return;
         Tools.Visibility = Visibility.Visible;
         Stage.Margin = new Thickness(18);
@@ -37,11 +58,13 @@ public partial class StartModeWindow
             var button = ActionButton(ModePicker, m.Name, () =>
             {
                 var next = options.Modes.IndexOf(m);
-                cardPage = next / 3;
+                cardPage = next / ModeGrid.Cards;
                 SelectMode(next);
             });
             button.MaxWidth = 240;
         }
+        // Die Liste scrollt für sich – die Seitenleiste soll dabei bei Bild und Animation stehen bleiben
+        Layers.RequestBringIntoView += (_,e) => e.Handled = true;
         Layers.SelectionChanged += (_,_) =>
         {
             if (!rebuilding && Layers.SelectedIndex >= 0) Choose(parts[Layers.SelectedIndex]);
@@ -66,37 +89,47 @@ public partial class StartModeWindow
         InsertText.Click += (_,_) => Add(new() { Text = "Eigener Text", Color = "#FFFFFF" });
         AddPicture.Click += (_,_) =>
         {
-            Topmost = false;
-            try
-            {
-                var dlg = new Microsoft.Win32.OpenFileDialog { Filter = "Bilder|*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff" };
-                if (dlg.ShowDialog(this) == true && CustomImage(dlg.FileName) != null)
-                    Add(new() { Picture = dlg.FileName });
-            }
-            finally { Topmost = true; }
+            if (AskForMedia() is string file) Add(new() { Picture = file });
         };
+        Surface.AllowDrop = true;
+        Surface.DragOver += (_,e) =>
+        {
+            e.Effects = DroppedFile(e) == null ? DragDropEffects.None : DragDropEffects.Copy;
+            e.Handled = true;
+        };
+        Surface.Drop += (_,e) =>
+        {
+            e.Handled = true;
+            if (DroppedFile(e) is not string file) return;
+            if (PartAt(e.OriginalSource as DependencyObject) is Part target && HasMedia(target)) { selected = target.Key; SetMedia(target,file); }
+            else Add(new() { Picture = file });
+        };
+        BuildGlobalMotion();
         Commit.Click += (_,_) =>
         {
-            var previous = options.Layout;
-            options.Layout = Copy(draft);
+            var previous = Design.From(options);
+            draft.ApplyTo(options);
             try { Config.Save(); Close(); }
             catch (Exception ex)
             {
-                options.Layout = previous;
+                previous.ApplyTo(options);
                 Config.Log(ex);
-                MessageBox.Show(this,"Layout konnte nicht gespeichert werden.");
+                MessageBox.Show(this,"Der Startbildschirm konnte nicht gespeichert werden.");
             }
         };
         CancelEdit.Click += (_,_) => Close();
         ActionButton(History,"Rückgängig", () => Restore(undo,redo));
         ActionButton(History,"Wiederholen", () => Restore(redo,undo));
-        ActionButton(History,"Standardlayout", () => { Remember(); draft.Clear(); SelectMode(index); });
+        ActionButton(History,"Standardlayout", () => { Remember(); draft.Layout.Clear(); SelectMode(index); });
     }
 
     void ClearLayers()
     {
         foreach (var el in generated) Surface.Children.Remove(el);
         generated.Clear();
+        foreach (var m in media.Concat(hoverMedia)) m.Dispose();
+        media.Clear();
+        hoverMedia.Clear();
         foreach (var p in parts)
         {
             if (p.Element is TextBlock t) { t.Text = p.Original; t.Foreground = p.Ink; }
@@ -105,18 +138,28 @@ public partial class StartModeWindow
         parts.Clear();
     }
 
-    void PlaceBase()
+    void PlaceBase(bool apps)
     {
-        Place("background","Hintergrundbild",Hero,0,0);
-        Place("logo","Logo",Logo,44,28);
-        Place("brand","Markenname",Brand,119,27);
-        Place("settings","Einstellungen",Settings,1328,28);
-        Place("greeting","Begrüßung",Greeting,56,138);
-        Place("subtitle","Untertitel",Subtitle,56,236);
-        Place("heading","Überschrift der Apps",Heading,58,324);
-        Place("enabled","Beim App-Start anzeigen",EnabledAtStart,44,817);
-        Place("skip","Überspringen",Skip,1050,804);
-        Place("go","Starten",Go,1281,804);
+        PlaceAt("background","Hintergrund",Hero);
+        var logo = draft.Layout.TryGetValue("logo",out var layer) && ModeMedia.Usable(layer.Picture)
+            ? new ModeMedia(layer.Picture,null,240,Stretch.Uniform) { Width = 54, Height = 46 } : null;
+        Logo.Visibility = Visibility.Collapsed;
+        if (logo != null) media.Add(logo);
+        PlaceAt("logo","Logo",logo ?? (FrameworkElement)Logo);
+        PlaceAt("brand","Markenname",Brand);
+        PlaceAt("settings","Einstellungen",Settings);
+        PlaceAt("greeting","Begrüßung",Greeting);
+        PlaceAt("subtitle","Untertitel",Subtitle);
+        if (apps) PlaceAt("heading","Überschrift der Apps",Heading);
+        PlaceAt("enabled","Beim App-Start anzeigen",EnabledAtStart);
+        PlaceAt("skip","Überspringen",Skip);
+        PlaceAt("go","Starten",Go);
+    }
+
+    void PlaceAt(string key,string name,FrameworkElement element)
+    {
+        var (x,y) = ModeGrid.Base[key];
+        Place(key,name,element,x,y);
     }
 
     void Pager(string key,int count,int size,int page,double y,Action<int> change)
@@ -129,7 +172,7 @@ public partial class StartModeWindow
                 Background = Paint("#CC142337","#142337") };
             b.Click += (_,_) => change((page+step+pages)%pages);
             Place(key+step,(key == "apps" ? "Apps" : "Modi") + (step < 0 ? " zurück" : " weiter"), b,
-                step < 0 ? 5 : key == "apps" ? 918 : 1559,y);
+                step < 0 ? 14 : key == "apps" ? 1188 : 1550,y);
         }
     }
 
@@ -150,15 +193,15 @@ public partial class StartModeWindow
 
     void FinishLayers()
     {
-        foreach (var pair in draft.Where(p => p.Key.StartsWith("extra-")).ToArray())
+        foreach (var pair in draft.Layout.Where(p => p.Key.StartsWith("extra-")).ToArray())
         {
             var layer = pair.Value;
             if (layer.Picture != null)
             {
-                var src = CustomImage(layer.Picture);
-                Place(pair.Key,"Bild · " + System.IO.Path.GetFileName(layer.Picture),
-                    src == null ? new TextBlock { Text = "Bild fehlt", FontSize = 24 } :
-                    new Image { Source = src, Width = 300, Height = 180, Stretch = Stretch.Uniform },650,340);
+                var picture = ModeMedia.Usable(layer.Picture) ? new ModeMedia(layer.Picture,null,1200,Stretch.Uniform) { Width = 300, Height = 180, Background = Brushes.Transparent } : null;
+                if (picture != null) media.Add(picture);
+                Place(pair.Key,(ModeMedia.Moves(layer.Picture) ? "Video · " : "Bild · ") + System.IO.Path.GetFileName(layer.Picture),
+                    picture ?? (FrameworkElement)new TextBlock { Text = "Datei fehlt", FontSize = 24 },650,340);
             }
             else Place(pair.Key,"Eigener Text",new TextBlock { Text = "", FontSize = 36, FontWeight = FontWeights.SemiBold, MaxWidth = 1200, TextWrapping = TextWrapping.Wrap },600,340);
         }
@@ -172,22 +215,12 @@ public partial class StartModeWindow
         Choose(Current ?? parts[0]);
     }
 
-    static ImageSource? CustomImage(string path)
-    {
-        try
-        {
-            if (!System.IO.File.Exists(path)) return null;
-            return IconLoader.Thumbnail(path,1200);
-        }
-        catch { return null; }
-    }
-
     Part? Current => parts.FirstOrDefault(p => p.Key == selected);
 
     ModeLayer State(Part part)
     {
-        if (!draft.TryGetValue(part.Key,out var value))
-            draft[part.Key] = value = new();
+        if (!draft.Layout.TryGetValue(part.Key,out var value))
+            draft.Layout[part.Key] = value = new();
         return value;
     }
 
@@ -215,10 +248,14 @@ public partial class StartModeWindow
         }
         if (el == Logo) Logo.Fill = Paint(s.Color ?? "#18EFF5","#18EFF5");
         var scale = Math.Clamp(s.Scale,.2,3);
-        el.RenderTransform = new ScaleTransform(scale,scale);
         el.Measure(new Size(double.PositiveInfinity,double.PositiveInfinity));
         var width = el.DesiredSize.Width*scale;
         var height = el.DesiredSize.Height*scale;
+        // Feste Größe · Zoom um die Mitte und Verschiebung gehören den Animationen
+        el.RenderTransform = new TransformGroup { Children =
+        {
+            new ScaleTransform(scale,scale), new ScaleTransform(1,1,width/2,height/2), new TranslateTransform()
+        } };
         double x = Math.Clamp(p.X+s.X, Math.Min(0,1600-width),Math.Max(0,1600-width));
         double y = Math.Clamp(p.Y+s.Y, Math.Min(0,900-height),Math.Max(0,900-height));
         Canvas.SetLeft(el,x);
