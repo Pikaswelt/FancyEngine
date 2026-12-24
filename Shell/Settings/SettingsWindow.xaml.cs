@@ -201,7 +201,7 @@ public partial class SettingsWindow : Window
     {
         _page = key;
         if (_nav.TryGetValue(key, out var rb) && rb.IsChecked != true) rb.IsChecked = true;
-        PageHost.Content = key switch
+        FrameworkElement content = key switch
         {
             "home" => HomePage(),
             "os" => OsPage(),
@@ -233,6 +233,8 @@ public partial class SettingsWindow : Window
             "system" => SystemPage(),
             _ => HomePage(),
         };
+        FoldSections(content, key);
+        PageHost.Content = content;
         Scroller.ScrollToTop();
     }
 
@@ -407,7 +409,7 @@ public partial class SettingsWindow : Window
 
     static TextBlock Section(string text)
     {
-        var t = new TextBlock { Text = text.ToUpper(), FontSize = 11.5, FontWeight = FontWeights.Bold, Margin = new Thickness(4, 14, 0, 10) };
+        var t = new TextBlock { Text = text.ToUpper(), Tag = new SectionMark(text), FontSize = 11.5, FontWeight = FontWeights.Bold, Margin = new Thickness(4, 14, 0, 10) };
         t.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
         return t;
     }
@@ -472,7 +474,7 @@ public partial class SettingsWindow : Window
         }
 
         var left = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        if (title.Length > 0) left.Children.Add(new TextBlock { Text = title, FontSize = 14.5, Foreground = Brushes.White });
+        if (title.Length > 0) left.Children.Add(new TextBlock { Text = title, Tag = RowTitle, FontSize = 14.5, Foreground = Brushes.White });
         if (!string.IsNullOrEmpty(desc))
             left.Children.Add(new TextBlock { Text = desc, FontSize = 12, Foreground = Subtle, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) });
         if (content != null) left.Children.Add(content);

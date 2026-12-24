@@ -20,6 +20,16 @@ public partial class SettingsWindow
             mode.Targets.Add(new() { Name = name, Target = path });
             Update();
         }
+        FrameworkElement MediaRow(string title, string file, string hint, Action<string> set)
+        {
+            var pick = Btn("Bild / Video wählen …", () =>
+            {
+                var dlg = new OpenFileDialog { Filter = ModeMedia.DialogFilter };
+                if (dlg.ShowDialog(this) == true) { set(dlg.FileName); Update(); }
+            });
+            return Row(title, file.Length == 0 ? hint : File.Exists(file) ? Path.GetFileName(file) : "Datei fehlt – Ersatzmotiv aktiv",
+                file.Length == 0 ? pick : Buttons(pick, Btn("Entfernen", () => { set(""); Update(); })));
+        }
         Button Pick(string hex, Action<string> set)
         {
             var b = Btn(hex, () =>
@@ -39,7 +49,10 @@ public partial class SettingsWindow
             Row("Beim App-Start anzeigen", "Nach dem Intro oder sofort, wenn es ausgeschaltet ist.", Toggle(o.Enabled, v => o.Enabled = v)),
             Row("Begrüßungsname", "Leer verwendet deinen Windows-Namen.", Input(o.User, v => o.User = v)),
             Row("Untertitel", null, Input(o.Subtitle, v => o.Subtitle = v)),
-            Row("Startbildschirm gestalten", "Objekte verschieben, gestalten und ausblenden. Die Vorschau startet keine Apps.", Btn("Vorschau & Editor", () => App.Current.PreviewModes(), true))));
+            Row("Startbildschirm gestalten", "Bilder und Videos tauschen, Objekte verschieben, Animationen wählen. Die Vorschau startet keine Apps.", Btn("Vorschau & Editor", () => App.Current.PreviewModes(), true)),
+            Row("Animation", "So erscheinen Texte, Apps und Karten. Einzelne Objekte stellst du im Editor ein.",
+                Segmented(ModeMotion.All.Where(k => !ModeMotion.IsLoop(k)).Select(k => (k, ModeMotion.Label(k))).ToArray(), o.Entrance, k => o.Entrance = k, "startmodes")),
+            Row("Hintergrund langsam bewegen", null, Toggle(o.HeroMotion, v => o.HeroMotion = v))));
         page.Children.Add(Section("Musik"));
         page.Children.Add(MusicCard(Config.Current.Music.Modes, "Läuft, solange du einen Startmodus auswählst."));
         page.Children.Add(Section("Modus bearbeiten · beim Start vorausgewählt"));
@@ -71,14 +84,10 @@ public partial class SettingsWindow
         remove.IsEnabled = o.Modes.Count > 1;
         page.Children.Add(Card(
             Row("Name", null, nameBox),
-            Row("Motiv", null, Segmented([("0","Stadt"),("1","Arcade"),("2","Berge"),("3","Einfarbig")],
+            MediaRow("Eigener Hintergrund", mode.Image, "Bild, GIF oder Video für Hintergrund und Karte", v => mode.Image = v),
+            MediaRow("Eigene Karte", mode.CardImage, "Optional · sonst wie der Hintergrund", v => mode.CardImage = v),
+            Row("Mitgeliefertes Motiv", "Solange kein eigener Hintergrund gewählt ist", Segmented([("0","Stadt"),("1","Arcade"),("2","Berge"),("3","Einfarbig")],
                 string.IsNullOrEmpty(mode.Image) ? mode.Artwork.ToString() : "", k => { mode.Artwork = int.Parse(k); mode.Image = ""; }, "startmodes")),
-            Row("Eigenes Bild", string.IsNullOrEmpty(mode.Image) ? "Für Hintergrund und Karte" :
-                File.Exists(mode.Image) ? Path.GetFileName(mode.Image) : "Bild fehlt – Ersatzmotiv aktiv", Btn("Bild wählen …", () =>
-            {
-                var dlg = new OpenFileDialog { Filter = "Bilder|*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff" };
-                if (dlg.ShowDialog(this) == true) { mode.Image = dlg.FileName; Update(); }
-            })),
             Row("Hintergrundfarbe", null, Pick(mode.Color, v => mode.Color = v)),
             Row("Akzentfarbe", null, Pick(mode.Accent, v => mode.Accent = v)),
             Row("Modus verwalten", null, remove)));

@@ -22,7 +22,7 @@ public partial class SettingsWindow
 
     FrameworkElement WallpaperPage()
     {
-        var p = Page("Hintergrund", "Verwalte jeden Bildschirm einzeln: eigenes animiertes Wallpaper, Widgets & Desktop-Apps pro Monitor – oder nur Hintergrund auf Nebenmonitoren.");
+        var p = Page("Hintergrund", "Bild oder Video anklicken – fertig. Alles Weitere findest du in den Bereichen darunter.");
         var s = Config.Current;
 
         var monitors = MonitorHelper.GetMonitors();
@@ -75,8 +75,33 @@ public partial class SettingsWindow
             ApplyAll();
         }
 
+        // Bildschirm-Einstellungen werden hier gebaut, stehen aber erst am Ende der Seite: zuerst kommt das Bild.
+        var screens = new StackPanel();
+        FrameworkElement Finish()
+        {
+            foreach (var part in screens.Children.Cast<UIElement>().ToArray())
+            {
+                screens.Children.Remove(part);
+                p.Children.Add(part);
+            }
+            return p;
+        }
+
+        if (monitors.Length > 1 && layoutMode == "per-monitor")
+        {
+            var pick = new WrapPanel { Margin = new Thickness(0, 0, 0, 12) };
+            foreach (var m in monitors)
+            {
+                var b = Btn(m.ShortName, () => { _selectedMonitorId = m.DeviceName; RefreshPage("wallpaper"); }, accent: m.DeviceName == selectedMon.DeviceName);
+                b.Margin = new Thickness(0, 0, 8, 4);
+                pick.Children.Add(b);
+            }
+            p.Children.Add(pick);
+        }
+
         // ---- 1. Multi-Monitor-Übersicht ----
-        p.Children.Add(Section("Bildschirme & Multi-Monitor"));
+        string screenSuffix = monitors.Length > 1 ? $" ({selectedMon.ShortName})" : "";
+        screens.Children.Add(Section("Bildschirme"));
         var monitorRows = new List<UIElement>
         {
             Row("Angeschlossene Bildschirme",
@@ -183,10 +208,10 @@ public partial class SettingsWindow
             monitorRows.Add(Row("Schnell-Vorlagen", "Ein Klick für typische Multi-Monitor-Setups", null, "\uE945", content: presetWrap));
         }
 
-        p.Children.Add(Card(monitorRows.ToArray()));
+        screens.Children.Add(Card(monitorRows.ToArray()));
 
         // ---- 2. Konfiguration für den ausgewählten Bildschirm ----
-        p.Children.Add(Section($"{selectedMon.ShortName} · {selectedMon.ResolutionLabel}"));
+        screens.Children.Add(Section("Widgets & Apps auf dem Bildschirm" + screenSuffix));
 
         var monModeRows = new List<UIElement>
         {
@@ -292,7 +317,7 @@ public partial class SettingsWindow
                 }), ""));
         }
 
-        p.Children.Add(Card(monModeRows.ToArray()));
+        screens.Children.Add(Card(monModeRows.ToArray()));
 
         // ---- 2b. Widgets pro Bildschirm ----
         if (prof.AllowsWidgets)
@@ -353,7 +378,7 @@ public partial class SettingsWindow
             widgetHeaderActions.Children.Add(moveAllWidgets);
             widgetHeaderActions.Children.Add(resetMonWidgets);
 
-            p.Children.Add(Card(
+            screens.Children.Add(Card(
                 Row($"Widgets auf {selectedMon.ShortName}",
                     "Klicke ein Widget an, um es auf diesem Bildschirm einzuschalten, hierher zu holen oder auszuschalten.",
                     null, "", content: widgetHeaderActions),
@@ -445,7 +470,7 @@ public partial class SettingsWindow
             appHeaderActions.Children.Add(moveAllApps);
             appHeaderActions.Children.Add(manageApps);
 
-            p.Children.Add(Card(
+            screens.Children.Add(Card(
                 Row($"Desktop-Apps auf {selectedMon.ShortName}",
                     "Klicke eine App an, um sie diesem Bildschirm zuzuweisen, oder füge eine neue App direkt hier hinzu.",
                     null, "", content: appHeaderActions),
@@ -456,7 +481,7 @@ public partial class SettingsWindow
         if (prof.IsOff)
         {
             p.Children.Add(Card(Row("Bildschirm ist ausgeschaltet",
-                $"FancyEngine verwaltet {selectedMon.ShortName} aktuell nicht. Wähle oben „Nur Hintergrund“ für ein reines animiertes Wallpaper oder „Vollständig“ für Wallpaper + Widgets & Apps.",
+                $"FancyEngine verwaltet {selectedMon.ShortName} aktuell nicht. Wähle unter „Widgets & Apps auf dem Bildschirm“ „Nur Hintergrund“ für ein reines animiertes Wallpaper oder „Vollständig“ für Wallpaper + Widgets & Apps.",
                 Btn("Nur Hintergrund aktivieren", () =>
                 {
                     prof.Mode = "wallpaper";
@@ -466,16 +491,16 @@ public partial class SettingsWindow
                     prof.WallpaperSource = "custom";
                     ApplyAll();
                 }, accent: true), "\uE7F4")));
-            return p;
+            return Finish();
         }
 
         if (!isPrimary && layoutMode == "clone")
         {
             var prim = MonitorHelper.PrimaryMonitor();
             p.Children.Add(Card(Row("Klon-Modus aktiv",
-                $"{selectedMon.ShortName} übernimmt automatisch den Hintergrund von {prim.ShortName}. Schalte oben auf „Pro Bildschirm“, um hier ein eigenes Wallpaper zu wählen.",
+                $"{selectedMon.ShortName} übernimmt automatisch den Hintergrund von {prim.ShortName}. Schalte unter „Bildschirme“ auf „Pro Bildschirm“, um hier ein eigenes Wallpaper zu wählen.",
                 Btn($"Zu {prim.ShortName}", () => { _selectedMonitorId = prim.DeviceName; RefreshPage("wallpaper"); }, accent: true), "\uE7F8")));
-            return p;
+            return Finish();
         }
 
         if (!isPrimary && layoutMode == "per-monitor" && string.Equals(prof.WallpaperSource, "clone", StringComparison.OrdinalIgnoreCase))
@@ -487,7 +512,7 @@ public partial class SettingsWindow
                     prof.WallpaperSource = "custom";
                     ApplyAll();
                 }, accent: true), "")));
-            return p;
+            return Finish();
         }
 
         if (!isPrimary && layoutMode == "per-monitor" && string.Equals(prof.WallpaperSource, "none", StringComparison.OrdinalIgnoreCase))
@@ -499,7 +524,7 @@ public partial class SettingsWindow
                     prof.WallpaperSource = "custom";
                     ApplyAll();
                 }, accent: true), "")));
-            return p;
+            return Finish();
         }
 
         if (layoutMode == "span" && monitors.Length > 1)
@@ -668,6 +693,8 @@ public partial class SettingsWindow
             }
         };
 
+        int galleryAt = p.Children.Count; // Auswahl und Galerie kommen vor YouTube & Co.
+        p.Children.Add(Section("YouTube oder Webseite als Hintergrund"));
         p.Children.Add(Card(ytBlock));
 
         // ---- Web- & Szenen-Hintergrund (HTML5 / WebGL / Wallpaper-Engine-Szene .pkg) ----
@@ -765,7 +792,7 @@ public partial class SettingsWindow
             }
         }));
 
-        var add = Btn("Video, Bild, GIF, WebM, PKG oder HTML hinzufügen …", async () =>
+        var add = Btn("Bild oder Video wählen …", async () =>
         {
             var d = new OpenFileDialog
             {
@@ -821,8 +848,8 @@ public partial class SettingsWindow
 
         // ---- Aktiver Status ----
         var activeDesc = curActiveFile != null
-            ? $"Aktiv auf {selectedMon.ShortName} ({curActiveSource}): {WallpaperEngine.GetDisplayName(curActiveFile)} · Rechtsklick auf Kachel = log.txt speichern oder entfernen."
-            : $"Klicke auf ein Video, Bild, Web- oder Szenen-Wallpaper für {selectedMon.ShortName}. Rechtsklick = log.txt speichern oder entfernen.";
+            ? $"Aktiv auf {selectedMon.ShortName} ({curActiveSource}): {WallpaperEngine.GetDisplayName(curActiveFile)}"
+            : "Nur verfügbar, wenn ein eigener Hintergrund läuft";
 
         var exportActiveLog = Btn("Log (log.txt)", () =>
         {
@@ -841,28 +868,54 @@ public partial class SettingsWindow
             gallery.Children.Add(MediaTile(f, WallpaperEngine.GetDisplayName(f), sel, Use, allowDelete: true));
         }
 
-        var galleryActions = new WrapPanel { Margin = new Thickness(0, 8, 0, 2) };
-        add.Margin = new Thickness(0, 0, 8, 6);
-        folder.Margin = new Thickness(0, 0, 8, 6);
-        restoreExamples.Margin = new Thickness(0, 0, 8, 6);
-        exportActiveLog.Margin = new Thickness(0, 0, 0, 6);
-        galleryActions.Children.Add(add);
-        galleryActions.Children.Add(folder);
-        galleryActions.Children.Add(restoreExamples);
-        galleryActions.Children.Add(exportActiveLog);
+        var currentImage = curActiveFile == null ? null : IconLoader.Thumbnail(WallpaperEngine.GetPreviewPath(curActiveFile) ?? curActiveFile, 640);
+        var current = new Grid { Margin = new Thickness(0, 16, 0, 16) };
+        current.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        current.ColumnDefinitions.Add(new ColumnDefinition());
+        current.Children.Add(new Border
+        {
+            Width = 256, Height = 144, CornerRadius = new CornerRadius(12), Margin = new Thickness(0, 0, 22, 0),
+            Background = currentImage != null ? new ImageBrush(currentImage) { Stretch = Stretch.UniformToFill } : new SolidColorBrush(Color.FromArgb(0x18, 255, 255, 255)),
+            Child = currentImage != null ? null : new TextBlock { Text = curActiveFile == null ? "\uE7F4" : "\uE714", FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 34, Foreground = Subtle, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
+        });
+        add.HorizontalAlignment = HorizontalAlignment.Left;
+        add.FontSize = 15;
+        add.Padding = new Thickness(22, 11, 22, 11);
+        var about = new StackPanel
+        {
+            VerticalAlignment = VerticalAlignment.Center,
+            Children =
+            {
+                new TextBlock { Text = monitors.Length > 1 ? $"Aktuell auf {selectedMon.ShortName}" : "Aktuell", FontSize = 12.5, Foreground = Subtle },
+                new TextBlock
+                {
+                    Text = curActiveFile != null ? WallpaperEngine.GetDisplayName(curActiveFile) : "Windows-Standard", FontSize = 20, FontWeight = FontWeights.SemiBold,
+                    Foreground = Brushes.White, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 2, 0, 14)
+                },
+                add
+            }
+        };
+        Grid.SetColumn(about, 1);
+        current.Children.Add(about);
+        gallery.Margin = new Thickness(0, 14, 0, 4);
+        p.Children.Insert(galleryAt, Card(current, gallery));
 
-        p.Children.Add(Card(Row($"Hintergründe für {selectedMon.ShortName}", activeDesc, null, "", content: galleryActions), gallery));
+        p.Children.Add(Section("Bibliothek verwalten"));
+        p.Children.Add(Card(
+            Row("Eigene Dateien", "Alle Hintergründe liegen in diesem Ordner. Rechtsklick auf eine Kachel entfernt sie oder speichert ihr Log.", folder, "\uE8B7"),
+            Row("Beispiele laden", "Holt die mitgelieferten Hintergründe zurück", restoreExamples, "\uE896"),
+            Row("Diagnose-Log", activeDesc, exportActiveLog, "\uE9D9")));
 
         // ---- Live Wallpaper-Engine-Eigenschaften (Slider, Farben, Optionen, Toggles) ----
         var propsCard = BuildWallpaperPropertiesCard(curActiveFile);
         if (propsCard != null)
         {
-            p.Children.Add(Section("Wallpaper-Eigenschaften (Live)"));
+            p.Children.Add(Section("Diesen Hintergrund anpassen"));
             p.Children.Add(propsCard);
         }
 
         // ---- Zufälliger Hintergrund ----
-        p.Children.Add(Section($"Zufälliger Hintergrund ({selectedMon.ShortName})"));
+        p.Children.Add(Section("Automatisch wechseln" + screenSuffix));
         var pool = WallpaperEngine.RandomPool(curRandomFolder);
         bool customFolder = !string.IsNullOrWhiteSpace(curRandomFolder);
         string folderDesc = customFolder
@@ -1121,7 +1174,7 @@ public partial class SettingsWindow
         bool curMuted = editPrimaryWallpaper ? s.WallpaperMuted : (prof.WallpaperMuted ?? true);
         double curVol = editPrimaryWallpaper ? s.WallpaperVolume : (prof.WallpaperVolume ?? s.WallpaperVolume);
 
-        p.Children.Add(Section($"Video-Wiedergabe & Ton ({selectedMon.ShortName})"));
+        p.Children.Add(Section("Ton & Wiedergabe" + screenSuffix));
         p.Children.Add(Card(
             Row("Ton aus", $"Videos, Web- & Szenen-Hintergründe auf {selectedMon.ShortName} komplett stumm schalten",
                 Toggle(curMuted, v =>
@@ -1145,7 +1198,7 @@ public partial class SettingsWindow
 
         p.Children.Add(Section("Musik zum Hintergrund"));
         p.Children.Add(MusicCard(s.Music.Desktop, "Läuft auf dem Desktop, egal ob Bild oder Video. Der Ton des Hintergrundvideos ist dann aus.", OtherAudioRow()));
-        return p;
+        return Finish();
     }
 
     /// <summary>Visuelle, interaktive Multi-Monitor-Karte im echten Bildschirm-Layout (klickbar zum Auswählen).</summary>
