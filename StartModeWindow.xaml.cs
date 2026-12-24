@@ -89,8 +89,17 @@ public partial class StartModeWindow : Window
         Go.Click += (_,_) => Start();
         Skip.Click += (_,_) => { if (!preview) Close(); };
         Settings.Click += (_,_) => { if (preview) return; Close(); App.Current.OpenSettings("startmodes"); };
+        Sound.Click += (_,_) =>
+        {
+            if (preview) return;
+            options.Sound = !options.Sound;
+            UpdateSound();
+            SaveChoice();
+        };
         atlas = new BitmapImage(new Uri("pack://application:,,,/FancyEngine;component/Assets/StartModes.png"));
         InitLayout();
+        MusicEngine.StatusChanged += UpdateSound; // z. B. wenn sich die eigene Musik nicht abspielen lässt
+        Closed += (_,_) => MusicEngine.StatusChanged -= UpdateSound;
         cardPage = options.Selected / ModeGrid.Cards;
         SelectMode(options.Selected);
         PreviewKeyDown += (_,e) =>
@@ -145,29 +154,24 @@ public partial class StartModeWindow : Window
         return strips[artwork] = new CroppedBitmap(atlas, new Int32Rect(0, h * artwork + 2, atlas.PixelWidth, h - 4));
     }
 
-    static readonly string[] ModeIcons = ["\uE943", "\uE7FC", "\uE8BE", "\uE8A9"];
-
     void AddCard(int i)
     {
         var m = options.Modes[i];
         var art = draft.Art[m.LayerId];
         bool active = i == index, own = ModeMedia.Usable(art.Card);
         var accent = Paint(options.Modes[index].Accent, "#18EFF5");
-        const double w = 478, h = 176, radius = 18;
+        const double w = ModeGrid.CardWidth, h = ModeGrid.CardHeight, radius = 12;
 
-        var picture = new ModeMedia(own ? art.Card : art.Image, Strip(art.Artwork), 960) { Background = Paint(m.Color, "#080D1C") };
+        var picture = new ModeMedia(own ? art.Card : art.Image, Strip(art.Artwork), 480) { Background = Paint(m.Color, "#080D1C") };
         var panel = new Grid { Width = w, Height = h, Clip = new RectangleGeometry(new Rect(0, 0, w, h), radius, radius) };
         panel.Children.Add(picture);
         panel.Children.Add(new Border { Background = new LinearGradientBrush(Color.FromArgb(20,4,9,20), Color.FromArgb(205,4,9,20), new Point(0,.25), new Point(0,1)) });
 
-        var name = new TextBlock { Text = string.IsNullOrWhiteSpace(m.Name) ? $"Modus {i+1}" : m.Name, FontSize = 24,
-            FontWeight = FontWeights.SemiBold, MaxWidth = 360, TextTrimming = TextTrimming.CharacterEllipsis };
-        var label = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(22,0,0,18), VerticalAlignment = VerticalAlignment.Bottom };
-        label.Children.Add(new TextBlock { Text = ModeIcons[art.Artwork], FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
-            FontSize = 22, Foreground = active ? accent : Brushes.White, Margin = new Thickness(0,6,12,0) });
-        label.Children.Add(name);
-        panel.Children.Add(label);
-        panel.Children.Add(new Border { CornerRadius = new CornerRadius(radius), BorderThickness = new Thickness(active ? 3 : 1),
+        var name = new TextBlock { Text = string.IsNullOrWhiteSpace(m.Name) ? $"Modus {i+1}" : m.Name, FontSize = 14,
+            FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis,
+            Margin = new Thickness(12,0,12,9), VerticalAlignment = VerticalAlignment.Bottom };
+        panel.Children.Add(name);
+        panel.Children.Add(new Border { CornerRadius = new CornerRadius(radius), BorderThickness = new Thickness(active ? 2 : 1),
             BorderBrush = active ? accent : Paint("#30FFFFFF","#FFFFFF") });
         if (!active) panel.Opacity = .82;
 
@@ -201,28 +205,27 @@ public partial class StartModeWindow : Window
         ShowHero(art.Image, art.Artwork);
         var c = bg.Color;
         Color Tint(byte a) => Color.FromArgb(a,c.R,c.G,c.B);
-        SideShade.Background = new LinearGradientBrush(Tint(205), Tint(0), new Point(0,0), new Point(.68,0));
-        Fade.Background = new LinearGradientBrush(Tint(0), Tint(235), new Point(0,.42), new Point(0,1));
+        SideShade.Background = new LinearGradientBrush(Tint(130), Tint(0), new Point(0,0), new Point(.6,0));
+        Fade.Background = new LinearGradientBrush(Tint(0), Tint(225), new Point(0,.5), new Point(0,1));
         Go.Background = accent;
         Go.Foreground = Ink(accent.Color);
-        Brand.Foreground = Greeting.Foreground = EnabledAtStart.Foreground = Skip.Foreground = Ink(c);
-        Heading.Foreground = Subtitle.Foreground = Ink(c) == Brushes.Black ? Brushes.Black : Paint("#C9D6EA","#FFFFFF");
+        Brand.Foreground = Greeting.Foreground = EnabledAtStart.Foreground = Skip.Foreground = Sound.Foreground = Settings.Foreground = Ink(c);
+        Subtitle.Foreground = Ink(c) == Brushes.Black ? Brushes.Black : Paint("#C9D6EA","#FFFFFF");
         var entries = mode.Targets.Where(t => !string.IsNullOrWhiteSpace(t.Target)).ToArray();
-        Heading.Visibility = Visibility.Collapsed;
-        PlaceBase(entries.Length > 0);
+        PlaceBase();
         int modes = options.Modes.Count;
         for (int j = cardPage * ModeGrid.Cards; j < Math.Min(modes, (cardPage+1) * ModeGrid.Cards); j++) AddCard(j);
-        Pager("modes", modes, ModeGrid.Cards, cardPage, 651, page => { cardPage = page; SelectMode(index); });
-        Pager("apps", entries.Length, ModeGrid.Apps, appPage, 471, page => { appPage = page; SelectMode(index); });
+        Pager("modes", modes, ModeGrid.Cards, cardPage, page => { cardPage = page; SelectMode(index); });
+        Pager("apps", entries.Length, ModeGrid.Apps, appPage, page => { appPage = page; SelectMode(index); });
         for (int j = appPage * ModeGrid.Apps; j < Math.Min(entries.Length, (appPage+1) * ModeGrid.Apps); j++) AddApp(entries[j], j);
         if (entries.Length == 0)
-            PlaceAt("empty", "Hinweis bei leerer Liste", new TextBlock { Text = "Noch keine Apps – in den Einstellungen hinzufügen", Foreground = Heading.Foreground, Opacity = .8, FontSize = 18 });
+            PlaceAt("empty", "Hinweis bei leerer Liste", new TextBlock { Text = "Noch keine Apps – in den Einstellungen hinzufügen", Foreground = Subtitle.Foreground, Opacity = .8, FontSize = 14 });
         FinishLayers();
         if (!live) return;
         foreach (var m in media) m.Play();
         foreach (var p in parts)
         {
-            if (switched && (p.Key.StartsWith("app") || p.Key is "heading" or "empty")) Enter(p, 60);
+            if (switched && (p.Key.StartsWith("app") || p.Key == "empty")) Enter(p, 60);
             if (!preview || inspecting) Loop(p);
         }
     }
@@ -230,32 +233,34 @@ public partial class StartModeWindow : Window
     void AddApp(ModeTarget t, int slot)
     {
         var name = string.IsNullOrWhiteSpace(t.Name) ? t.Target : t.Name;
-        var panel = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        const double size = ModeGrid.AppSize, iconSize = 24;
+        FrameworkElement content;
         var custom = draft.Layout.TryGetValue("app-" + t.LayerId, out var layer) ? layer.Picture : null;
         if (ModeMedia.Usable(custom))
         {
-            var picture = new ModeMedia(custom, null, 160, Stretch.Uniform) { Width = 96, Height = 46 };
+            var picture = new ModeMedia(custom, null, 96, Stretch.Uniform) { Width = 32, Height = 32 };
             media.Add(picture);
-            panel.Children.Add(picture);
+            content = picture;
         }
         else
         {
-            var icon = Uri.TryCreate(t.Target, UriKind.Absolute, out var u) && !u.IsFile && u.Scheme != "shell"
-                ? null : IconLoader.Load(t.Target, 48);
-            if (icon != null) panel.Children.Add(new Image { Source = icon, Height = 42 });
-            else panel.Children.Add(new TextBlock { Text = "\uE8A5", FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 34, Height = 42, TextAlignment = TextAlignment.Center });
+            bool web = Uri.TryCreate(t.Target, UriKind.Absolute, out var u) && !u.IsFile && u.Scheme != "shell";
+            var icon = web ? null : IconLoader.Load(t.Target, 48);
+            content = icon != null ? new Image { Source = icon, Width = iconSize, Height = iconSize }
+                : new TextBlock { Text = web ? "\uE774" : "\uE8A5", FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 20 };
         }
-        var caption = new TextBlock { Text = name, FontSize = 15, TextAlignment = TextAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(8,8,8,0) };
-        panel.Children.Add(caption);
+        content.HorizontalAlignment = HorizontalAlignment.Center;
+        content.VerticalAlignment = VerticalAlignment.Center;
         var (x, y) = ModeGrid.App(slot);
-        Place("app-" + t.LayerId, "App · " + name, new Border { Width = 126, Height = 104, ToolTip = name, Background = Paint("#80101828","#101828"),
-            BorderThickness = new Thickness(1), BorderBrush = Paint("#24FFFFFF","#FFFFFF"), CornerRadius = new CornerRadius(16), Tag = caption, Child = panel }, x, y);
+        Place("app-" + t.LayerId, "App · " + name, new Border { Width = size, Height = size, ToolTip = layer?.Text ?? name, Background = Paint("#66101828","#101828"),
+            BorderThickness = new Thickness(1), BorderBrush = Paint("#1FFFFFFF","#FFFFFF"), CornerRadius = new CornerRadius(10), Child = content }, x, y);
     }
 
     /// <summary>Ab jetzt sichtbar: Videos starten und Objekte einblenden.</summary>
     internal void GoLive(bool entrance)
     {
         live = true;
+        UpdateSound();
         hero?.Play();
         foreach (var m in media) m.Play();
         if (entrance) PlayEntrance();

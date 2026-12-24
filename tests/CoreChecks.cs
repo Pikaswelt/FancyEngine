@@ -211,6 +211,13 @@ oldModes = JsonSerializer.Deserialize<StartModeOptions>(JsonSerializer.Serialize
 double before = oldModes.Layout["greeting"].X;
 oldModes.Normalize();
 Check(oldModes.Layout["greeting"].X == before, "Nur einmal umrechnen");
+var midModes = new StartModeOptions { LayoutVersion = 2, Layout = new() { ["go"] = new() { X = -100, Y = 5 } } };
+midModes.Normalize();
+Check(ModeGrid.Base["go"].X + midModes.Layout["go"].X == 1216 && ModeGrid.Base["go"].Y + midModes.Layout["go"].Y == 807, "Auch Layouts aus 0.6.32 bleiben stehen");
+Check(oldModes is { Sound: true, Volume: 0.6 }, "Hintergrundvideos haben auch nach dem Update Ton");
+oldModes.Volume = 7;
+oldModes.Normalize();
+Check(oldModes.Volume == 1, "Lautstärke bleibt im Rahmen");
 Check(ModeMotion.Resolve(null, "up") == "up" && ModeMotion.Resolve("float", "up") == "float" && ModeMotion.Resolve("junk", "junk") == "none", "Animation: eigene vor allgemeiner");
 
 Console.WriteLine($"{count} Prüfungen erfolgreich.");

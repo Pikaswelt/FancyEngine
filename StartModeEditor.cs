@@ -58,7 +58,7 @@ public partial class StartModeWindow
             {
                 if (inspecting)
                 {
-                    if (p.Element is Button button && button != Go && button != Settings)
+                    if (p.Element is Button button && button != Go && button != Settings && button != Sound)
                         button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     return;
                 }

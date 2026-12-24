@@ -53,6 +53,11 @@ public partial class SettingsWindow
             Row("Animation", "So erscheinen Texte, Apps und Karten. Einzelne Objekte stellst du im Editor ein.",
                 Segmented(ModeMotion.All.Where(k => !ModeMotion.IsLoop(k)).Select(k => (k, ModeMotion.Label(k))).ToArray(), o.Entrance, k => o.Entrance = k, "startmodes")),
             Row("Hintergrund langsam bewegen", null, Toggle(o.HeroMotion, v => o.HeroMotion = v))));
+        page.Children.Add(Section("Ton"));
+        page.Children.Add(Card(
+            Row("Ton der Hintergrundvideos", "Eigene Musik für die Startmodi geht vor, dann bleibt das Video stumm.",
+                Toggle(o.Sound, v => { o.Sound = v; App.Current.UpdateModesSound(); })),
+            Row("Lautstärke", null, SliderBox(0, 1, o.Volume, v => $"{v * 100:0} %", v => { o.Volume = v; App.Current.UpdateModesSound(); }))));
         page.Children.Add(Section("Musik"));
         page.Children.Add(MusicCard(Config.Current.Music.Modes, "Läuft, solange du einen Startmodus auswählst."));
         page.Children.Add(Section("Modus bearbeiten · beim Start vorausgewählt"));

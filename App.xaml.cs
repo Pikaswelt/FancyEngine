@@ -64,6 +64,8 @@ public partial class App : Application
     /// <summary>Sperrbildschirm oder Intro verdecken den Bildschirm.</summary>
     public bool IsCovered => _lock != null || _booting;
     /// <summary>Welcher Bereich gerade zu sehen ist und damit die Musik bestimmt.</summary>
+    internal bool ModesPlaySound => _modeWindow?.PlaysSound == true;
+    internal void UpdateModesSound() => _modeWindow?.UpdateSound();
     internal MusicArea CurrentMusicArea => MusicRules.Area(_lock != null, _booting, _modeWindow != null, _workStarted);
     public bool EditMode { get; private set; }
 

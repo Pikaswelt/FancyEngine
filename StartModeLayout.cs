@@ -138,19 +138,21 @@ public partial class StartModeWindow
         parts.Clear();
     }
 
-    void PlaceBase(bool apps)
+    void PlaceBase()
     {
         PlaceAt("background","Hintergrund",Hero);
         var logo = draft.Layout.TryGetValue("logo",out var layer) && ModeMedia.Usable(layer.Picture)
-            ? new ModeMedia(layer.Picture,null,240,Stretch.Uniform) { Width = 54, Height = 46 } : null;
+            ? new ModeMedia(layer.Picture,null,240,Stretch.Uniform) { Width = 32, Height = 27 } : null;
         Logo.Visibility = Visibility.Collapsed;
         if (logo != null) media.Add(logo);
         PlaceAt("logo","Logo",logo ?? (FrameworkElement)Logo);
         PlaceAt("brand","Markenname",Brand);
         PlaceAt("settings","Einstellungen",Settings);
+        // Ohne Video oder mit eigener Musik gäbe es nichts zu schalten
+        Sound.Visibility = Visibility.Collapsed;
+        if (heroHasVideo && !MusicEngine.Owns(MusicArea.Modes)) PlaceAt("sound","Ton an / aus",Sound);
         PlaceAt("greeting","Begrüßung",Greeting);
         PlaceAt("subtitle","Untertitel",Subtitle);
-        if (apps) PlaceAt("heading","Überschrift der Apps",Heading);
         PlaceAt("enabled","Beim App-Start anzeigen",EnabledAtStart);
         PlaceAt("skip","Überspringen",Skip);
         PlaceAt("go","Starten",Go);
@@ -162,17 +164,17 @@ public partial class StartModeWindow
         Place(key,name,element,x,y);
     }
 
-    void Pager(string key,int count,int size,int page,double y,Action<int> change)
+    void Pager(string key,int count,int size,int page,Action<int> change)
     {
         if (count <= size) return;
         int pages = (count + size - 1) / size;
         foreach (int step in new[]{-1,1})
         {
-            var b = new Button { Content = step < 0 ? "‹" : "›", FontSize = 31, Width = 36, Height = 50,
+            var b = new Button { Content = step < 0 ? "‹" : "›", FontSize = 20, Width = 28, Height = 40,
                 Background = Paint("#CC142337","#142337") };
             b.Click += (_,_) => change((page+step+pages)%pages);
             Place(key+step,(key == "apps" ? "Apps" : "Modi") + (step < 0 ? " zurück" : " weiter"), b,
-                step < 0 ? 14 : key == "apps" ? 1188 : 1550,y);
+                step < 0 ? 26 : key == "apps" ? 688 : 1114, key == "apps" ? 674 : 770);
         }
     }
 

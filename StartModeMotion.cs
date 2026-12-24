@@ -12,6 +12,19 @@ public partial class StartModeWindow
 
     ModeMedia? hero;
     string? heroKey;
+    bool heroHasVideo;
+
+    /// <summary>Das Hintergrundvideo ist zu hören – der Ton des Desktop-Wallpapers weicht so lange.</summary>
+    internal bool PlaysSound => live && heroHasVideo && options.Sound && options.Volume > 0 && !MusicEngine.Owns(MusicArea.Modes);
+
+    /// <summary>Nach jedem Wechsel von Motiv, Einstellung oder Musik.</summary>
+    internal void UpdateSound()
+    {
+        hero?.SetVolume(PlaysSound ? options.Volume : 0);
+        SoundIcon.Text = options.Sound ? "\uE767" : "\uE74F";
+        Sound.ToolTip = options.Sound ? "Ton ausschalten" : "Ton einschalten";
+        MusicEngine.Update();
+    }
 
     /// <summary>Tauscht den Hintergrund mit weicher Überblendung. Dasselbe Motiv läuft ungestört weiter.</summary>
     void ShowHero(string? path, int artwork)
@@ -20,8 +33,15 @@ public partial class StartModeWindow
         if (key == heroKey) return;
         heroKey = key;
         bool blend = live && Motion && hero != null;
+        hero?.SetVolume(0); // beim Überblenden ist nur das neue Video zu hören
         var next = hero = new ModeMedia(path, Strip(artwork), 1920);
-        next.Failed += () => Notice("Windows kann dieses Video nicht abspielen. Es bleibt das Standbild – MP4 (H.264) geht immer.");
+        heroHasVideo = ModeMedia.Usable(path) && WallpaperEngine.IsVideo(path!);
+        next.Failed += () =>
+        {
+            if (next == hero) { heroHasVideo = false; MusicEngine.Update(); }
+            Notice("Windows kann dieses Video nicht abspielen. Es bleibt das Standbild – MP4 (H.264) geht immer.");
+        };
+        UpdateSound();
         Hero.Children.Add(next);
         if (draft.HeroMotion && Motion)
         {

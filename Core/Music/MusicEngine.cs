@@ -55,7 +55,7 @@ internal static class MusicEngine
     }
 
     /// <summary>Der Ton des Hintergrundvideos muss gerade der Musik weichen.</summary>
-    public static bool SilencesWallpaper => _test != null || Owns(Area);
+    public static bool SilencesWallpaper => _test != null || Owns(Area) || Area == MusicArea.Modes && App.Current.ModesPlaySound;
 
     /// <summary>Nach jedem Wechsel (Sperre, Intro, Startmodus, Einstellungen) aufrufen; kostet ohne Musik nichts.</summary>
     public static void Update()

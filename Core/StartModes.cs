@@ -11,12 +11,16 @@ public sealed class StartModeOptions
     public string User { get; set; } = "";
     public string Subtitle { get; set; } = "Wie geht’s dir? Was steht heute an?";
     public Dictionary<string, ModeLayer> Layout { get; set; } = new();
-    /// <summary>Grundriss, auf den sich die Verschiebungen in <see cref="Layout"/> beziehen (0 = bis 0.6.31).</summary>
+    /// <summary>Grundriss, auf den sich die Verschiebungen in <see cref="Layout"/> beziehen (0 = bis 0.6.31, 2 = 0.6.32).</summary>
     public int LayoutVersion { get; set; }
     /// <summary>So erscheinen alle Objekte ohne eigene Animation, siehe <see cref="ModeMotion"/>.</summary>
     public string Entrance { get; set; } = "up";
     /// <summary>Hintergrund zoomt langsam hin und her.</summary>
     public bool HeroMotion { get; set; } = true;
+    /// <summary>Hintergrundvideos spielen ihren Ton. Eigene Musik für die Startmodi geht vor.</summary>
+    public bool Sound { get; set; } = true;
+    /// <summary>0..1</summary>
+    public double Volume { get; set; } = 0.6;
     public int Selected { get; set; }
     public List<StartMode> Modes { get; set; } = Defaults();
 
@@ -45,12 +49,13 @@ public sealed class StartModeOptions
             m.CardImage ??= "";
         }
         if (!ModeMotion.All.Contains(Entrance)) Entrance = "up";
-        if (LayoutVersion < 2) MoveToNewGrid();
-        LayoutVersion = 2;
+        Volume = double.IsFinite(Volume) ? Math.Clamp(Volume, 0, 1) : 0.6;
+        if (LayoutVersion < 3) MoveToNewGrid(LayoutVersion < 2);
+        LayoutVersion = 3;
     }
 
     /// <summary>Verschobene Objekte bleiben an ihrem Platz, obwohl der Grundriss aufgeräumt wurde.</summary>
-    void MoveToNewGrid()
+    void MoveToNewGrid(bool first)
     {
         void Shift(string key, double oldX, double oldY, (double X, double Y) now)
         {
@@ -58,19 +63,19 @@ public sealed class StartModeOptions
             layer.X += oldX - now.X;
             layer.Y += oldY - now.Y;
         }
-        foreach (var (key, x, y) in new[]
-                 {
-                     ("logo", 44d, 28d), ("brand", 119, 27), ("settings", 1328, 28), ("greeting", 56, 138), ("subtitle", 56, 236),
-                     ("heading", 58, 324), ("enabled", 44, 817), ("skip", 1050, 804), ("go", 1281, 804), ("empty", 58, 380)
-                 })
-            Shift(key, x, y, ModeGrid.Base[key]);
+        (string, double, double)[] old = first
+            ? [("logo", 44, 28), ("brand", 119, 27), ("settings", 1328, 28), ("greeting", 56, 138), ("subtitle", 56, 236),
+               ("enabled", 44, 817), ("skip", 1050, 804), ("go", 1281, 804), ("empty", 58, 380)]
+            : [("logo", 64, 44), ("brand", 134, 51), ("settings", 1388, 44), ("greeting", 62, 232), ("subtitle", 66, 328),
+               ("enabled", 66, 818), ("skip", 1136, 802), ("go", 1316, 802), ("empty", 66, 414)];
+        foreach (var (key, x, y) in old) Shift(key, x, y, ModeGrid.Base[key]);
         for (int i = 0; i < Modes.Count; i++)
         {
-            Shift("card-" + Modes[i].LayerId, 44 + i % 3 * 510, 551, ModeGrid.Card(i));
+            Shift("card-" + Modes[i].LayerId, first ? 44 + i % 3 * 510 : 64 + i % 3 * 497, first ? 551 : 588, ModeGrid.Card(i));
             int slot = 0;
             foreach (var t in Modes[i].Targets.Where(t => !string.IsNullOrWhiteSpace(t.Target)))
             {
-                Shift("app-" + t.LayerId, 58 + slot % 5 * 172, 376, ModeGrid.App(slot));
+                Shift("app-" + t.LayerId, first ? 58 + slot % 5 * 172 : 64 + slot % 8 * 140, first ? 376 : 444, ModeGrid.App(slot));
                 slot++;
             }
         }
@@ -80,15 +85,16 @@ public sealed class StartModeOptions
 /// <summary>Grundriss des Startbildschirms (1600 × 900).</summary>
 public static class ModeGrid
 {
-    public const int Cards = 3, Apps = 8;
+    public const int Cards = 5, Apps = 12;
+    public const double CardWidth = 196, CardHeight = 108, AppSize = 44;
     public static readonly IReadOnlyDictionary<string, (double X, double Y)> Base = new Dictionary<string, (double, double)>
     {
-        ["background"] = (0, 0), ["logo"] = (64, 44), ["brand"] = (134, 51), ["settings"] = (1388, 44),
-        ["greeting"] = (62, 232), ["subtitle"] = (66, 328), ["heading"] = (66, 408), ["empty"] = (66, 414),
-        ["enabled"] = (66, 818), ["skip"] = (1136, 802), ["go"] = (1316, 802)
+        ["background"] = (0, 0), ["logo"] = (64, 48), ["brand"] = (106, 49), ["sound"] = (1452, 42), ["settings"] = (1496, 42),
+        ["greeting"] = (62, 566), ["subtitle"] = (64, 622), ["empty"] = (64, 682),
+        ["enabled"] = (1341, 756), ["skip"] = (1296, 804), ["go"] = (1424, 804)
     };
-    public static (double X, double Y) Card(int index) => (64 + index % Cards * 497, 588);
-    public static (double X, double Y) App(int slot) => (64 + slot % Apps * 140, 444);
+    public static (double X, double Y) Card(int index) => (64 + index % Cards * (CardWidth + 14), 736);
+    public static (double X, double Y) App(int slot) => (64 + slot % Apps * (AppSize + 8), 672);
 }
 
 /// <summary>Animationen der Objekte auf dem Startbildschirm.</summary>

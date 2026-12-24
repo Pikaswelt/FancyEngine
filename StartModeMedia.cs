@@ -10,7 +10,7 @@ using System.Windows.Media.Imaging;
 namespace FancyEngine;
 
 /// <summary>
-/// Ein Bildplatz auf dem Startbildschirm: zeigt ein Bild, GIF oder Video (stumm, in Schleife).
+/// Ein Bildplatz auf dem Startbildschirm: zeigt ein Bild, GIF oder Video (in Schleife, ohne <see cref="SetVolume"/> stumm).
 /// Unter dem Video liegt immer ein Standbild – kann Windows das Format nicht abspielen, bleibt es stehen.
 /// </summary>
 internal sealed class ModeMedia : Grid, IDisposable
@@ -24,6 +24,7 @@ internal sealed class ModeMedia : Grid, IDisposable
     readonly Stretch stretch;
     MediaElement? video;
     bool disposed;
+    double volume;
 
     /// <summary>Windows kann das Video nicht abspielen.</summary>
     public event Action? Failed;
@@ -74,7 +75,7 @@ internal sealed class ModeMedia : Grid, IDisposable
         var v = video = new MediaElement
         {
             LoadedBehavior = MediaState.Manual, UnloadedBehavior = MediaState.Manual,
-            IsMuted = true, Stretch = stretch, Opacity = 0,
+            IsMuted = volume <= 0, Volume = volume, Stretch = stretch, Opacity = 0,
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
         };
         v.MediaOpened += (_, _) => v.Opacity = 1;
@@ -92,6 +93,15 @@ internal sealed class ModeMedia : Grid, IDisposable
     }
 
     public void Pause() => video?.Pause();
+
+    /// <summary>0 = stumm. Gilt auch für ein Video, das erst später startet.</summary>
+    public void SetVolume(double value)
+    {
+        volume = Math.Clamp(value, 0, 1);
+        if (video is not { } v) return;
+        v.Volume = volume;
+        v.IsMuted = volume <= 0;
+    }
 
     void Unload()
     {

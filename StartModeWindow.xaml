@@ -13,8 +13,8 @@
     <Setter.Value>
      <ControlTemplate TargetType="Button">
       <Grid>
-       <Border CornerRadius="12" Background="{TemplateBinding Background}"/>
-       <Border x:Name="Glow" CornerRadius="12" Background="White" Opacity="0"/>
+       <Border CornerRadius="9" Background="{TemplateBinding Background}"/>
+       <Border x:Name="Glow" CornerRadius="9" Background="White" Opacity="0"/>
        <ContentPresenter Margin="{TemplateBinding Padding}" VerticalAlignment="Center" HorizontalAlignment="Center"/>
       </Grid>
       <ControlTemplate.Triggers>
@@ -40,15 +40,19 @@
     <Grid x:Name="Hero" Width="1600" Height="900" Background="Transparent" ClipToBounds="True"/>
     <Border x:Name="SideShade" Width="1600" Height="900" IsHitTestVisible="False"/>
     <Border x:Name="Fade" Width="1600" Height="900" IsHitTestVisible="False"/>
-    <Path x:Name="Logo" Fill="#18EFF5" Data="M0,45 L13,3 Q14,1 19,1 H54 L47,11 H24 L14,41 Z M24,18 H42 L36,27 H21 Z"/>
-    <TextBlock x:Name="Brand" Text="Fancy Engine" FontSize="22" FontWeight="SemiBold"/>
-    <Button x:Name="Settings" Background="#40101828" FontSize="17" Padding="18,10" Content="Einstellungen"/>
-    <TextBlock x:Name="Greeting" FontSize="68" FontWeight="SemiBold" MaxWidth="1250" TextTrimming="CharacterEllipsis"/>
-    <TextBlock x:Name="Subtitle" FontSize="25" MaxWidth="1200" TextTrimming="CharacterEllipsis"/>
-    <TextBlock x:Name="Heading" Text="Startet mit diesem Modus" FontSize="17"/>
-    <CheckBox x:Name="EnabledAtStart" Content="Beim App-Start anzeigen" FontSize="17" Margin="0"/>
-    <Button x:Name="Skip" Content="Überspringen" FontSize="19" Height="58" Padding="22,3"/>
-    <Button x:Name="Go" Content="Starten" Width="220" Height="58" FontWeight="SemiBold" FontSize="22"/>
+    <Path x:Name="Logo" Width="32" Height="27" Stretch="Uniform" Fill="#18EFF5" Data="M0,45 L13,3 Q14,1 19,1 H54 L47,11 H24 L14,41 Z M24,18 H42 L36,27 H21 Z"/>
+    <TextBlock x:Name="Brand" Text="Fancy Engine" FontSize="16" FontWeight="SemiBold"/>
+    <Button x:Name="Sound" Width="40" Height="40" Background="#40101828" AutomationProperties.Name="Ton">
+     <TextBlock x:Name="SoundIcon" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16"/>
+    </Button>
+    <Button x:Name="Settings" Width="40" Height="40" Background="#40101828" ToolTip="Einstellungen" AutomationProperties.Name="Einstellungen">
+     <TextBlock Text="&#xE713;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16"/>
+    </Button>
+    <TextBlock x:Name="Greeting" FontSize="40" FontWeight="SemiBold" MaxWidth="1100" TextTrimming="CharacterEllipsis"/>
+    <TextBlock x:Name="Subtitle" FontSize="17" MaxWidth="1100" TextTrimming="CharacterEllipsis"/>
+    <CheckBox x:Name="EnabledAtStart" Content="Beim App-Start anzeigen" FontSize="13" Margin="0"/>
+    <Button x:Name="Skip" Content="Überspringen" FontSize="14" Height="40" Padding="16,2"/>
+    <Button x:Name="Go" Content="Starten" Width="112" Height="40" FontWeight="SemiBold" FontSize="15"/>
     <Border x:Name="Outline" BorderThickness="2" CornerRadius="7" IsHitTestVisible="False" BorderBrush="#40EEFF" Visibility="Collapsed" Panel.ZIndex="9999"/>
    </Canvas>
   </Viewbox>
