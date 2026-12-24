@@ -113,12 +113,14 @@ public partial class App : Application
             TaskbarShellHook.NoteSearchRequest();
             Dispatcher.BeginInvoke(() => ToggleSearch());
         };
+        _kb.NativeWinUsed += TaskbarShellHook.NoteNativeKey;
         TaskbarShellHook.StartButtonClicked += ToggleLauncher;
         // Ein verspätetes Shell-Ereignis ist kein zweiter Tastendruck.
         TaskbarShellHook.NativeStartOpened += () =>
         {
             if (_launcher?.IsOpen != true) ToggleLauncher();
         };
+        TaskbarShellHook.NativeMenuDismissed += RestoreOpenMenu;
         TaskbarShellHook.SearchBoxClicked += rect => ToggleSearch(rect);
         CreateHotkeys();
 
@@ -785,8 +787,26 @@ public partial class App : Application
         if (IsLocked || _booting) return;
         _search?.HideSearch();
         _launcher ??= CreateLauncher();
-        if (_launcher.IsOpen) _launcher.HideLauncher();
-        else _launcher.ShowLauncher();
+        _launcherWanted = !_launcher.IsOpen;
+        if (_launcherWanted) _launcher.ShowLauncher();
+        else _launcher.HideLauncher();
+    }
+
+    bool _launcherWanted; // Ergebnis der letzten Umschaltung
+
+    /// <summary>
+    /// Das Windows-Menü ist kurz dazwischengekommen und wieder zu. Das eigene Menü hat dabei den Fokus verloren
+    /// und sich eventuell geschlossen – den gewünschten Zustand wiederherstellen, ohne erneut umzuschalten.
+    /// </summary>
+    void RestoreOpenMenu()
+    {
+        if (IsLocked || _booting) return;
+        if (_search?.IsOpen == true) Native.ForceForeground(_search);
+        else if (_launcherWanted && _launcher != null)
+        {
+            if (_launcher.IsOpen) Native.ForceForeground(_launcher);
+            else _launcher.ShowLauncher();
+        }
     }
 
     public void OpenLauncherEditor()
@@ -800,6 +820,7 @@ public partial class App : Application
     internal void ToggleSearch(Native.RECT? anchor = null)
     {
         if (IsLocked || _booting) return;
+        _launcherWanted = false;
         _launcher?.HideLauncher();
         _search ??= CreateSearch();
         if (_search.IsOpen) _search.HideSearch();

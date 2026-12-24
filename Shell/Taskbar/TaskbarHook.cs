@@ -39,19 +39,30 @@ internal static class TaskbarShellHook
     static long _lastRefreshTicks;
     static volatile bool _swallowNextLButtonUp;
 
-    static long _lastStartClickTicks;
+    /// <summary>Letzte Eingabe, die ein Windows-Menü auslösen kann. Wird vom Hook-Thread geschrieben und als Ganzes getauscht.</summary>
+    sealed record LastInput(ShellCause Cause, long Ticks, Native.POINT Point);
+    static volatile LastInput _input = new(ShellCause.None, 0, default);
+
     static long _lastSearchClickTicks;
     static long _lastFgRedirectTicks;
 
     public static event Action? StartButtonClicked;
     public static event Action? NativeStartOpened;
+    /// <summary>Windows hat sein Menü trotz eigener Reaktion geöffnet; es wurde wieder geschlossen und hat den Fokus mitgenommen.</summary>
+    public static event Action? NativeMenuDismissed;
     /// <summary>Kommt vom Hook-Thread: Fenster nur per Dispatcher anfassen.</summary>
     internal static event Action<Native.POINT>? UnhandledMouseDown;
     public static event Action<Native.RECT>? SearchBoxClicked;
 
-    public static bool RecentlyInterceptedStart => Environment.TickCount64 - Volatile.Read(ref _lastStartClickTicks) < 350;
-    internal static void NoteStartRequest() => Volatile.Write(ref _lastStartClickTicks, Environment.TickCount64);
-    internal static void NoteSearchRequest() => Volatile.Write(ref _lastSearchClickTicks, Environment.TickCount64);
+    static void Note(ShellCause cause, Native.POINT point = default) => _input = new(cause, Environment.TickCount64, point);
+    internal static void NoteStartRequest() => Note(ShellCause.StartHandled);
+    internal static void NoteSearchRequest()
+    {
+        Note(ShellCause.SearchHandled);
+        Volatile.Write(ref _lastSearchClickTicks, Environment.TickCount64);
+    }
+    /// <summary>Windows-Taste oder Win-Kombination, die bei Windows bleibt.</summary>
+    internal static void NoteNativeKey() => Note(ShellCause.NativeKey);
     public static bool RecentlyInterceptedSearch => Environment.TickCount64 - Volatile.Read(ref _lastSearchClickTicks) < 350;
 
     static bool WantStartIntercept
@@ -63,11 +74,14 @@ internal static class TaskbarShellHook
         }
     }
 
+    static bool WantKeyIntercept => !string.Equals(Config.Current.Launcher.WinKeyMode, "off", StringComparison.OrdinalIgnoreCase);
+    static bool WantBothKeys => string.Equals(Config.Current.Launcher.WinKeyMode, "both", StringComparison.OrdinalIgnoreCase);
+
     static bool WantSearchIntercept => Config.Current.Search.Enabled;
 
     public static void Apply()
     {
-        bool need = !Preview.Active && (WantStartIntercept || WantSearchIntercept);
+        bool need = !Preview.Active && (WantKeyIntercept || WantSearchIntercept);
         if (!need)
         {
             Stop();
@@ -177,8 +191,10 @@ internal static class TaskbarShellHook
             if (msg == Native.WM_LBUTTONDOWN)
             {
                 var pt = info.pt;
+                Note(ShellCause.TaskbarClick, pt);
                 if (TryHitTaskbarTarget(pt, out var hit))
                 {
+                    Note(hit.Kind == TargetKind.Start ? ShellCause.StartClick : ShellCause.SearchClick, pt);
                     if (hit.Kind == TargetKind.Start && WantStartIntercept)
                     {
                         _swallowNextLButtonUp = true;
@@ -266,43 +282,65 @@ internal static class TaskbarShellHook
         // Verspätete WinEvents dürfen weder eine zweite Umschaltung noch
         // Escape im inzwischen aktiven FancyEngine-Fenster auslösen.
         if (Native.GetForegroundWindow() != hwnd) return;
-        if (WantStartIntercept && procName.Equals("StartMenuExperienceHost", StringComparison.OrdinalIgnoreCase))
+
+        var input = _input;
+        var cause = now - input.Ticks <= ShellRouting.CauseMs ? input.Cause : ShellCause.None;
+        if (cause == ShellCause.TaskbarClick && !IsNearTaskbar(input.Point)) cause = ShellCause.None;
+        var reaction = ShellRouting.Decide(procName, cause, WantBothKeys, WantStartIntercept, WantSearchIntercept);
+        if (reaction == ShellReaction.Ignore) return;
+
+        Volatile.Write(ref _lastFgRedirectTicks, now);
+        DismissNativeShellOverlay();
+        switch (reaction)
         {
-            // Ein direkter Tastendruck oder Klick hat das Menü bereits umgeschaltet.
-            // Ein verspätetes Vordergrundereignis darf es nicht erneut umschalten.
-            if (RecentlyInterceptedStart)
-            {
-                if (Native.GetForegroundWindow() == hwnd) DismissNativeShellOverlay();
-                return;
-            }
-            if (IsCursorNearTaskbar())
-            {
-                Volatile.Write(ref _lastFgRedirectTicks, now);
-                Volatile.Write(ref _lastStartClickTicks, now);
-                RequestRefreshAsync(force: true);
-                DismissNativeShellOverlay();
-                Application.Current?.Dispatcher.BeginInvoke(() => NativeStartOpened?.Invoke());
-            }
-        }
-        else if (WantSearchIntercept &&
-                 (procName.Equals("SearchHost", StringComparison.OrdinalIgnoreCase) ||
-                  procName.Equals("SearchApp", StringComparison.OrdinalIgnoreCase) ||
-                  procName.Equals("SearchUI", StringComparison.OrdinalIgnoreCase)))
-        {
-            Volatile.Write(ref _lastFgRedirectTicks, now);
-            if (RecentlyInterceptedSearch) { DismissNativeShellOverlay(); return; }
-            Volatile.Write(ref _lastSearchClickTicks, now);
-            RequestRefreshAsync(force: true);
-            DismissNativeShellOverlay();
-            var anchor = GetPrimarySearchRect() ?? default;
-            Application.Current?.Dispatcher.BeginInvoke(() => SearchBoxClicked?.Invoke(anchor));
+            case ShellReaction.Dismiss:
+                Application.Current?.Dispatcher.BeginInvoke(() => NativeMenuDismissed?.Invoke());
+                break;
+            case ShellReaction.OpenStart: OpenStart(); break;
+            case ShellReaction.OpenSearch: OpenSearch(); break;
+            case ShellReaction.Rescan: RescanAndOpen(input.Point); break;
         }
     }
 
-    static bool IsCursorNearTaskbar()
+    static void OpenStart()
     {
-        if (!Native.GetCursorPos(out var pt)) return false;
-        if (IsPointOverTaskbar(pt)) return true;
+        NoteStartRequest();
+        RequestRefreshAsync(force: true);
+        Application.Current?.Dispatcher.BeginInvoke(() => NativeStartOpened?.Invoke());
+    }
+
+    static void OpenSearch()
+    {
+        NoteSearchRequest();
+        RequestRefreshAsync(force: true);
+        var anchor = GetPrimarySearchRect() ?? default;
+        Application.Current?.Dispatcher.BeginInvoke(() => SearchBoxClicked?.Invoke(anchor));
+    }
+
+    /// <summary>Taskleiste hat sich verschoben: Positionen neu lesen und erst dann entscheiden, was angeklickt wurde.</summary>
+    static void RescanAndOpen(Native.POINT pt)
+    {
+        Task.Run(() =>
+        {
+            try
+            {
+                var found = ScanTaskbarTargets();
+                if (!_running) return;
+                if (found.Length > 0) _targets = found;
+                foreach (var t in found)
+                {
+                    if (pt.x < t.Rect.left || pt.x > t.Rect.right || pt.y < t.Rect.top || pt.y > t.Rect.bottom) continue;
+                    if (t.Kind == TargetKind.Start && WantStartIntercept) OpenStart();
+                    else if (t.Kind == TargetKind.Search && WantSearchIntercept) OpenSearch();
+                    return;
+                }
+            }
+            catch (Exception ex) { Config.Log(ex); }
+        });
+    }
+
+    static bool IsNearTaskbar(Native.POINT pt)
+    {
         foreach (var tb in TaskbarEngine.Taskbars())
         {
             if (Native.GetWindowRect(tb, out var r) &&

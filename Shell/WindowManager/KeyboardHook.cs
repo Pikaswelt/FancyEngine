@@ -16,7 +16,9 @@ internal sealed class KeyboardHook : IDisposable
 {
     const int WH_KEYBOARD_LL = 13;
     const int WM_KEYDOWN = 0x100, WM_KEYUP = 0x101, WM_SYSKEYDOWN = 0x104, WM_SYSKEYUP = 0x105;
-    const uint WM_QUIT = 0x0012;
+    const uint WM_QUIT = 0x0012, WM_TIMER = 0x0113;
+    /// <summary>Windows entfernt Hooks nach zu langsamen Antworten still und ohne Meldung – darum regelmäßig erneuern.</summary>
+    const uint RENEW_MS = 15000;
     const uint WM_APP_REHOOK = 0x8001;
     const uint LLKHF_INJECTED = 0x10, LLKHF_ALTDOWN = 0x20;
     const uint VK_TAB = 0x09, VK_SHIFT = 0x10, VK_CONTROL = 0x11, VK_MENU = 0x12, VK_ESCAPE = 0x1B, VK_F4 = 0x73;
@@ -30,6 +32,8 @@ internal sealed class KeyboardHook : IDisposable
     [DllImport("user32.dll")] static extern bool TranslateMessage(ref MSG lpMsg);
     [DllImport("user32.dll")] static extern IntPtr DispatchMessage(ref MSG lpMsg);
     [DllImport("user32.dll", SetLastError = true)] static extern bool PostThreadMessage(uint idThread, uint msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] static extern UIntPtr SetTimer(IntPtr hWnd, UIntPtr id, uint ms, IntPtr proc);
+    [DllImport("user32.dll")] static extern bool KillTimer(IntPtr hWnd, UIntPtr id);
     [DllImport("user32.dll")] static extern bool PeekMessage(out MSG lpMsg, IntPtr hWnd, uint min, uint max, uint removeMsg);
 
     readonly Native.LowLevelKeyboardProc _proc;
@@ -45,6 +49,7 @@ internal sealed class KeyboardHook : IDisposable
     long _winDownTick;
     bool _extraDown;
     bool _taskMgrDown, _searchDown;
+    bool _comboHandled; // Win+S/Win+L kam von uns – das folgende Loslassen von Win gehört dazu
 
     public bool BlockSystemKeys { get; set; }
     /// <summary>"off", "both", "left", "right"</summary>
@@ -63,6 +68,8 @@ internal sealed class KeyboardHook : IDisposable
     public event Action? TaskManagerRequested;
     public event Action? WinLTapped;
     public event Action? WinSTapped;
+    /// <summary>Windows-Taste oder Win-Kombination geht unverändert an Windows. Kommt vom Hook-Thread.</summary>
+    public event Action? NativeWinUsed;
 
     public KeyboardHook()
     {
@@ -153,6 +160,7 @@ internal sealed class KeyboardHook : IDisposable
             // Message-Queue für diesen Thread initialisieren, bevor PostThreadMessage genutzt wird
             PeekMessage(out _, IntPtr.Zero, 0, 0, 0);
             InstallHookOnThread();
+            var renew = SetTimer(IntPtr.Zero, UIntPtr.Zero, RENEW_MS, IntPtr.Zero);
             ready.Set();
 
             try
@@ -165,6 +173,11 @@ internal sealed class KeyboardHook : IDisposable
                         InstallHookOnThread();
                         continue;
                     }
+                    if (msg.hwnd == IntPtr.Zero && msg.message == WM_TIMER)
+                    {
+                        RenewHook();
+                        continue;
+                    }
                     TranslateMessage(ref msg);
                     DispatchMessage(ref msg);
                 }
@@ -172,6 +185,7 @@ internal sealed class KeyboardHook : IDisposable
             catch (Exception ex) { Config.Log(ex); }
             finally
             {
+                KillTimer(IntPtr.Zero, renew);
                 UninstallHookOnThread();
                 _threadId = 0;
             }
@@ -206,6 +220,18 @@ internal sealed class KeyboardHook : IDisposable
             Config.Log(new InvalidOperationException($"SetWindowsHookEx(WH_KEYBOARD_LL) fehlgeschlagen: {Marshal.GetLastWin32Error()}"));
     }
 
+    /// <summary>Erst den neuen Hook setzen, dann den alten lösen – dazwischen geht keine Taste verloren.</summary>
+    void RenewHook()
+    {
+        if (_winDown && !IsDown(VK_LWIN) && !IsDown(VK_RWIN)) _winDown = _otherWhileWin = false;
+        if (_winDown || _extraDown || _taskMgrDown || _searchDown) return; // laufenden Tastendruck nicht stören
+        var fresh = Native.SetWindowsHookEx(WH_KEYBOARD_LL, _proc, Native.GetModuleHandle(null), 0);
+        if (fresh == IntPtr.Zero) return;
+        var old = _hook;
+        _hook = fresh;
+        if (old != IntPtr.Zero) Native.UnhookWindowsHookEx(old);
+    }
+
     void UninstallHookOnThread()
     {
         if (_hook != IntPtr.Zero)
@@ -223,7 +249,14 @@ internal sealed class KeyboardHook : IDisposable
             {
                 var k = Marshal.PtrToStructure<Native.KBDLLHOOKSTRUCT>(lParam);
                 int msg = unchecked((int)wParam.ToInt64());
-                if ((k.flags & LLKHF_INJECTED) == 0 && Swallow(k, msg)) return new IntPtr(1);
+                if ((k.flags & LLKHF_INJECTED) == 0)
+                {
+                    if (Swallow(k, msg)) return new IntPtr(1);
+                    bool win = k.vkCode is VK_LWIN or VK_RWIN;
+                    bool down = msg is WM_KEYDOWN or WM_SYSKEYDOWN;
+                    if (win && down) _comboHandled = false;
+                    if (win ? !down && !_comboHandled : down && (IsDown(VK_LWIN) || IsDown(VK_RWIN))) NativeWinUsed?.Invoke();
+                }
             }
             catch (Exception ex) { Config.Log(ex); }
         }
@@ -289,7 +322,7 @@ internal sealed class KeyboardHook : IDisposable
         {
             if (down)
             {
-                _otherWhileWin = true;
+                _otherWhileWin = _comboHandled = true;
                 WinLTapped?.Invoke();
             }
             return true;
@@ -307,7 +340,7 @@ internal sealed class KeyboardHook : IDisposable
             if (down && InterceptWinS && (_winDown || IsDown(VK_LWIN) || IsDown(VK_RWIN))
                 && !IsDown(VK_SHIFT) && !IsDown(VK_CONTROL) && !IsDown(VK_MENU))
             {
-                _searchDown = _otherWhileWin = true;
+                _searchDown = _otherWhileWin = _comboHandled = true;
                 // Das echte S erreicht die Shell nicht. Win darf beim Loslassen
                 // daher nicht zusätzlich das native Startmenü öffnen.
                 MaskWinTap();
