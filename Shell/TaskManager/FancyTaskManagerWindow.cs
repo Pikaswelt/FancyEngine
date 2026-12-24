@@ -227,6 +227,10 @@ public sealed class FancyTaskManagerWindow : Window
         openCfg.HorizontalContentAlignment = HorizontalAlignment.Left;
         sideFooter.Children.Add(openOrig);
         sideFooter.Children.Add(openCfg);
+        var quit = MakeMiniBtn("FancyEngine beenden", "\uE7E8", QuitFancyEngine);
+        quit.HorizontalContentAlignment = HorizontalAlignment.Left;
+        quit.Margin = new Thickness(0, 6, 0, 0);
+        sideFooter.Children.Add(quit);
         Grid.SetRow(sideFooter, 2);
         sideGrid.Children.Add(sideFooter);
 
@@ -686,9 +690,9 @@ public sealed class FancyTaskManagerWindow : Window
                 detailTitle.Text = "Arbeitsspeicher";
                 detailSub.Text = $"{_ramTotalGb:0.0} GB physischer RAM";
                 activeData = _ramHist;
-                AddStat("In Verwendung", $"{_ramUsedGb:0.1} GB ({_ramPct:0} %)");
-                AddStat("Verfügbar", $"{_ramAvailGb:0.1} GB");
-                AddStat("Zugesichert", $"{_ramCommitGb:0.1} / {_ramCommitLimitGb:0.1} GB");
+                AddStat("In Verwendung", $"{_ramUsedGb:0.0} GB ({_ramPct:0} %)");
+                AddStat("Verfügbar", $"{_ramAvailGb:0.0} GB");
+                AddStat("Zugesichert", $"{_ramCommitGb:0.0} / {_ramCommitLimitGb:0.0} GB");
                 AddStat("Handles", _handleCount.ToString("N0"));
                 AddStat("Prozesse", _procCount.ToString());
                 AddStat("Auslastung", $"{_ramPct:0.0} %");
@@ -699,7 +703,7 @@ public sealed class FancyTaskManagerWindow : Window
                 detailSub.Text = "Aktive Datenträger-I/O & Laufwerke";
                 activeData = _diskHist;
                 activeMax = Math.Max(20, _diskHist.Max() * 1.25);
-                AddStat("Durchsatz gesamt", $"{_diskMbps:0.1} MB/s");
+                AddStat("Durchsatz gesamt", $"{_diskMbps:0.0} MB/s");
                 AddStat("Prozesse aktiv", _procCount.ToString());
                 AddStat("Aktualisierung", $"{Config.Current.TaskManagerUpdateMs} ms");
 
@@ -719,7 +723,7 @@ public sealed class FancyTaskManagerWindow : Window
                 activeMax = Math.Max(10, _netHist.Max() * 1.25);
                 AddStat("Empfangen", FormatRate(_netRxKbps));
                 AddStat("Senden", FormatRate(_netTxKbps));
-                AddStat("Gesamt", $"{_netMbps:0.2} MBit/s");
+                AddStat("Gesamt", $"{_netMbps:0.00} MBit/s");
                 AddStat("IPv4-Adresse", _netIpv4);
                 AddStat("Verbindungsrate", _netLinkSpeed);
                 AddStat("Adapter", _netAdapterName);
@@ -730,7 +734,7 @@ public sealed class FancyTaskManagerWindow : Window
                 detailSub.Text = _gpuName;
                 activeData = _gpuHist;
                 AddStat("Grafikkarte", _gpuName);
-                AddStat("Dedizierter VRAM", _gpuVramGb > 0 ? $"{_gpuVramGb:0.1} GB" : "System");
+                AddStat("Dedizierter VRAM", _gpuVramGb > 0 ? $"{_gpuVramGb:0.0} GB" : "System");
                 AddStat("Auslastung", _gpuPct.HasValue ? $"{_gpuPct:0} %" : "Systemverwaltet");
             }
 
@@ -972,7 +976,7 @@ public sealed class FancyTaskManagerWindow : Window
 
         _refreshUsersUi = () =>
         {
-            userSummary.Text = $"Sitzung aktiv · {_procCount} Prozesse · CPU {_cpuPct:0} % · Arbeitsspeicher {_ramUsedGb:0.1} / {_ramTotalGb:0.1} GB";
+            userSummary.Text = $"Sitzung aktiv · {_procCount} Prozesse · CPU {_cpuPct:0} % · Arbeitsspeicher {_ramUsedGb:0.0} / {_ramTotalGb:0.0} GB";
         };
         _refreshUsersUi();
         return wrap;
@@ -1270,11 +1274,11 @@ public sealed class FancyTaskManagerWindow : Window
             UpdateProcessCollections(snap.Rows);
 
             if (_totCpu != null) _totCpu.Text = $"{_cpuPct:0} %";
-            if (_totRam != null) _totRam.Text = $"{_ramPct:0} % · {_ramUsedGb:0.1} GB";
-            if (_totDisk != null) _totDisk.Text = $"{_diskMbps:0.1} MB/s";
-            if (_totNet != null) _totNet.Text = $"{_netMbps:0.1} MBit/s";
+            if (_totRam != null) _totRam.Text = $"{_ramPct:0} % · {_ramUsedGb:0.0} GB";
+            if (_totDisk != null) _totDisk.Text = $"{_diskMbps:0.0} MB/s";
+            if (_totNet != null) _totNet.Text = $"{_netMbps:0.0} MBit/s";
 
-            _footerStatus.Text = $"Prozesse: {_procCount}   ·   CPU: {_cpuPct:0} %   ·   Arbeitsspeicher: {_ramUsedGb:0.1} / {_ramTotalGb:0.1} GB ({_ramPct:0} %)   ·   Datenträger: {_diskMbps:0.1} MB/s   ·   Netzwerk: {_netMbps:0.1} MBit/s";
+            _footerStatus.Text = $"Prozesse: {_procCount}   ·   CPU: {_cpuPct:0} %   ·   Arbeitsspeicher: {_ramUsedGb:0.0} / {_ramTotalGb:0.0} GB ({_ramPct:0} %)   ·   Datenträger: {_diskMbps:0.0} MB/s   ·   Netzwerk: {_netMbps:0.0} MBit/s";
 
             _refreshPerfUi?.Invoke();
             _refreshUsersUi?.Invoke();
@@ -1504,8 +1508,13 @@ public sealed class FancyTaskManagerWindow : Window
             _ => filtered.OrderByDescending(r => r.IsApp).ThenByDescending(r => r.CpuPercent).ThenByDescending(r => r.MemoryMb).ToList(),
         };
 
-        if (_activeTab is "processes" or "users") ReplaceCollection(_processItems, sorted, _procList);
-        if (_activeTab == "details") ReplaceCollection(_detailItems, filtered.OrderByDescending(r => r.CpuPercent).ThenByDescending(r => r.MemoryMb).ToList(), _detailList);
+        if (_activeTab is "processes" or "users") SyncProcesses(_processItems, sorted, _procList);
+        if (_activeTab == "details")
+        {
+            // Hier gibt es keine Gruppe „Apps zuerst“
+            if (_sortCol == "Cpu" && _sortDesc) sorted = sorted.OrderByDescending(r => r.CpuPercent).ThenByDescending(r => r.MemoryMb).ToList();
+            SyncProcesses(_detailItems, sorted, _detailList);
+        }
         if (_activeTab != "history") return;
 
         var histSorted = _historyMap.Values
@@ -1513,6 +1522,30 @@ public sealed class FancyTaskManagerWindow : Window
             .OrderByDescending(h => h.CpuTime)
             .ToList();
         ReplaceCollection(_historyItems, histSorted, null);
+    }
+
+    /// <summary>
+    /// Gleicht die Liste zeilenweise ab, statt sie jede Sekunde neu aufzubauen: Scrollposition, Auswahl und
+    /// Mauszeiger-Hervorhebung bleiben erhalten, nichts flackert.
+    /// </summary>
+    void SyncProcesses(ObservableCollection<ProcessRowItem> target, List<ProcessRowItem> source, ListView? list)
+    {
+        // Unter einem offenen Kontextmenü darf die Zeile nicht wegrutschen
+        if (list?.ContextMenu?.IsOpen == true) return;
+
+        var wanted = source.Select(r => (r.Pid, r.ExeName)).ToHashSet();
+        for (int i = target.Count - 1; i >= 0; i--)
+            if (!wanted.Contains((target[i].Pid, target[i].ExeName))) target.RemoveAt(i);
+
+        var known = target.ToDictionary(r => r.Pid);
+        for (int i = 0; i < source.Count; i++)
+        {
+            var row = source[i];
+            if (!known.TryGetValue(row.Pid, out var current)) { target.Insert(i, row); continue; }
+            current.Update(row);
+            if (!ReferenceEquals(target[i], current)) target.Move(target.IndexOf(current), i);
+        }
+        if (list is { SelectedItem: null }) SelectPidInList(list, _selectedPid);
     }
 
     void ReplaceCollection<T>(ObservableCollection<T> target, List<T> source, ListView? keepSelectionList)
@@ -1560,19 +1593,39 @@ public sealed class FancyTaskManagerWindow : Window
         if (row == null) return;
         if (row.Pid == Environment.ProcessId)
         {
-            MessageBox.Show(this, "FancyEngine kann sich hier nicht selbst beenden – nutze dafür das Tray-Menü.", "FancyEngine Task-Manager", MessageBoxButton.OK, MessageBoxImage.Information);
+            QuitFancyEngine();
             return;
         }
+        if (CriticalProcesses.Contains(row.ExeName) &&
+            MessageBox.Show(this, $"„{row.ExeName}“ gehört zu Windows. Wird der Prozess beendet, kann Windows sofort abstürzen und nicht gespeicherte Arbeit geht verloren.\n\nTrotzdem beenden?",
+                "FancyEngine Task-Manager", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes)
+            return;
         try
         {
             using var p = Process.GetProcessById(row.Pid);
             p.Kill(entireProcessTree: tree);
             _ = SampleNowAsync();
         }
+        catch (InvalidOperationException) when (tree)
+        {
+            // Windows meldet das, wenn FancyEngine selbst zu diesem Baum gehört (z. B. bei explorer.exe)
+            MessageBox.Show(this, $"FancyEngine gehört selbst zum Prozessbaum von „{row.ExeName}“. Beende stattdessen nur den einzelnen Task.", "FancyEngine Task-Manager", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
         catch (Exception ex)
         {
             MessageBox.Show(this, $"Prozess „{row.ExeName}“ (PID {row.Pid}) konnte nicht beendet werden:\n{ex.Message}", "Zugriff verweigert", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
+    }
+
+    static readonly HashSet<string> CriticalProcesses = new(StringComparer.OrdinalIgnoreCase)
+        { "System.exe", "smss.exe", "csrss.exe", "wininit.exe", "winlogon.exe", "services.exe", "lsass.exe", "svchost.exe", "dwm.exe" };
+
+    /// <summary>Regulär beenden statt abschießen: Taskleiste, Mauszeiger, Desktop-Symbole und Win+L werden zurückgestellt.</summary>
+    void QuitFancyEngine()
+    {
+        if (MessageBox.Show(this, "FancyEngine wirklich beenden?\n\nWidgets, Hintergrund und das eigene Startmenü verschwinden, Taskleiste und Windows-Taste sind wieder wie bei Windows.",
+                "FancyEngine beenden", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        Dispatcher.BeginInvoke(App.Current.Quit);
     }
 
     void SetSelectedPriority(ProcessPriorityClass prio)
@@ -1944,7 +1997,7 @@ public sealed class FancyTaskManagerWindow : Window
         arr[^1] = val;
     }
 
-    static string FormatRate(double kbps) => kbps >= 1000 ? $"{kbps / 1000.0:0.1} MBit/s" : $"{kbps:0} KBit/s";
+    static string FormatRate(double kbps) => kbps >= 1000 ? $"{kbps / 1000.0:0.0} MBit/s" : $"{kbps:0} KBit/s";
 
     // ---- Win32 P/Invoke ----
     [StructLayout(LayoutKind.Sequential)]
@@ -2003,27 +2056,39 @@ public sealed class FancyTaskManagerWindow : Window
 // =========================================================================
 //  Datenmodelle für die Task-Manager-Listen
 // =========================================================================
-public sealed class ProcessRowItem
+public sealed class ProcessRowItem : INotifyPropertyChanged
 {
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    /// <summary>Übernimmt die Messwerte einer neueren Aufnahme desselben Prozesses.</summary>
+    public void Update(ProcessRowItem newer)
+    {
+        if (ReferenceEquals(this, newer)) return;
+        (DisplayName, IsApp, GroupLabel, StatusText) = (newer.DisplayName, newer.IsApp, newer.GroupLabel, newer.StatusText);
+        (CpuPercent, TotalCpuSeconds, MemoryMb, DiskMbPerSec) = (newer.CpuPercent, newer.TotalCpuSeconds, newer.MemoryMb, newer.DiskMbPerSec);
+        (TotalIoBytes, Threads, PriorityLabel, FilePath, Icon) = (newer.TotalIoBytes, newer.Threads, newer.PriorityLabel, newer.FilePath, newer.Icon);
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(null));
+    }
+
     public int Pid { get; init; }
     public string ExeName { get; init; } = "";
-    public string DisplayName { get; init; } = "";
-    public bool IsApp { get; init; }
-    public string GroupLabel { get; init; } = "";
-    public string StatusText { get; init; } = "";
-    public double CpuPercent { get; init; }
-    public double TotalCpuSeconds { get; init; }
-    public double MemoryMb { get; init; }
-    public double DiskMbPerSec { get; init; }
-    public long TotalIoBytes { get; init; }
-    public int Threads { get; init; }
-    public string PriorityLabel { get; init; } = "Normal";
-    public string FilePath { get; init; } = "";
+    public string DisplayName { get; set; } = "";
+    public bool IsApp { get; set; }
+    public string GroupLabel { get; set; } = "";
+    public string StatusText { get; set; } = "";
+    public double CpuPercent { get; set; }
+    public double TotalCpuSeconds { get; set; }
+    public double MemoryMb { get; set; }
+    public double DiskMbPerSec { get; set; }
+    public long TotalIoBytes { get; set; }
+    public int Threads { get; set; }
+    public string PriorityLabel { get; set; } = "Normal";
+    public string FilePath { get; set; } = "";
     public ImageSource? Icon { get; set; }
 
     public string CpuDisplay => CpuPercent < 0.05 ? "0,0 %" : $"{CpuPercent:0.0} %";
     public string MemoryDisplay => MemoryMb >= 1024 ? $"{MemoryMb / 1024.0:0.00} GB" : $"{MemoryMb:0.0} MB";
-    public string DiskDisplay => DiskMbPerSec < 0.05 ? "0,0 MB/s" : $"{DiskMbPerSec:0.1} MB/s";
+    public string DiskDisplay => DiskMbPerSec < 0.05 ? "0,0 MB/s" : $"{DiskMbPerSec:0.0} MB/s";
 }
 
 public sealed class AppHistoryItem
@@ -2035,7 +2100,7 @@ public sealed class AppHistoryItem
 
     public string CpuTimeDisplay => $"{(int)CpuTime.TotalHours}:{CpuTime.Minutes:00}:{CpuTime.Seconds:00}";
     public string PeakRamDisplay => PeakRamMb >= 1024 ? $"{PeakRamMb / 1024.0:0.00} GB" : $"{PeakRamMb:0.0} MB";
-    public string IoDisplay => TotalIoBytes >= 1073741824 ? $"{TotalIoBytes / 1073741824.0:0.2} GB" : $"{TotalIoBytes / 1048576.0:0.1} MB";
+    public string IoDisplay => TotalIoBytes >= 1073741824 ? $"{TotalIoBytes / 1073741824.0:0.00} GB" : $"{TotalIoBytes / 1048576.0:0.0} MB";
 }
 
 public sealed class StartupAppItem
