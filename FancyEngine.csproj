@@ -12,7 +12,7 @@
     <AssemblyName>FancyEngine</AssemblyName>
     <RootNamespace>FancyEngine</RootNamespace>
     <StartupObject>FancyEngine.Program</StartupObject>
-    <Version>0.6.33</Version>
+    <Version>0.6.34</Version>
 
     <!-- Performance: schneller Start, wenig RAM -->
     <TieredPGO>true</TieredPGO>
@@ -31,6 +31,8 @@
     <Resource Include="Assets\StartModes.png" />
     <Resource Include="Assets\wallpaper_engine_sync.jpg" />
     <Content Include="StarterWallpapers\*.png" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Performance-Modus: natives FancyEngine 2 (nur x64; ohne die Datei wird der Modus nicht angeboten) -->
+    <None Include="Performance\FancyEngine2.exe" Condition="'$(RuntimeIdentifier)' != 'win-arm64'" CopyToOutputDirectory="PreserveNewest" />
     <None Include="TaskbarTap.dll" Condition="Exists('TaskbarTap.dll')" CopyToOutputDirectory="PreserveNewest" />
     <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
   </ItemGroup>

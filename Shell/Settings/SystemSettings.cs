@@ -100,6 +100,14 @@ public partial class SettingsWindow
             Row("Startmenü & Windows-Suche", "Windows-Taste, Start-Symbol und Suchfeld-Overlay verwaltest du direkt in ihren eigenen Tabs",
                 Buttons(Btn("Startmenü →", () => ShowPage("startmenu")), Btn("Windows-Suche →", () => ShowPage("search"))), "")));
 
+        if (EngineModes.Available)
+        {
+            p.Children.Add(Section("Modus"));
+            p.Children.Add(Card(
+                Row("Standard oder Performance (Beta)", "Performance zeigt nur den Desktop und braucht deutlich weniger Arbeitsspeicher",
+                    Btn("Modi vergleichen", () => EngineModes.ShowPicker(), accent: true), "\uEC4A")));
+        }
+
         // ---- Automatische Updates (GitHub) ----
         p.Children.Add(Section("Updates (GitHub)"));
         var updStatus = new TextBlock { FontSize = 12, Foreground = Subtle, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) };

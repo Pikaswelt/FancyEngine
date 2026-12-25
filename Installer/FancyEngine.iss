@@ -1,5 +1,5 @@
 ﻿#ifndef AppVersion
-  #define AppVersion "0.6.33"
+  #define AppVersion "0.6.34"
 #endif
 #ifndef PublishDir
   #define PublishDir "..\publish"
@@ -84,6 +84,13 @@ begin
     SetEvent(hEvt);
     CloseHandle(hEvt);
     Sleep(1400);
+  end;
+  // Performance-Modus: erst sauber beenden, damit die Desktopsymbole zurückkommen
+  if FileExists(ExpandConstant('{app}\Performance\FancyEngine2.exe')) then
+  begin
+    Exec(ExpandConstant('{app}\Performance\FancyEngine2.exe'), '--quit', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Sleep(800);
+    Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM FancyEngine2.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   end;
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM FancyEngine.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Sleep(300);

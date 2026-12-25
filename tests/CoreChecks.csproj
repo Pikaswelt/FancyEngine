@@ -18,6 +18,7 @@
     <Compile Include="../Shell/Taskbar/ShellRouting.cs" />
     <Compile Include="../Core/StartModes.cs" />
     <Compile Include="../Core/UpdateChecksum.cs" />
+    <Compile Include="../Core/EngineModeRules.cs" />
     <Compile Include="../Core/Music/MusicRules.cs" />
   </ItemGroup>
 </Project>

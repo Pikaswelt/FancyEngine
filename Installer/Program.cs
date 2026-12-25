@@ -30,7 +30,7 @@ sealed class SetupWindow : Window
 {
     static readonly string VersionText = typeof(SetupWindow).Assembly.GetName().Version is { } v
         ? $"{v.Major}.{v.Minor}.{Math.Max(0, v.Build)}"
-        : "0.6.33";
+        : "0.6.34";
     readonly string _installDir = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "FancyEngine");
 
@@ -272,6 +272,14 @@ sealed class SetupWindow : Window
                     Thread.Sleep(1400);
                 }
                 catch { }
+                var performance = Path.Combine(_installDir, "Performance", "FancyEngine2.exe");
+                if (File.Exists(performance))
+                {
+                    try { using var q = Process.Start(new ProcessStartInfo(performance, "--quit") { UseShellExecute = false }); q?.WaitForExit(2000); } catch { }
+                    foreach (var p in Process.GetProcessesByName("FancyEngine2"))
+                        using (p)
+                            try { if (!p.WaitForExit(3000)) p.Kill(); } catch { }
+                }
                 foreach (var p in Process.GetProcessesByName("FancyEngine"))
                 {
                     using (p)

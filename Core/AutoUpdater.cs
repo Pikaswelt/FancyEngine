@@ -201,6 +201,15 @@ public static class AutoUpdater
         catch (Exception ex) { Config.Log(ex); }
     }
 
+    /// <summary>Einmalige Prüfung im Performance-Modus. True: Es gibt etwas Neues und das Fenster ist offen.</summary>
+    public static async Task<bool> PromptIfNewerAsync()
+    {
+        await CheckAndUpdateAsync(autoInstall: false);
+        if (!UpdateAvailable) return false;
+        new UpdatePromptWindow().Show();
+        return true;
+    }
+
     public static void Stop()
     {
         try { _bgCts?.Cancel(); _bgCts?.Dispose(); _bgCts = null; } catch { }
@@ -381,6 +390,7 @@ public static class AutoUpdater
             await File.WriteAllTextAsync(batPath, script, new UTF8Encoding(false));
 
             NotifyStatus($"✓ Installiere {remoteLabel} und starte neu …");
+            if (EngineModes.PerformanceRunning) await Task.Run(EngineModes.StopPerformance); // sonst ist ihre Datei gesperrt
             Process.Start(new ProcessStartInfo("cmd.exe", $"/c \"\"{batPath}\"\"")
             {
                 CreateNoWindow = true,

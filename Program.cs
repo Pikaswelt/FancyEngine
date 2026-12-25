@@ -30,6 +30,8 @@ public static class Program
             return;
         }
 
+        EngineModes.HandleSwitch(args);
+
         // "--uninstall" muss auch dann laufen, wenn die App gerade läuft (beendet sie selbst).
         if (!args.Contains("--uninstall"))
         {
@@ -57,6 +59,16 @@ public static class Program
                 catch { }
                 return;
             }
+            // Performance-Modus gewählt: Start an FancyEngine 2 weiterreichen
+            if (!EngineModes.Prepare(args, ref _instance)) return;
+        }
+
+        if (EngineModes.Solo != SoloTask.None)
+        {
+            var solo = new App();
+            solo.InitializeComponent();
+            solo.Run();
+            return;
         }
 
         // Maximale Kaltstart-Geschwindigkeit beim Windows-Start (vor allen anderen Autostart-Apps)

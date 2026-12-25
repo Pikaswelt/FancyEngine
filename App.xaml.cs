@@ -80,6 +80,12 @@ public partial class App : Application
             return;
         }
 
+        if (EngineModes.Solo != SoloTask.None)
+        {
+            StartSolo();
+            return;
+        }
+
         // Läuft die App schon, antwortet Program.Main – hier nur auf die Zurufe der zweiten Instanz hören.
         _openSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\FancyEngine.OpenSettings");
         _introSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\FancyEngine.Intro");
@@ -181,6 +187,23 @@ public partial class App : Application
             ShowPendingModes();
             if (launchTaskMgr) Dispatcher.BeginInvoke(() => OpenTaskManager(force: true), DispatcherPriority.Loaded);
         }
+    }
+
+    /// <summary>Nur ein einzelnes Fenster zeigen, während FancyEngine 2 den Desktop stellt.</summary>
+    async void StartSolo()
+    {
+        ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        DispatcherUnhandledException += (_, ex) => { Config.Log(ex.Exception); ex.Handled = true; };
+        Theme.Apply(Config.Current.Accent);
+        if (EngineModes.Solo == SoloTask.UpdateCheck)
+        {
+            await System.Threading.Tasks.Task.Delay(TimeSpan.FromSeconds(15));
+            if (!await AutoUpdater.PromptIfNewerAsync()) { Quit(); return; }
+        }
+        else if (EngineModes.Solo == SoloTask.Picker) EngineModes.ShowPicker();
+        else OpenTaskManager(force: true);
+        if (Windows.Count == 0) { Quit(); return; }
+        ShutdownMode = ShutdownMode.OnLastWindowClose;
     }
 
     void StartWithIntro()
@@ -286,6 +309,7 @@ public partial class App : Application
         TraceMark("Suche vorwärmen");
         AutoUpdater.ScheduleAutoCheck();                    // prüft beim Start und alle 2 Minuten auf GitHub-Updates (einmaliges Popup pro Sitzung)
         MusicEngine.Update();
+        EngineModes.OfferOnce(() => !IsCovered && _modeWindow == null && !_modesPending);
         if (!_booting) Native.TrimMemory();
     }
 
@@ -1012,6 +1036,13 @@ public partial class App : Application
         menu.Items.Add("Jetzt sperren   (Strg+Alt+L)", null, (_, _) => Lock());
         menu.Items.Add("Start-Intro abspielen", null, (_, _) => PlayBoot(null));
         menu.Items.Add(new WF.ToolStripSeparator());
+        if (EngineModes.Available)
+        {
+            menu.Items.Add(new WF.ToolStripMenuItem("Modus: Standard") { Checked = true });
+            menu.Items.Add("Modus: Performance (Beta)", null, (_, _) => EngineModes.Switch(EngineModeRules.Performance));
+            menu.Items.Add("Modi vergleichen …", null, (_, _) => EngineModes.ShowPicker());
+            menu.Items.Add(new WF.ToolStripSeparator());
+        }
         menu.Items.Add("Beenden", null, (_, _) => Quit());
         menu.Opening += (_, e) => e.Cancel = IsLocked;
 
@@ -1062,6 +1093,7 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         Exiting = true;
+        if (EngineModes.Solo != SoloTask.None) { base.OnExit(e); return; } // der Desktop gehört FancyEngine 2
         _idleTimer.Stop();
         _hostWait?.Stop();
         _rebuild?.Stop();

@@ -105,6 +105,19 @@ Ein manuell gewähltes Profil hat Vorrang. **Standard** setzt die Profileffekte 
 - Das Kontrollzentrum bietet verstellbare Kachelgrößen, Reihenfolge und Sichtbarkeit. Die Helligkeitssteuerung benötigt einen kompatiblen Monitor. Bei fehlender Unterstützung öffnet die Beschriftung die Anzeigeeinstellungen. WLAN, Bluetooth und Aufzeichnung öffnen ihre Windows-Einstellungen.
 - Die Task-Manager-Auswahl gilt für die Aufrufe in FancyEngine. Unter **Einstellungen · Task-Manager** kannst du beide Fenster einzeln öffnen. Die systemweite Windows-Integration bleibt eine gesonderte Einstellung.
 
+## Standard oder Performance (Beta, ab 0.6.34)
+
+FancyEngine gibt es in zwei Modi. Die Auswahl erscheint einmal nach dem Update und danach jederzeit per Rechtsklick auf das Symbol neben der Uhr. Beide Modi nutzen dieselben Einstellungen.
+
+| | Standard | Performance |
+|---|---|---|
+| Umfang | alles | Widgets, Dock, Desktop-Icons, Video- und Bild-Hintergrund |
+| Taskleiste, Startmenü, RGB, Sperrbildschirm, Einstellungen | ja | nein |
+| Discord- und Store-Widgets, Web-, Szenen- und YouTube-Hintergründe | ja | nein |
+| Arbeitsspeicher (Beispiel, ein PC mit Video-Hintergrund) | rund 900 MB | rund 200 MB |
+
+Performance ist ein eigenes, natives Programm (`Performance/FancyEngine2.exe`, nur x64). Gestartet wird immer `FancyEngine.exe`; sie reicht den Start weiter und sucht dabei einmal nach Updates. Startet Performance auf einem PC nicht, läuft FancyEngine im Standard-Modus weiter.
+
 ## Performance
 
 - Startmenü und Suche teilen sich einen Index. Exakte Treffer, Präfixe und Wortanfänge haben Vorrang.

@@ -515,6 +515,13 @@ public sealed class ShellSettings
     /// <summary>0.3 .. 2.0 (Standard 1.0)</summary>
     public double WobblyStrength { get; set; } = 1.0;
 
+    // Modus: "standard" (alles) oder "performance" (natives FancyEngine 2, nur der Desktop)
+    public string EngineMode { get; set; } = "standard";
+    /// <summary>Die Auswahl nach dem Update wurde schon gezeigt.</summary>
+    public bool EngineModeOffered { get; set; }
+    /// <summary>Zuletzt gemessener Speicher je Modus in MB, für den Vergleich.</summary>
+    public Dictionary<string, int> EngineMemory { get; set; } = new();
+
     // Start-Animation
     public bool BootAnimation { get; set; } = true;
     /// <summary>"classic" = 1:1 Intro (Video oder Welle) mit Balken-Wipe rein &amp; raus · "stripe" = Streifen-Logo</summary>
@@ -797,6 +804,7 @@ public static class Config
                 if (File.Exists(FilePath))
                     Current = JsonSerializer.Deserialize<ShellSettings>(File.ReadAllText(FilePath), Json) ?? new();
                 else Current = FirstRunDesktop();
+                Current.EngineMemory ??= new();
             }
             catch
             {

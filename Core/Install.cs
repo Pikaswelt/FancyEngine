@@ -79,6 +79,8 @@ public static class Install
                             "Deine Einstellungen bleiben in %APPDATA%\\FancyEngine erhalten.",
                 "FancyEngine deinstallieren", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
 
+        if (EngineModes.PerformanceRunning) EngineModes.StopPerformance();
+
         // Laufende Instanz beenden (setzt Taskleiste/Symbole beim Beenden zurück)
         try
         {

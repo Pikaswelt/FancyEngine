@@ -61,6 +61,19 @@ Check(!ShellActions.IsTaskManager("https://example.net/taskmgr.exe", system), "W
 Check(ShellActions.UseCustomTaskManager(true, false), "Aktiviert");
 Check(!ShellActions.UseCustomTaskManager(false, false), "Deaktiviert");
 Check(ShellActions.UseCustomTaskManager(false, true), "Vorschau");
+// Moduswahl
+var minute = TimeSpan.FromMinutes(1);
+StartAction Start(string? mode, bool running, TimeSpan since, params string[] args) => EngineModeRules.Decide(mode, true, running, since, args);
+Check(Start(null, false, default) == StartAction.Standard && Start("standard", false, default) == StartAction.Standard, "Standard bleibt Standard");
+Check(Start("performance", false, default) == StartAction.Performance, "Performance startet FancyEngine 2");
+Check(EngineModeRules.Decide("performance", false, false, default, []) == StartAction.Standard, "Ohne FancyEngine 2 immer Standard");
+Check(Start("performance", true, TimeSpan.FromSeconds(3)) == StartAction.Nothing, "Doppelter Autostart bleibt still");
+Check(Start("performance", true, minute) == StartAction.Picker, "Erneutes Öffnen zeigt die Auswahl");
+Check(Start("performance", true, minute, "--taskmgr") == StartAction.TaskManager, "Task-Manager ohne zweiten Desktop");
+Check(Start("performance", true, minute, "--modes") == StartAction.Picker, "Vergleich aus dem Performance-Modus");
+Check(EngineModeRules.Memory("standard", "performance", 200, new Dictionary<string, int> { ["standard"] = 850 }) == (850, "zuletzt gemessen"), "Gemerkter Speicher");
+Check(EngineModeRules.Memory("performance", "performance", 203, null) == (203, "gerade gemessen"), "Gemessener Speicher");
+Check(EngineModeRules.Memory("performance", "standard", 900, null) == (200, "typischer Wert"), "Richtwert");
 // Statistik
 var ledger = new UsageLedger();
 var now = new DateTime(2026,12,14,0,0,10);
