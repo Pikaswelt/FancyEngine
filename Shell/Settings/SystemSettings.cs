@@ -134,7 +134,7 @@ public partial class SettingsWindow
 
         p.Children.Add(Card(
             Row("Automatische Updates (GitHub)",
-                "Prüft nach dem Start und alle 2 Minuten automatisch auf neue Releases von Pikaswelt/FancyEngine und fragt einmalig pro Sitzung per Popup nach",
+                "Prüft nach dem Start und alle 2 Minuten automatisch auf neue Releases von Pikaswelt/FancyEngine und fragt bei jeder neuen Version einmal nach",
                 Toggle(s.AutoUpdateEnabled, v => s.AutoUpdateEnabled = v), "\uE896", updStatus),
             Row("Manuell prüfen", "Sucht sofort nach einer neuen Version auf GitHub und installiert sie bei Bedarf", Buttons(openGhBtn, updBtn), "\uE72C")));
 

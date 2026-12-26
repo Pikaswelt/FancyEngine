@@ -70,6 +70,7 @@ Check(EngineModeRules.Decide("performance", false, false, default, []) == StartA
 Check(Start("performance", true, TimeSpan.FromSeconds(3)) == StartAction.Nothing, "Doppelter Autostart bleibt still");
 Check(Start("performance", true, minute) == StartAction.Picker, "Erneutes Öffnen zeigt die Auswahl");
 Check(Start("performance", true, minute, "--taskmgr") == StartAction.TaskManager, "Task-Manager ohne zweiten Desktop");
+Check(Start("performance", true, minute, "--update") == StartAction.Update && Start("standard", false, default, "--update") == StartAction.Standard, "Update-Fenster nur aus dem Performance-Modus");
 Check(Start("performance", true, minute, "--modes") == StartAction.Picker, "Vergleich aus dem Performance-Modus");
 Check(EngineModeRules.Memory("standard", "performance", 200, new Dictionary<string, int> { ["standard"] = 850 }) == (850, "zuletzt gemessen"), "Gemerkter Speicher");
 Check(EngineModeRules.Memory("performance", "performance", 203, null) == (203, "gerade gemessen"), "Gemessener Speicher");

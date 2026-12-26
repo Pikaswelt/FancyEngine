@@ -111,12 +111,13 @@ FancyEngine gibt es in zwei Modi. Die Auswahl erscheint einmal nach dem Update u
 
 | | Standard | Performance |
 |---|---|---|
-| Umfang | alles | Widgets, Dock, Desktop-Icons, Video- und Bild-Hintergrund |
-| Taskleiste, Startmenü, RGB, Sperrbildschirm, Einstellungen | ja | nein |
+| Umfang | alles | Widgets, Dock, Desktop-Icons, Video- und Bild-Hintergrund, Startmodi mit Editor, Start-Intro |
+| Einstellungen | vollständig | eigenes, kompaktes Fenster für alles, was dieser Modus kann |
+| Taskleiste, Startmenü, RGB, Sperrbildschirm, Fenstereffekte, Benachrichtigungen | ja | nein |
 | Discord- und Store-Widgets, Web-, Szenen- und YouTube-Hintergründe | ja | nein |
 | Arbeitsspeicher (Beispiel, ein PC mit Video-Hintergrund) | rund 900 MB | rund 200 MB |
 
-Performance ist ein eigenes, natives Programm (`Performance/FancyEngine2.exe`, nur x64). Gestartet wird immer `FancyEngine.exe`; sie reicht den Start weiter und sucht dabei einmal nach Updates. Startet Performance auf einem PC nicht, läuft FancyEngine im Standard-Modus weiter.
+Performance ist ein eigenes, natives Programm (`Performance/FancyEngine2.exe`, nur x64). Von Hand gestartet wird immer `FancyEngine.exe`; sie reicht den Start weiter. Beim Anmelden startet Windows den Performance-Modus ab dem zweiten Mal direkt. Nach Updates sucht er selbst: 20 Sekunden nach dem Start und danach alle 2 Minuten. Startet Performance auf einem PC nicht, läuft FancyEngine im Standard-Modus weiter.
 
 ## Performance
 

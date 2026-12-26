@@ -802,12 +802,21 @@ public static class Config
             try
             {
                 if (File.Exists(FilePath))
-                    Current = JsonSerializer.Deserialize<ShellSettings>(File.ReadAllText(FilePath), Json) ?? new();
+                    Current = JsonSerializer.Deserialize<ShellSettings>(ReadPatiently(FilePath), Json) ?? new();
                 else Current = FirstRunDesktop();
                 Current.EngineMemory ??= new();
+                _unreadable = false;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Datei ist da, aber gesperrt: mit Standardwerten laufen, die echten Einstellungen aber nie überschreiben
+                _unreadable = true;
+                Log(ex);
+                Current = new();
             }
             catch
             {
+                _unreadable = false;
                 // Kaputte Datei sichern statt still zu überschreiben
                 try { File.Copy(FilePath, FilePath + ".broken", true); } catch { }
                 Current = new();
@@ -924,10 +933,23 @@ public static class Config
         }
     }
 
+    static bool _unreadable;
+
+    /// <summary>Speichert gerade jemand anderes (FancyEngine 2, Virenscanner), kurz warten statt aufzugeben.</summary>
+    static string ReadPatiently(string path)
+    {
+        for (int tries = 0; ; tries++)
+        {
+            try { return File.ReadAllText(path); }
+            catch (Exception ex) when (tries < 40 && (ex is IOException or UnauthorizedAccessException)) { System.Threading.Thread.Sleep(25); }
+        }
+    }
+
     public static void Save()
     {
         lock (SaveLock)
         {
+            if (_unreadable) return;
             Directory.CreateDirectory(Dir);
             var tmp = FilePath + ".tmp";
             File.WriteAllText(tmp, JsonSerializer.Serialize(Current, Json));
@@ -1044,14 +1066,34 @@ public static class Autostart
                     if (CreateTask(exe)) k?.DeleteValue(Name, false);
                 }
             }
+            // Zurück im Standard-Modus: der Autostart gehört wieder dieser Datei
+            if (TaskText().Contains(BootArgument, StringComparison.Ordinal) && Environment.ProcessPath is { } self) CreateTask(self);
         }
         catch (Exception ex) { Config.Log(ex); }
+    }
+
+    const string BootArgument = "--boot";
+
+    /// <summary>
+    /// Performance-Modus: Die Aufgabe startet FancyEngine 2 ohne Umweg über dieses Programm.
+    /// Wechselt der Modus, gibt FancyEngine 2 den Start mit "--boot" selbst wieder ab.
+    /// </summary>
+    public static void PointTo(string performanceExe)
+    {
+        var task = TaskText();
+        if (task.Length > 0 && !task.Contains(BootArgument, StringComparison.Ordinal)) CreateTask(performanceExe, BootArgument);
+    }
+
+    static string TaskText()
+    {
+        RunSchtasks($"/query /tn \"{TaskName}\" /xml", out var text);
+        return text;
     }
 
     static bool TaskExists() => RunSchtasks($"/query /tn \"{TaskName}\"") == 0;
     static bool OldTaskExists() => RunSchtasks($"/query /tn \"{OldTaskName}\"") == 0;
 
-    static bool CreateTask(string exe)
+    static bool CreateTask(string exe, string arguments = "")
     {
         try
         {
@@ -1070,7 +1112,7 @@ public static class Autostart
                     <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
                     <Priority>2</Priority>
                   </Settings>
-                  <Actions Context="A"><Exec><Command>{esc(exe)}</Command><WorkingDirectory>{esc(System.IO.Path.GetDirectoryName(exe) ?? "")}</WorkingDirectory></Exec></Actions>
+                  <Actions Context="A"><Exec><Command>{esc(exe)}</Command><Arguments>{esc(arguments)}</Arguments><WorkingDirectory>{esc(System.IO.Path.GetDirectoryName(exe) ?? "")}</WorkingDirectory></Exec></Actions>
                 </Task>
                 """;
             var file = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"fancyengine-task-{Environment.ProcessId}.xml");
@@ -1081,14 +1123,17 @@ public static class Autostart
         catch (Exception ex) { Config.Log(ex); return false; }
     }
 
-    static int RunSchtasks(string args)
+    static int RunSchtasks(string args) => RunSchtasks(args, out _);
+
+    static int RunSchtasks(string args, out string text)
     {
+        text = "";
         try
         {
             using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("schtasks.exe", args)
             { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true });
             if (p == null) return -1;
-            p.StandardOutput.ReadToEnd();
+            text = p.StandardOutput.ReadToEnd();
             p.StandardError.ReadToEnd();
             return p.WaitForExit(10000) ? p.ExitCode : -1;
         }

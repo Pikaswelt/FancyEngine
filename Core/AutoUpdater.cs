@@ -24,7 +24,7 @@ namespace FancyEngine;
 
 /// <summary>
 /// Prüft 20 Sekunden nach dem Start und danach alle 2 Minuten automatisch auf neue GitHub-Releases
-/// (Pikaswelt/FancyEngine) und fragt einmalig pro Sitzung per Popup, ob aktualisiert werden soll.
+/// (Pikaswelt/FancyEngine) und fragt je neuer Version einmal per Popup, ob aktualisiert werden soll.
 /// 3-stufige Erkennung: GitHub-Redirect (/releases/latest) + Releases-Atom-Feed (ohne API-Rate-Limit) + REST-API-Fallback.
 /// </summary>
 public static class AutoUpdater
@@ -45,7 +45,8 @@ public static class AutoUpdater
 
     static int _busy;
     static bool _scheduled;
-    static bool _promptedThisSession;
+    /// <summary>Zu dieser Version kam schon ein Hinweis. Die Suche läuft weiter und meldet erst wieder etwas Neueres.</summary>
+    static string? _promptedTag;
     static UpdatePromptWindow? _promptWindow;
     static CancellationTokenSource? _bgCts;
 
@@ -127,7 +128,7 @@ public static class AutoUpdater
         catch { }
     }
 
-    /// <summary>Plant automatische Update-Prüfungen: 20 s nach Start und danach alle 2 Minuten (Popup einmalig pro Sitzung).</summary>
+    /// <summary>Plant automatische Update-Prüfungen: 20 s nach Start und danach alle 2 Minuten, solange FancyEngine läuft (ein Hinweis je Version).</summary>
     public static void ScheduleAutoCheck()
     {
         if (_scheduled || Preview.Active) return;
@@ -142,8 +143,6 @@ public static class AutoUpdater
                 await Task.Delay(TimeSpan.FromSeconds(20), ct);
                 while (!App.Exiting && !ct.IsCancellationRequested)
                 {
-                    if (_promptedThisSession) break;
-
                     if (Config.Current.AutoUpdateEnabled)
                     {
                         for (int i = 0; i < 60 && !App.Exiting && !ct.IsCancellationRequested; i++)
@@ -160,14 +159,11 @@ public static class AutoUpdater
                             await Task.Delay(TimeSpan.FromSeconds(2), ct);
                         }
 
-                        if (!App.Exiting && !ct.IsCancellationRequested && Config.Current.AutoUpdateEnabled && !_promptedThisSession)
+                        if (!App.Exiting && !ct.IsCancellationRequested && Config.Current.AutoUpdateEnabled)
                         {
                             await CheckAndUpdateAsync(autoInstall: false);
-                            if (!App.Exiting && !ct.IsCancellationRequested && UpdateAvailable && !_promptedThisSession)
-                            {
+                            if (!App.Exiting && !ct.IsCancellationRequested && UpdateAvailable && LatestFoundTag != _promptedTag)
                                 ShowUpdatePrompt();
-                                break;
-                            }
                         }
                     }
 
@@ -187,9 +183,8 @@ public static class AutoUpdater
             if (app == null || App.Exiting) return;
             app.Dispatcher.BeginInvoke(() =>
             {
-                if (App.Exiting || _promptedThisSession || !UpdateAvailable) return;
-                _promptedThisSession = true;
-                if (_promptWindow != null) return;
+                if (App.Exiting || _promptWindow != null || !UpdateAvailable || LatestFoundTag == _promptedTag) return;
+                _promptedTag = LatestFoundTag;
 
                 var win = new UpdatePromptWindow();
                 _promptWindow = win;

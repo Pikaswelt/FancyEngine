@@ -3,14 +3,14 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="FancyEngine" Width="1020" Height="700" MinWidth="820" MinHeight="520"
         WindowStartupLocation="Manual" WindowStyle="None" ResizeMode="CanResize"
-        Background="#0C0C12" UseLayoutRounding="True">
+        Background="#1C1C1E" UseLayoutRounding="True">
   <WindowChrome.WindowChrome>
     <WindowChrome CaptionHeight="48" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False"/>
   </WindowChrome.WindowChrome>
 
   <Grid>
     <Grid.ColumnDefinitions>
-      <ColumnDefinition Width="252"/>
+      <ColumnDefinition Width="232"/>
       <ColumnDefinition Width="*"/>
     </Grid.ColumnDefinitions>
 
@@ -20,26 +20,16 @@
     <Border x:Name="AppBackdropScrim" Grid.ColumnSpan="2" IsHitTestVisible="False" Visibility="Collapsed">
       <Border.Background>
         <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-          <GradientStop Color="#CC0A0A10" Offset="0"/>
-          <GradientStop Color="#990C0C14" Offset="0.5"/>
-          <GradientStop Color="#D909090E" Offset="1"/>
+          <GradientStop Color="#E61C1C1E" Offset="0"/>
+          <GradientStop Color="#CC1C1C1E" Offset="0.5"/>
+          <GradientStop Color="#E61C1C1E" Offset="1"/>
         </LinearGradientBrush>
       </Border.Background>
     </Border>
 
-    <!-- Subtiler Ambient-Glow im Hintergrund -->
-    <Border Grid.ColumnSpan="2" IsHitTestVisible="False" Opacity="0.14">
-      <Border.Background>
-        <RadialGradientBrush Center="0.82,0.08" GradientOrigin="0.82,0.08" RadiusX="0.65" RadiusY="0.65">
-          <GradientStop Color="{DynamicResource AccentColor}" Offset="0"/>
-          <GradientStop Color="Transparent" Offset="1"/>
-        </RadialGradientBrush>
-      </Border.Background>
-    </Border>
-
     <!-- Seitenleiste -->
-    <Border Background="#CC111118" BorderBrush="#1AFFFFFF" BorderThickness="0,0,1,0">
-      <Grid Margin="16,20,16,16">
+    <Border Background="#F2252528" BorderBrush="#14FFFFFF" BorderThickness="0,0,1,0">
+      <Grid Margin="10,14,10,14">
         <Grid.RowDefinitions>
           <RowDefinition Height="Auto"/>
           <RowDefinition Height="Auto"/>
@@ -47,20 +37,15 @@
           <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <StackPanel Orientation="Horizontal" Margin="6,0,0,14">
-          <Border Width="40" Height="40" CornerRadius="10" Background="#16FFFFFF" BorderBrush="#30FFFFFF" BorderThickness="1" ClipToBounds="True">
-            <Image Source="pack://application:,,,/app.ico" Width="32" Height="32" RenderOptions.BitmapScalingMode="HighQuality"
-                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
-          </Border>
-          <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
-            <TextBlock Text="FancyEngine" Foreground="White" FontSize="17" FontWeight="SemiBold"/>
-            <TextBlock Text="Desktop Experience" Foreground="{StaticResource SubtleTextBrush}" FontSize="11.5"/>
-          </StackPanel>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" Background="Transparent" Margin="6,0,0,16" WindowChrome.IsHitTestVisibleInChrome="True">
+          <Button Style="{StaticResource LightButton}" Background="#FF5F57" Content="&#xE8BB;" ToolTip="Schließen" AutomationProperties.Name="Schließen" Click="Close_Click"/>
+          <Button Style="{StaticResource LightButton}" Background="#FEBC2E" Content="&#xE921;" ToolTip="Minimieren" AutomationProperties.Name="Minimieren" Click="Min_Click"/>
+          <Button Style="{StaticResource LightButton}" Background="#28C840" Content="&#xE710;" ToolTip="Maximieren" AutomationProperties.Name="Maximieren" Click="Max_Click"/>
         </StackPanel>
 
         <!-- Schnellsuche in der Seitenleiste (findet jede Einstellung sofort) -->
-        <Grid Grid.Row="1" Margin="2,0,2,12" WindowChrome.IsHitTestVisibleInChrome="True">
-          <Border CornerRadius="10" Background="#18FFFFFF" BorderBrush="#24FFFFFF" BorderThickness="1"/>
+        <Grid Grid.Row="1" Margin="0,0,0,12" WindowChrome.IsHitTestVisibleInChrome="True">
+          <Border CornerRadius="8" Background="#14FFFFFF"/>
           <TextBox x:Name="NavSearchBox" Padding="32,7,26,7" FontSize="12.5" Foreground="White" CaretBrush="White"
                    Background="Transparent" BorderThickness="0" VerticalContentAlignment="Center"
                    TextChanged="NavSearchBox_TextChanged" PreviewKeyDown="NavSearchBox_PreviewKeyDown">
@@ -92,8 +77,7 @@
               <TextBlock x:Name="EditButtonText" Text="Widgets anordnen"/>
             </StackPanel>
           </Button>
-          <TextBlock x:Name="VersionFooterText" Text="v0.6.24 · Änderungen werden sofort gespeichert" Foreground="#66FFFFFF" FontSize="11"
-                     HorizontalAlignment="Center" Margin="0,12,0,0"/>
+          <TextBlock x:Name="VersionFooterText" Foreground="#A1A1A8" FontSize="11.5" Margin="8,12,0,0"/>
         </StackPanel>
       </Grid>
     </Border>
@@ -101,17 +85,12 @@
     <!-- Inhalt -->
     <Grid Grid.Column="1">
       <Grid.RowDefinitions>
-        <RowDefinition Height="48"/>
+        <RowDefinition Height="20"/>
         <RowDefinition Height="*"/>
       </Grid.RowDefinitions>
 
-      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" WindowChrome.IsHitTestVisibleInChrome="True">
-        <Button Style="{StaticResource IconButton}" Content="&#xE921;" FontSize="10" Width="46" Height="34" Click="Min_Click"/>
-        <Button Style="{StaticResource IconButton}" Content="&#xE8BB;" FontSize="10" Width="46" Height="34" Margin="0,0,6,0" Click="Close_Click"/>
-      </StackPanel>
-
       <ScrollViewer x:Name="Scroller" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-        <ContentControl x:Name="PageHost" Margin="40,0,40,32" MaxWidth="780" HorizontalAlignment="Stretch" Focusable="False"/>
+        <ContentControl x:Name="PageHost" Margin="28,0,28,28" MaxWidth="780" HorizontalAlignment="Stretch" Focusable="False"/>
       </ScrollViewer>
     </Grid>
 

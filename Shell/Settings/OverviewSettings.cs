@@ -124,8 +124,8 @@ public partial class SettingsWindow
             {
                 Margin = new Thickness(6), Padding = new Thickness(18, 16, 18, 16), CornerRadius = new CornerRadius(14),
                 Cursor = Cursors.Hand,
-                Background = (Brush)FindResource("CardGlassBrush"),
-                BorderBrush = (Brush)FindResource("CardEdgeBrush"),
+                Background = CardFill,
+                BorderBrush = CardEdge,
                 BorderThickness = new Thickness(1),
                 Child = stack
             };
@@ -439,7 +439,7 @@ public partial class SettingsWindow
                 Padding = new Thickness(16, 14, 16, 12),
                 CornerRadius = new CornerRadius(14),
                 Cursor = Cursors.Hand,
-                Background = (Brush)FindResource("CardGlassBrush"),
+                Background = CardFill,
                 BorderThickness = new Thickness(1),
                 ToolTip = $"Schalter: Ein/Aus · Doppelklick: {targetLabel}-Einstellungen öffnen",
                 Child = new StackPanel { Children = { topRow, bottomRow } }
@@ -487,7 +487,7 @@ public partial class SettingsWindow
                 }
                 else
                 {
-                    card.BorderBrush = (Brush)FindResource("CardEdgeBrush");
+                    card.BorderBrush = CardEdge;
                     jumpHint.Foreground = new SolidColorBrush(Color.FromArgb(0x66, 255, 255, 255));
                 }
             }

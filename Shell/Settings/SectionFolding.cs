@@ -82,7 +82,7 @@ public partial class SettingsWindow
         dock.Children.Add(new StackPanel
         {
             VerticalAlignment = VerticalAlignment.Center,
-            Children = { new TextBlock { Text = title, FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, TextTrimming = TextTrimming.CharacterEllipsis }, hint }
+            Children = { new TextBlock { Text = title, FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, TextTrimming = TextTrimming.CharacterEllipsis }, hint }
         });
         var header = new Button { Content = dock, Template = FoldTemplate, Cursor = Cursors.Hand, Margin = new Thickness(0, 0, 0, 8), Background = CardFill, BorderBrush = CardEdge };
         AutomationProperties.SetName(header, title);
@@ -113,15 +113,15 @@ public partial class SettingsWindow
     static ControlTemplate MakeFoldTemplate()
     {
         var box = new FrameworkElementFactory(typeof(Border), "Box");
-        box.SetValue(Border.CornerRadiusProperty, new CornerRadius(15));
-        box.SetValue(Border.PaddingProperty, new Thickness(20, 14, 18, 14));
+        box.SetValue(Border.CornerRadiusProperty, new CornerRadius(12));
+        box.SetValue(Border.PaddingProperty, new Thickness(16, 11, 14, 11));
         box.SetValue(Border.BorderThicknessProperty, new Thickness(1));
         box.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
         box.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Control.BorderBrushProperty));
         box.AppendChild(new FrameworkElementFactory(typeof(ContentPresenter)));
         var template = new ControlTemplate(typeof(Button)) { VisualTree = box };
         var over = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
-        over.Setters.Add(new Setter(Border.BackgroundProperty, Theme.Frozen(new SolidColorBrush(Color.FromRgb(0x20, 0x20, 0x2B))), "Box"));
+        over.Setters.Add(new Setter(Border.BackgroundProperty, Theme.Frozen(new SolidColorBrush(Color.FromRgb(0x33, 0x33, 0x37))), "Box"));
         template.Triggers.Add(over);
         template.Seal();
         return template;
