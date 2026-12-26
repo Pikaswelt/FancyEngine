@@ -4,7 +4,7 @@ using System.Linq;
 
 namespace FancyEngine;
 
-public enum StartAction { Standard, Performance, Picker, TaskManager, Nothing }
+public enum StartAction { Standard, Performance, Picker, TaskManager, Update, Nothing }
 public enum SoloTask { None, Picker, TaskManager, UpdateCheck }
 
 /// <summary>Regeln für den Moduswechsel, ohne Windows – damit sie sich prüfen lassen.</summary>
@@ -22,6 +22,7 @@ public static class EngineModeRules
         if (args.Contains("--modes")) return running ? StartAction.Picker : StartAction.Standard;
         if (!string.Equals(mode, Performance, StringComparison.OrdinalIgnoreCase)) return StartAction.Standard;
         if (args.Contains("--taskmgr")) return StartAction.TaskManager;
+        if (args.Contains("--update")) return StartAction.Update; // FancyEngine 2 hat ein neues Release gefunden
         if (!running) return StartAction.Performance;
         // Doppelter Autostart-Eintrag: beim Anmelden soll keine Auswahl aufgehen
         return runningFor < TimeSpan.FromSeconds(30) ? StartAction.Nothing : StartAction.Picker;

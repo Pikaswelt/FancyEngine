@@ -197,7 +197,6 @@ public partial class App : Application
         Theme.Apply(Config.Current.Accent);
         if (EngineModes.Solo == SoloTask.UpdateCheck)
         {
-            await System.Threading.Tasks.Task.Delay(TimeSpan.FromSeconds(15));
             if (!await AutoUpdater.PromptIfNewerAsync()) { Quit(); return; }
         }
         else if (EngineModes.Solo == SoloTask.Picker) EngineModes.ShowPicker();
@@ -307,7 +306,7 @@ public partial class App : Application
         TraceMark("Startmenü vorwärmen");
         PrewarmSearch();                                    // Custom Windows-Suche im Hintergrund vorwärmen (0 ms Öffnen)
         TraceMark("Suche vorwärmen");
-        AutoUpdater.ScheduleAutoCheck();                    // prüft beim Start und alle 2 Minuten auf GitHub-Updates (einmaliges Popup pro Sitzung)
+        AutoUpdater.ScheduleAutoCheck();                    // prüft beim Start und alle 2 Minuten auf GitHub-Updates (ein Hinweis je Version)
         MusicEngine.Update();
         EngineModes.OfferOnce(() => !IsCovered && _modeWindow == null && !_modesPending);
         if (!_booting) Native.TrimMemory();

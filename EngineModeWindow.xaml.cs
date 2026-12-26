@@ -69,7 +69,7 @@ public partial class EngineModeWindow : Window
             });
         }
         Note.Text = performance
-            ? "Nur im Standard-Modus: Einstellungen, PIN-Sperre, Discord- und Store-Widgets sowie Web-, Szenen- und YouTube-Hintergründe. Die Taskleiste ist hier die von Windows."
+            ? "Nur im Standard-Modus: Startmenü, RGB, PIN-Sperre, Fenstereffekte, Discord- und Store-Widgets sowie Web-, Szenen- und YouTube-Hintergründe. Die Taskleiste ist hier die von Windows."
             : "Alle Funktionen stehen zur Verfügung.";
         GoText.Text = _selected == EngineModes.Current
             ? (performance ? "Bei Performance bleiben" : "Bei Standard bleiben")

@@ -67,12 +67,13 @@ public static class EngineModes
         switch (action)
         {
             case StartAction.Nothing: return false;
+            case StartAction.Update: return BeginSolo(SoloTask.UpdateCheck);
             case StartAction.Picker: return BeginSolo(SoloTask.Picker);
             case StartAction.TaskManager:
                 if (!PerformanceRunning) StartPerformance();
                 return BeginSolo(SoloTask.TaskManager);
         }
-        if (StartPerformance()) return Config.Current.AutoUpdateEnabled && BeginSolo(SoloTask.UpdateCheck);
+        if (StartPerformance()) return false; // nach Updates sucht FancyEngine 2 selbst
 
         StartFailed = true;
         Config.Current.EngineMode = EngineModeRules.Standard;
@@ -93,13 +94,15 @@ public static class EngineModes
         try
         {
             // Der Autostart kommt oft vor dem Explorer; ohne ihn gibt es keinen Desktop zum Einhängen.
-            for (int i = 0; i < 360 && (Native.FindWindow("Progman", null) == IntPtr.Zero || Native.FindWindow("Shell_TrayWnd", null) == IntPtr.Zero); i++)
-                Thread.Sleep(250);
+            for (int i = 0; i < 4500 && (Native.FindWindow("Progman", null) == IntPtr.Zero || Native.FindWindow("Shell_TrayWnd", null) == IntPtr.Zero); i++)
+                Thread.Sleep(20);
             using var p = Process.Start(new ProcessStartInfo(PerformanceExe)
             { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(PerformanceExe)! });
             if (p == null) return false;
             try { p.PriorityClass = ProcessPriorityClass.Normal; } catch { }
-            return !p.WaitForExit(6000) || p.ExitCode == 0;
+            if (p.WaitForExit(6000) && p.ExitCode != 0) return false;
+            Autostart.PointTo(PerformanceExe); // ab der nächsten Anmeldung ohne diesen Zwischenschritt
+            return true;
         }
         catch (Exception ex) { Config.Log(ex); return false; }
     }

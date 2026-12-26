@@ -34,6 +34,7 @@ public static class Theme
         var r = Application.Current.Resources;
         r["AccentColor"] = c;
         r["AccentBrush"] = Frozen(new SolidColorBrush(c));
+        r["OnAccentBrush"] = Contrast(c) < 2.4 ? Frozen(new SolidColorBrush(Color.FromRgb(0x1D, 0x1D, 0x1F))) : Brushes.White;
         r["AccentSoftBrush"] = Frozen(new SolidColorBrush(Color.FromArgb(0x55, c.R, c.G, c.B)));
 
         // Leuchtender Verlauf für Fortschritts- & Systembalken
@@ -65,6 +66,13 @@ public static class Theme
                 new(Color.FromArgb(0x32, 0xFF, 0xFF, 0xFF), 0.35),
                 new(Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF), 1),
             }, new Point(0, 0), new Point(1, 1)));
+    }
+
+    /// <summary>Kontrast von weißer Schrift auf dieser Farbe (WCAG).</summary>
+    static double Contrast(Color c)
+    {
+        static double Part(byte v) { double x = v / 255.0; return x <= 0.04045 ? x / 12.92 : Math.Pow((x + 0.055) / 1.055, 2.4); }
+        return 1.05 / (0.2126 * Part(c.R) + 0.7152 * Part(c.G) + 0.0722 * Part(c.B) + 0.05);
     }
 
     public static T Frozen<T>(T f) where T : Freezable { f.Freeze(); return f; }

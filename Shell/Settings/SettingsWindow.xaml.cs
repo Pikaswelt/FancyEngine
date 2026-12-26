@@ -18,7 +18,7 @@ public partial class SettingsWindow : Window
 {
     static readonly (string Key, string Glyph, string Title, string? Group, string Keywords)[] Pages =
     [
-        ("home",      "\uE80F", "Home",               "ÜBERSICHT",          "übersicht dashboard start schnellstart status"),
+        ("home",      "\uE80F", "Home",               "Übersicht",          "übersicht dashboard start schnellstart status"),
         ("os",        "\uE770", "OS",                 null,                 "os zentrale betriebssystem shell desktop modus"),
         ("windows-live", "\uE7C4", "Offene Fenster",  null, "wechseln anordnen links rechts teilen monitor"),
         ("usage",     "\uE9D9", "Nutzungszeit",       null, "stats spiele games spielzeit apps laufzeit statistik bildschirmzeit"),
@@ -26,24 +26,24 @@ public partial class SettingsWindow : Window
         ("store",     "\uE719", "Store",              null,                 "store shop download erweiterungen widgets layouts community github spotify discord countdown pomodoro notizen"),
         ("presets",   "",      "Vorlagen",           null,                 "presets homescreens layouts themes designs"),
 
-        ("desktop",   "",      "Desktop & Widgets",  "DESKTOP & MENÜS",    "widgets uhr kalender wetter spotify musik discord countdown visualizer banner anordnen schriftfarbe hintergrundfarbe farbe textfarbe"),
+        ("desktop",   "",      "Desktop & Widgets",  "Desktop & Menüs",    "widgets uhr kalender wetter spotify musik discord countdown visualizer banner anordnen schriftfarbe hintergrundfarbe farbe textfarbe"),
         ("apps",      "",      "Desktop-Apps",       null,                 "symbole icons verknüpfungen website shortcuts"),
         ("dock",      "",      "Dock",               null,                 "leiste angeheftet programme schnellstart"),
         ("startmenu", "\uE71D", "Startmenü",          null,                 "windows taste start button symbol launcher angeheftet menü"),
         ("search",    "\uE721", "Windows-Suche",      null,                 "suchfeld suchleiste aktuelle suchen bing google hintergrundbild win+s"),
         ("taskbar",   "",      "Taskleiste",         null,                 "transparent translucenttb blur acryl klar ausblenden"),
 
-        ("wallpaper", "",      "Hintergründe",       "HINTERGRUND & OPTIK","wallpaper video youtube web szene zufall zeitplan bibliothek monitor musik spotify lied"),
+        ("wallpaper", "",      "Hintergründe",       "Hintergrund & Optik","wallpaper video youtube web szene zufall zeitplan bibliothek monitor musik spotify lied"),
         ("weimport",  "\uE896", "Wallpaper Engine",   null,                 "steam workshop import sync konvertieren pkg"),
         ("look",      "",      "Design & Farben",    null,                 "akzentfarbe schrift font app hintergrund name theme"),
         ("windows",   "\uE737", "Fenster & Effekte",  null,                 "wobbly wackeln jelly smooth titelleiste tab animation swipe einblenden alt ziehen verschieben skalieren linux"),
         ("cursor",    "\uE962", "Mauszeiger",         null,                 "cursor zeiger pfeil hand cur ani"),
 
-        ("volume",    "",      "Lautstärke & Audio", "AUDIO & HARDWARE",   "sound booster equalizer apo bass mikrofon lautsprecher 600% sound ultimate"),
+        ("volume",    "",      "Lautstärke & Audio", "Audio & Hardware",   "sound booster equalizer apo bass mikrofon lautsprecher 600% sound ultimate"),
         ("rgb",       "\uE790", "PC-Beleuchtung",     null,                 "rgb led mystic light msi gaming mode verlauf farben"),
         ("keyboard",  "\uE765", "Tastatur-RGB",       null,                 "tastatur keyboard rgb beleuchtung farben per key"),
 
-        ("taskmgr",   "\uE9D9", "Task-Manager",       "SYSTEM & SICHERHEIT","prozesse cpu ram leistung taskmanager"),
+        ("taskmgr",   "\uE9D9", "Task-Manager",       "System & Sicherheit","prozesse cpu ram leistung taskmanager"),
         ("notify",    "",      "Benachrichtigungen", null,                 "mitteilungen toast banner nicht stören dnd"),
         ("lock",      "",      "Sperrbildschirm",    null,                 "pin sperren win+l lockscreen video passwort musik spotify wartebildschirm"),
         ("startmodes", "\uE8A9", "Startmodi", null, "startmodus start modi start-modus start-modi startmodi editor vorschau startbildschirm startprofile auswahl autostart apps skripte gaming fokus intro musik spotify"),
@@ -69,7 +69,7 @@ public partial class SettingsWindow : Window
     public SettingsWindow()
     {
         InitializeComponent();
-        VersionFooterText.Text = $"v{AutoUpdater.CurrentVersionText} · Änderungen werden sofort gespeichert";
+        VersionFooterText.Text = $"FancyEngine {AutoUpdater.CurrentVersionText}";
         SourceInitialized += (_, _) => { Native.UseDarkTitleBar(this); Native.RoundCorners(this); };
 
         _apply.Tick += (_, _) => { _apply.Stop(); App.Current.ApplySettings(); };
@@ -104,11 +104,16 @@ public partial class SettingsWindow : Window
         var q = (query ?? "").Trim();
         bool filtering = q.Length > 0;
         string? pendingGroup = null;
+        var tile = GroupTiles["Übersicht"];
         int matchCount = 0;
 
         foreach (var (key, glyph, title, group, keywords) in Pages)
         {
-            if (!string.IsNullOrEmpty(group)) pendingGroup = group;
+            if (!string.IsNullOrEmpty(group))
+            {
+                pendingGroup = group;
+                tile = GroupTiles[group];
+            }
 
             if (filtering &&
                 !title.Contains(q, StringComparison.CurrentCultureIgnoreCase) &&
@@ -121,10 +126,10 @@ public partial class SettingsWindow : Window
                 Nav.Children.Add(new TextBlock
                 {
                     Text = pendingGroup,
-                    FontSize = 10,
+                    FontSize = 11.5,
                     FontWeight = FontWeights.SemiBold,
-                    Foreground = new SolidColorBrush(Color.FromArgb(0x66, 255, 255, 255)),
-                    Margin = new Thickness(12, Nav.Children.Count == 0 ? 0 : 14, 0, 5)
+                    Foreground = Subtle,
+                    Margin = new Thickness(8, Nav.Children.Count == 0 ? 0 : 14, 0, 5)
                 });
                 pendingGroup = null;
             }
@@ -133,6 +138,7 @@ public partial class SettingsWindow : Window
             {
                 Content = title,
                 Tag = glyph,
+                Background = tile,
                 GroupName = "nav",
                 Style = (Style)FindResource("NavItem"),
                 IsChecked = key == _page
@@ -255,6 +261,16 @@ public partial class SettingsWindow : Window
     void Edit_Click(object sender, RoutedEventArgs e) => App.Current.SetEditMode(!App.Current.EditMode);
     void Min_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
     void Close_Click(object sender, RoutedEventArgs e) => Close();
+    void Max_Click(object sender, RoutedEventArgs e) => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+
+    /// <summary>Farbe der Symbolkacheln je Bereich der Seitenleiste.</summary>
+    static readonly Dictionary<string, Brush> GroupTiles = new()
+    {
+        ["Übersicht"] = Tile(0x0A84FF), ["Desktop & Menüs"] = Tile(0xFF9500), ["Hintergrund & Optik"] = Tile(0xAF52DE),
+        ["Audio & Hardware"] = Tile(0xFF2D55), ["System & Sicherheit"] = Tile(0x8E8E93),
+    };
+
+    static Brush Tile(int rgb) => Theme.Frozen(new SolidColorBrush(Color.FromRgb((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb)));
 
     void WeSyncCancel_Click(object sender, RoutedEventArgs e) => _weCts?.Cancel();
     void WeSyncClose_Click(object sender, RoutedEventArgs e) => WeSyncOverlay.Visibility = Visibility.Collapsed;
@@ -402,30 +418,18 @@ public partial class SettingsWindow : Window
     static StackPanel Page(string title, string subtitle)
     {
         var p = new StackPanel();
-        p.Children.Add(new TextBlock { Text = title, FontSize = 30, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, Margin = new Thickness(0, 0, 0, 6) });
-        p.Children.Add(new TextBlock { Text = subtitle, FontSize = 13.5, Foreground = Subtle, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 24) });
+        p.Children.Add(new TextBlock { Text = title, FontFamily = new FontFamily("Segoe UI Variable Display, Segoe UI"), FontSize = 24, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, Margin = new Thickness(0, 0, 0, 4) });
+        p.Children.Add(new TextBlock { Text = subtitle, FontSize = 13, Foreground = Subtle, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 18) });
         return p;
     }
 
     static TextBlock Section(string text)
     {
-        var t = new TextBlock { Text = text.ToUpper(), Tag = new SectionMark(text), FontSize = 11.5, FontWeight = FontWeights.Bold, Margin = new Thickness(4, 14, 0, 10) };
-        t.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
-        return t;
+        return new TextBlock { Text = text, Tag = new SectionMark(text), FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, Margin = new Thickness(4, 10, 0, 8) };
     }
 
-    static readonly Brush CardFill = Theme.Frozen(new LinearGradientBrush(
-        new GradientStopCollection
-        {
-            new(Color.FromRgb(0x19, 0x19, 0x22), 0),
-            new(Color.FromRgb(0x14, 0x14, 0x1B), 1),
-        }, new Point(0, 0), new Point(0, 1)));
-    static readonly Brush CardEdge = Theme.Frozen(new LinearGradientBrush(
-        new GradientStopCollection
-        {
-            new(Color.FromArgb(0x28, 255, 255, 255), 0),
-            new(Color.FromArgb(0x10, 255, 255, 255), 1),
-        }, new Point(0, 0), new Point(0, 1)));
+    static readonly Brush CardFill = Tile(0x2A2A2D);
+    static readonly Brush CardEdge = Theme.Frozen(new SolidColorBrush(Color.FromArgb(0x14, 255, 255, 255)));
     static readonly Brush DividerFill = Theme.Frozen(new SolidColorBrush(Color.FromArgb(0x12, 255, 255, 255)));
 
     static Border Card(params UIElement[] rows)
@@ -442,8 +446,8 @@ public partial class SettingsWindow : Window
             Background = CardFill,
             BorderBrush = CardEdge,
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(15),
-            Padding = new Thickness(20, 4, 20, 4),
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(16, 2, 16, 2),
             Margin = new Thickness(0, 0, 0, 14),
             Child = sp
         };
@@ -451,7 +455,7 @@ public partial class SettingsWindow : Window
 
     static FrameworkElement Row(string title, string? desc, UIElement? control, string? glyph = null, UIElement? content = null)
     {
-        var g = new Grid { MinHeight = 58, Margin = new Thickness(0, 6, 0, 6) };
+        var g = new Grid { MinHeight = 38, Margin = new Thickness(0, 5, 0, 5) };
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         g.ColumnDefinitions.Add(new ColumnDefinition
         {
@@ -464,17 +468,16 @@ public partial class SettingsWindow : Window
         {
             var ic = new Border
             {
-                Width = 36, Height = 36, CornerRadius = new CornerRadius(10), Margin = new Thickness(0, 0, 14, 0), VerticalAlignment = VerticalAlignment.Center,
-                BorderBrush = Theme.Frozen(new SolidColorBrush(Color.FromArgb(0x1A, 255, 255, 255))), BorderThickness = new Thickness(1),
-                Child = new TextBlock { Text = glyph, FontFamily = (FontFamily)Application.Current.Resources["IconFont"], FontSize = 16, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
+                Width = 28, Height = 28, CornerRadius = new CornerRadius(7), Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock { Text = glyph, FontFamily = (FontFamily)Application.Current.Resources["IconFont"], FontSize = 14, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
             };
-            ic.SetResourceReference(Border.BackgroundProperty, "AccentSoftBrush");
-            ((TextBlock)ic.Child).Foreground = Brushes.White;
+            ic.SetResourceReference(Border.BackgroundProperty, "AccentBrush");
+            ((TextBlock)ic.Child).SetResourceReference(TextBlock.ForegroundProperty, "OnAccentBrush");
             g.Children.Add(ic);
         }
 
         var left = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        if (title.Length > 0) left.Children.Add(new TextBlock { Text = title, Tag = RowTitle, FontSize = 14.5, Foreground = Brushes.White });
+        if (title.Length > 0) left.Children.Add(new TextBlock { Text = title, Tag = RowTitle, FontSize = 13.5, Foreground = Brushes.White });
         if (!string.IsNullOrEmpty(desc))
             left.Children.Add(new TextBlock { Text = desc, FontSize = 12, Foreground = Subtle, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) });
         if (content != null) left.Children.Add(content);
