@@ -1,0 +1,34 @@
+name: Release freischalten
+
+# Veröffentlicht den vorbereiteten Entwurf am 27.12.2026 um 20:00 Uhr deutscher Zeit.
+on:
+  push:
+    branches: [freigabe]
+
+permissions:
+  contents: write
+
+jobs:
+  freischalten:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    # Zwei Rechner, falls einer ausfällt.
+    strategy:
+      fail-fast: false
+      matrix:
+        rechner: [1, 2]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Entwurf prüfen
+        run: gh release view v2.1.0 --json isDraft,assets --jq '"Entwurf \(.isDraft), \(.assets | length) Dateien"'
+      - name: Bis 20:00 Uhr warten
+        run: while [ "$(date +%s)" -lt 1798398000 ]; do sleep 10; done; date
+      - name: Veröffentlichen
+        run: |
+          for i in $(seq 30); do
+            if gh release edit v2.1.0 --draft=false --latest; then exit 0; fi
+            sleep 20
+          done
+          exit 1
