@@ -14,7 +14,7 @@ public partial class EngineModeWindow : Window
     static readonly (string Name, bool InPerformance)[] Parts =
     [
         ("Widgets", true), ("Dock", true), ("Desktop-Icons", true), ("Video-Hintergrund", true),
-        ("Taskleiste", false), ("Startmenü", false), ("RGB", false), ("Sperrbildschirm", false),
+        ("Taskleiste", true), ("Startmenü", false), ("RGB", false), ("Sperrbildschirm", false),
     ];
     static readonly Brush Text = Theme.Frozen(new SolidColorBrush(Color.FromRgb(0xEE, 0xF3, 0xF8)));
     static readonly Brush Muted = Theme.Frozen(new SolidColorBrush(Color.FromRgb(0x8C, 0x98, 0xA7)));
