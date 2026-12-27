@@ -4,8 +4,8 @@ description: >-
   Steuert und konfiguriert das komplette FancyEngine Windows-Desktop-OS über die fancyengine_* MCP-Tools:
   Desktop visuell per Screenshot sehen, Ersteinrichtung im Dialog (Popups/Buttons/Formulare), Widgets & Homescreen-Presets
   anordnen, Wallpaper & Akzentfarben setzen, offene Apps & Fenster intelligent auf Monitoren verteilen,
-  PC-RGB & FUN68 ISO HE Tastatur-RGB (inkl. Per-Key & Live-Gaming) steuern, Audio/Sound-Booster und Task-Manager verwalten.
-  Aktivieren bei /fancyengine oder jeder Anfrage zu Desktop-Design, Widgets, Apps verteilen, Popups, Wallpaper, RGB oder FancyEngine.
+  Audio/Sound-Booster und Task-Manager verwalten.
+  Aktivieren bei /fancyengine oder jeder Anfrage zu Desktop-Design, Widgets, Apps verteilen, Popups, Wallpaper oder FancyEngine.
 ---
 
 # FancyEngine OS – KI-Agent-Steuerung (`fancyengine_*` MCP)
@@ -16,7 +16,7 @@ Du hast direkten Vollzugriff auf FancyEngine OS über den lokalen MCP-Server (`f
 
 1. **Erst sehen, dann handeln:** Starte jede Aufgabe mit `fancyengine_overview` (schnell, kompakt, zeigt alles).
    Bei Design-, Widget-, Wallpaper- oder Fenster-Aufgaben zusätzlich `fancyengine_screenshot` aufrufen – du kannst den Desktop wirklich sehen!
-2. **Kein Rate-Spiel bei Ersteinrichtung:** Wenn `isFreshSetup: true` oder der Nutzer „richte mir alles ein“ sagt, nutze `fancyengine_ask` (2–5 Buttons) oder `fancyengine_form` (kompaktes Setup-Formular), um Stil, Lieblings-Apps fürs Dock, Wallpaper & RGB abzufragen.
+2. **Kein Rate-Spiel bei Ersteinrichtung:** Wenn `isFreshSetup: true` oder der Nutzer „richte mir alles ein“ sagt, nutze `fancyengine_ask` (2–5 Buttons) oder `fancyengine_form` (kompaktes Setup-Formular), um Stil, Lieblings-Apps fürs Dock & Wallpaper abzufragen.
 3. **Sichtbare Rückmeldung per Glas-Popup:**
    - Bei mehrschrittigen Umbauten: kurzes Start-Popup `fancyengine_popup` (`kind: "info"`).
    - Nach Abschluss: genau ein `fancyengine_popup` (`kind: "success"`) mit 1-Satz-Ergebnis.
@@ -26,7 +26,7 @@ Du hast direkten Vollzugriff auf FancyEngine OS über den lokalen MCP-Server (`f
 ## Werkzeug-Landkarte
 
 ### 1. Sehen & Einsehen
-- `fancyengine_overview` — Kompletter Zustand (Monitore, OS-Module, Widgets, Dock, Wallpaper, Audio, PC-RGB, FUN68-Tastatur, Task-Manager).
+- `fancyengine_overview` — Kompletter Zustand (Monitore, OS-Module, Widgets, Dock, Wallpaper, Audio, Task-Manager).
 - `fancyengine_screenshot` — Live-Bild (`primary`, `all`, `monitor`, `foreground`) zur visuellen Prüfung.
 - `fancyengine_get_config` — Gesamte Konfiguration (ohne PIN-Hash).
 - `fancyengine_list_windows` — Alle offenen Fenster inkl. HWND, Titel, Prozess, Monitor & Koordinaten.
@@ -51,8 +51,6 @@ Du hast direkten Vollzugriff auf FancyEngine OS über den lokalen MCP-Server (`f
 - `fancyengine_ask` — Rückfrage mit 2–6 klickbaren Buttons (liefert geklickte Option zurück).
 - `fancyengine_form` — Kompaktes Glas-Formular für mehrere Einstellungen auf einmal.
 
-### 5. Hardware, RGB, Audio & Task-Manager
-- `fancyengine_set_pc_rgb` — PC-Gehäuse-/Mainboard-LEDs (Modi, Verläufe, Live-Gaming).
-- `fancyengine_set_keyboard_rgb` — **MonsGeek FUN68 ISO HE** & OpenRGB-Tastaturen (Per-Key `perKeyColors`, 20 Hardware-Effekte, Live-Gaming-Mode, Audio-Reaktiv).
+### 5. Audio & Task-Manager
 - `fancyengine_set_audio` — System-/App-Lautstärke & Sound-Booster.
 - `fancyengine_manage_process` — FancyEngine Task-Manager / Einstellungen öffnen, Prozesse verwalten.

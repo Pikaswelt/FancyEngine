@@ -84,7 +84,6 @@ public partial class SettingsWindow
             Row("Dock ausblenden", null, Toggle(p.HideDock, v => p.HideDock = v)),
             Row("Nicht stören", "FancyEngine-Banner unterdrücken", Toggle(p.Quiet, v => p.Quiet = v)),
             Row("Fenstereffekte reduzieren", "Wackeln und Einblenden pausieren", Toggle(p.ReduceMotion, v => p.ReduceMotion = v)),
-            Row("Beleuchtung", "Nur für aktivierte RGB-Geräte", Choice(new() { [""] = "Unverändert", ["gaming"] = "Bildschirmfarben", ["accent"] = "Akzentfarbe", ["off"] = "Aus" }, p.Lighting, v => p.Lighting = v)),
             Row("Audioausgabe", "Multimedia-Gerät beim Profilwechsel wiederherstellen", Choice(outputs, p.OutputId, v => p.OutputId = v)),
             Row("Lautstärke", Config.Current.VolumeKeepMax ? "Dauerhaftes Maximum ist aktiv." : "Die Stummschaltung bleibt erhalten.",
                 SliderBox(-1, 100, p.Volume, v => v < 0 ? "Behalten" : $"{v:0} %", v => p.Volume = (int)Math.Round(v), 1))));

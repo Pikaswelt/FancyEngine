@@ -293,13 +293,11 @@ public partial class App : Application
         TraceMark("Registrierung");
         WallpaperEngine.Apply();
         TraceMark("Hintergrund-Video");
-        RgbEngine.Init();
-        KeyboardRgbEngine.Init();
         FancyMcpServer.Apply();
         _workStarted = true;
         UsageTracker.Apply();
         ProfileManager.Evaluate();
-        TraceMark("RGB/Profile");
+        TraceMark("Profile");
         NotificationCenter.Apply();                         // eigene Benachrichtigungen
         TraceMark("Benachrichtigungen");
         PrewarmLauncher();                                  // Startmenü + Bild/Video im Hintergrund vorwärmen (0 ms Öffnen)
@@ -447,9 +445,6 @@ public partial class App : Application
         yield return "WinLock/Tastatur";
         VolumeEngine.Apply();
         yield return "Volume";
-        RgbEngine.Apply();
-        KeyboardRgbEngine.Apply();
-        yield return "RGB";
         FancyMcpServer.Apply();
         yield return "MCP";
         CursorEngine.Apply();
@@ -1023,8 +1018,6 @@ public partial class App : Application
         menu.Items.Add(centerShortcut ? "Kontrollzentrum   (Strg+Alt+K)" : "Kontrollzentrum", null, (_, _) => ToggleControlCenter());
         menu.Items.Add("Einstellungen", null, (_, _) => OpenSettings());
         menu.Items.Add("Task-Manager öffnen", null, (_, _) => OpenTaskManager());
-        menu.Items.Add("PC-Beleuchtung (RGB)", null, (_, _) => OpenSettings(page: "rgb"));
-        menu.Items.Add("Tastatur-RGB", null, (_, _) => OpenSettings(page: "keyboard"));
         menu.Items.Add("Lautstärke & Sound-Booster", null, (_, _) => OpenSettings(page: "volume"));
         _editItem = new WF.ToolStripMenuItem("Widgets anordnen", null, (_, _) => SetEditMode(!EditMode));
         menu.Items.Add(_editItem);
@@ -1103,8 +1096,6 @@ public partial class App : Application
         MusicEngine.Shutdown();
         AudioMonitor.Instance.Stop();
         VolumeEngine.Shutdown();
-        RgbEngine.Shutdown();
-        KeyboardRgbEngine.Shutdown();
         AiEasySetup.StopRunningAgent();
         FancyMcpServer.Shutdown();
         CursorEngine.Shutdown();

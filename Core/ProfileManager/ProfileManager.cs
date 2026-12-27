@@ -57,8 +57,6 @@ internal static class ProfileManager
             Run(DesktopLayer.RefreshSurfaces);
             Run(WindowSwipeEngine.Apply);
             Run(WobblyWindowEngine.Apply);
-            RgbEngine.Apply();
-            KeyboardRgbEngine.Apply();
             Changed?.Invoke();
         }
         catch (Exception ex) { Config.Log(ex); }

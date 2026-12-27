@@ -432,9 +432,9 @@ public static class McpClientInstaller
         sb.AppendLine("Aktiviere deinen FancyEngine-OS-Modus und steuere/konfiguriere den Windows-Desktop des Nutzers über die `fancyengine_*` MCP-Tools.");
         sb.AppendLine();
         sb.AppendLine("Pflicht-Ablauf:");
-        sb.AppendLine("1. Rufe ZUERST `fancyengine_overview` auf, um den kompletten Ist-Zustand (Monitore, OS-Module, Widgets, Wallpaper, Dock, RGB, FUN68-Tastatur, Task-Manager) zu sehen.");
+        sb.AppendLine("1. Rufe ZUERST `fancyengine_overview` auf, um den kompletten Ist-Zustand (Monitore, OS-Module, Widgets, Wallpaper, Dock, Task-Manager) zu sehen.");
         sb.AppendLine("2. Rufe bei visuellen, Layout- oder Einrichtungs-Aufgaben `fancyengine_screenshot` auf, um den Desktop selbst zu sehen.");
-        sb.AppendLine("3. Wenn FancyEngine noch nicht eingerichtet ist (`isFreshSetup: true`) oder der Nutzer keinen konkreten Wunsch genannt hat: nutze `fancyengine_ask` oder `fancyengine_form` (interaktive Glas-Popups direkt auf dem Desktop!), um Stil, Widgets, Apps und RGB-Wünsche abzufragen, und richte danach ALLES komplett ein.");
+        sb.AppendLine("3. Wenn FancyEngine noch nicht eingerichtet ist (`isFreshSetup: true`) oder der Nutzer keinen konkreten Wunsch genannt hat: nutze `fancyengine_ask` oder `fancyengine_form` (interaktive Glas-Popups direkt auf dem Desktop!), um Stil, Widgets, und Apps abzufragen, und richte danach ALLES komplett ein.");
         sb.AppendLine("4. Wenn der Nutzer Apps/Fenster verteilen will: prüfe `fancyengine_list_windows`, starte fehlende Apps per `fancyengine_launch_app` und ordne alles sauber per `fancyengine_arrange_windows`.");
         sb.AppendLine("5. Prüfe visuelle Änderungen am Ende kurz mit `fancyengine_screenshot` und melde den Abschluss mit einem kurzen `fancyengine_popup` (`kind: \"success\"`).");
         if (!string.IsNullOrWhiteSpace(userRequest))
@@ -453,8 +453,8 @@ description: >-
   Steuert und konfiguriert das komplette FancyEngine Windows-Desktop-OS über die fancyengine_* MCP-Tools:
   Desktop visuell per Screenshot sehen, Ersteinrichtung im Dialog (Popups/Buttons/Formulare), Widgets & Homescreen-Presets
   anordnen, Wallpaper & Akzentfarben setzen, offene Apps & Fenster intelligent auf Monitoren verteilen,
-  PC-RGB & FUN68 ISO HE Tastatur-RGB (inkl. Per-Key & Live-Gaming) steuern, Audio/Sound-Booster und Task-Manager verwalten.
-  Aktivieren bei /fancyengine oder jeder Anfrage zu Desktop-Design, Widgets, Apps verteilen, Popups, Wallpaper, RGB oder FancyEngine.
+  Audio/Sound-Booster und Task-Manager verwalten.
+  Aktivieren bei /fancyengine oder jeder Anfrage zu Desktop-Design, Widgets, Apps verteilen, Popups, Wallpaper oder FancyEngine.
 ---
 
 # FancyEngine OS – KI-Agent-Steuerung (`fancyengine_*` MCP)
@@ -465,7 +465,7 @@ Du hast direkten Vollzugriff auf FancyEngine OS über den lokalen MCP-Server (`f
 
 1. **Erst sehen, dann handeln:** Starte jede Aufgabe mit `fancyengine_overview` (schnell, kompakt, zeigt alles).
    Bei Design-, Widget-, Wallpaper- oder Fenster-Aufgaben zusätzlich `fancyengine_screenshot` aufrufen – du kannst den Desktop wirklich sehen!
-2. **Kein Rate-Spiel bei Ersteinrichtung:** Wenn `isFreshSetup: true` oder der Nutzer „richte mir alles ein“ sagt, nutze `fancyengine_ask` (2–5 Buttons) oder `fancyengine_form` (kompaktes Setup-Formular), um Stil, Lieblings-Apps fürs Dock, Wallpaper & RGB abzufragen.
+2. **Kein Rate-Spiel bei Ersteinrichtung:** Wenn `isFreshSetup: true` oder der Nutzer „richte mir alles ein“ sagt, nutze `fancyengine_ask` (2–5 Buttons) oder `fancyengine_form` (kompaktes Setup-Formular), um Stil, Lieblings-Apps fürs Dock & Wallpaper abzufragen.
 3. **Sichtbare Rückmeldung per Glas-Popup:**
    - Bei mehrschrittigen Umbauten: kurzes Start-Popup `fancyengine_popup` (`kind: "info"`).
    - Nach Abschluss: genau ein `fancyengine_popup` (`kind: "success"`) mit 1-Satz-Ergebnis.
@@ -475,7 +475,7 @@ Du hast direkten Vollzugriff auf FancyEngine OS über den lokalen MCP-Server (`f
 ## Werkzeug-Landkarte
 
 ### 1. Sehen & Einsehen
-- `fancyengine_overview` — Kompletter Zustand (Monitore, OS-Module, Widgets, Dock, Wallpaper, Audio, PC-RGB, FUN68-Tastatur, Task-Manager).
+- `fancyengine_overview` — Kompletter Zustand (Monitore, OS-Module, Widgets, Dock, Wallpaper, Audio, Task-Manager).
 - `fancyengine_screenshot` — Live-Bild (`primary`, `all`, `monitor`, `foreground`) zur visuellen Prüfung.
 - `fancyengine_get_config` — Gesamte Konfiguration (ohne PIN-Hash).
 - `fancyengine_list_windows` — Alle offenen Fenster inkl. HWND, Titel, Prozess, Monitor & Koordinaten.
@@ -500,9 +500,7 @@ Du hast direkten Vollzugriff auf FancyEngine OS über den lokalen MCP-Server (`f
 - `fancyengine_ask` — Rückfrage mit 2–6 klickbaren Buttons (liefert geklickte Option zurück).
 - `fancyengine_form` — Kompaktes Glas-Formular für mehrere Einstellungen auf einmal.
 
-### 5. Hardware, RGB, Audio & Task-Manager
-- `fancyengine_set_pc_rgb` — PC-Gehäuse-/Mainboard-LEDs (Modi, Verläufe, Live-Gaming).
-- `fancyengine_set_keyboard_rgb` — **MonsGeek FUN68 ISO HE** & OpenRGB-Tastaturen (Per-Key `perKeyColors`, 20 Hardware-Effekte, Live-Gaming-Mode, Audio-Reaktiv).
+### 5. Audio & Task-Manager
 - `fancyengine_set_audio` — System-/App-Lautstärke & Sound-Booster.
 - `fancyengine_manage_process` — FancyEngine Task-Manager / Einstellungen öffnen, Prozesse verwalten.
 
@@ -515,7 +513,7 @@ Du hast direkten Vollzugriff auf FancyEngine OS über den lokalen MCP-Server (`f
     /// <summary>Slash-Command-Datei für Claude Code (~/.claude/commands/fancyengine.md) &amp; Antigravity CLI.</summary>
     public const string SlashCommandMarkdown = """
 ---
-description: FancyEngine Windows-Desktop-OS steuern, einrichten, sehen (Screenshots), Apps verteilen, Popups zeigen, Widgets/Wallpaper/RGB/Audio/Task-Manager verwalten.
+description: FancyEngine Windows-Desktop-OS steuern, einrichten, sehen (Screenshots), Apps verteilen, Popups zeigen, Widgets/Wallpaper/Audio/Task-Manager verwalten.
 ---
 
 Nutze den **FancyEngine MCP-Server** (`fancyengine_*` Werkzeuge) und den Skill `fancyengine`, um den Wunsch des Nutzers direkt auf seinem Windows-Desktop umzusetzen.
@@ -524,21 +522,21 @@ Anfrage des Nutzers: $ARGUMENTS
 
 Vorgehen:
 1. Rufe zuerst `fancyengine_overview` auf (und bei Optik/Layout zusätzlich `fancyengine_screenshot`).
-2. Wenn noch nichts eingerichtet ist oder keine konkrete Anfrage mitgegeben wurde, biete über `fancyengine_ask` oder `fancyengine_form` eine interaktive 1-Klick-Einrichtung an (Design/Preset, Widgets, Dock-Apps, Wallpaper & Zeitpläne, FUN68-Tastatur- & PC-RGB, Custom Task-Manager).
-3. Führe gewünschte Änderungen direkt über die `fancyengine_*` Tools aus (Desktop konfigurieren, Apps starten & per `fancyengine_arrange_windows` verteilen, Wallpaper-Zeitpläne, RGB/Audio/Widgets setzen).
+2. Wenn noch nichts eingerichtet ist oder keine konkrete Anfrage mitgegeben wurde, biete über `fancyengine_ask` oder `fancyengine_form` eine interaktive 1-Klick-Einrichtung an (Design/Preset, Widgets, Dock-Apps, Wallpaper & Zeitpläne, Custom Task-Manager).
+3. Führe gewünschte Änderungen direkt über die `fancyengine_*` Tools aus (Desktop konfigurieren, Apps starten & per `fancyengine_arrange_windows` verteilen, Wallpaper-Zeitpläne, Audio/Widgets setzen).
 4. Kontrolliere visuelle Änderungen per `fancyengine_screenshot` und zeige zum Abschluss ein kurzes `fancyengine_popup` (`kind: "success"`).
 """;
 
     /// <summary>Antigravity IDE Global Workflow (~/.gemini/antigravity/global_workflows/fancyengine.md).</summary>
     public const string AntigravityWorkflowMarkdown = """
 ---
-description: FancyEngine Desktop-OS steuern, einrichten, visuell prüfen, Apps verteilen, Popups zeigen & Hardware/RGB verwalten
+description: FancyEngine Desktop-OS steuern, einrichten, visuell prüfen, Apps verteilen, Popups zeigen & Hardware verwalten
 ---
 
-1. Rufe `fancyengine_overview` auf, um den kompletten aktuellen Zustand von FancyEngine OS (Monitore, Widgets, OS-Module, Wallpaper, Dock, RGB, FUN68-Tastatur, Task-Manager) einzusehen.
+1. Rufe `fancyengine_overview` auf, um den kompletten aktuellen Zustand von FancyEngine OS (Monitore, Widgets, OS-Module, Wallpaper, Dock, Task-Manager) einzusehen.
 2. Wenn es um Desktop-Optik, Widgets, Wallpaper oder Fenster geht, mache zuerst mit `fancyengine_screenshot` ein Live-Bild.
 3. Wenn der Nutzer FancyEngine einrichten möchte oder keinen konkreten Befehl angegeben hat, frage seine Wünsche kompakt per `fancyengine_ask` oder `fancyengine_form` ab und konfiguriere alles komplett.
-4. Nutze `fancyengine_configure_widgets`, `fancyengine_configure_look`, `fancyengine_apply_preset`, `fancyengine_set_wallpaper`, `fancyengine_manage_wallpaper_schedules`, `fancyengine_manage_dock`, `fancyengine_launch_app`, `fancyengine_arrange_windows`, `fancyengine_set_pc_rgb`, `fancyengine_set_keyboard_rgb`, `fancyengine_set_audio` und `fancyengine_manage_process` gezielt für alle gewünschten Änderungen.
+4. Nutze `fancyengine_configure_widgets`, `fancyengine_configure_look`, `fancyengine_apply_preset`, `fancyengine_set_wallpaper`, `fancyengine_manage_wallpaper_schedules`, `fancyengine_manage_dock`, `fancyengine_launch_app`, `fancyengine_arrange_windows`, `fancyengine_set_audio` und `fancyengine_manage_process` gezielt für alle gewünschten Änderungen.
 5. Prüfe visuelle Änderungen per `fancyengine_screenshot` und melde den Erfolg mit `fancyengine_popup` (`kind: "success"`).
 """;
 }

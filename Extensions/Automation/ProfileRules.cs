@@ -11,7 +11,6 @@ public sealed record DesktopProfile
     public bool Quiet { get; set; }
     public bool ReduceMotion { get; set; }
     public bool HideDock { get; set; }
-    public string Lighting { get; set; } = "";
     public int Volume { get; set; } = -1;
     public string OutputId { get; set; } = "";
     public string Launch { get; set; } = "";
@@ -49,10 +48,10 @@ public sealed class ProfileOptions
     };
     static Dictionary<string,DesktopProfile> Defaults() => new()
     {
-        ["game"] = new() { PauseWallpaper = true, PauseWidgets = true, Quiet = true, ReduceMotion = true, Lighting = "gaming", WindowApps = "Discord", Monitor = 2 },
-        ["work"] = new() { Quiet = true, ReduceMotion = true, Lighting = "accent", Split = true },
-        ["cinema"] = new() { Quiet = true, HideDock = true, Lighting = "gaming" },
-        ["eco"] = new() { PauseWallpaper = true, PauseWidgets = true, ReduceMotion = true, Lighting = "off" }
+        ["game"] = new() { PauseWallpaper = true, PauseWidgets = true, Quiet = true, ReduceMotion = true, WindowApps = "Discord", Monitor = 2 },
+        ["work"] = new() { Quiet = true, ReduceMotion = true, Split = true },
+        ["cinema"] = new() { Quiet = true, HideDock = true },
+        ["eco"] = new() { PauseWallpaper = true, PauseWidgets = true, ReduceMotion = true }
     };
     internal void Normalize()
     {

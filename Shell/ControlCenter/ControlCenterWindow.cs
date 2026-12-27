@@ -33,7 +33,7 @@ internal sealed class ControlCenterWindow : Window
     internal static readonly Dictionary<string,string> Labels = new()
     {
         ["profiles"] = "Profile", ["volume"] = "Lautstärke", ["brightness"] = "Helligkeit",
-        ["wifi"] = "WLAN", ["bt"] = "Bluetooth", ["rgb"] = "PC-RGB",
+        ["wifi"] = "WLAN", ["bt"] = "Bluetooth",
         ["mic"] = "Mikrofon", ["capture"] = "Aufzeichnung", ["wall"] = "Hintergrund",
         ["quiet"] = "Nicht stören", ["sound"] = "Audiogeräte", ["task"] = "Task-Manager",
         ["windows"] = "Fenster", ["usage"] = "Nutzungszeit", ["settings"] = "Einstellungen",
@@ -203,7 +203,6 @@ internal sealed class ControlCenterWindow : Window
         "sound" => ("\uE767", () => WindowsSettings("sound")),
         "mic" => ("\uE720", VolumeEngine.ToggleMic),
         "wall" => ("\uE91B", () => Settings("wallpaper")),
-        "rgb" => ("\uE790", () => Settings("rgb")),
         "windows" => ("\uE7C4", () => Settings("windows-live")),
         "usage" => ("\uE9D9", () => Settings("usage")),
         "settings" => ("\uE713", () => Settings("home")),

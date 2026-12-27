@@ -113,7 +113,7 @@ FancyEngine gibt es in zwei Modi. Die Auswahl erscheint einmal nach dem Update u
 |---|---|---|
 | Umfang | alles | Widgets, Dock, Desktop-Icons, Video- und Bild-Hintergrund, Startmodi mit Editor, Start-Intro |
 | Einstellungen | vollständig | eigenes, kompaktes Fenster für alles, was dieser Modus kann |
-| Taskleiste, Startmenü, RGB, Sperrbildschirm, Fenstereffekte, Benachrichtigungen | ja | nein |
+| Taskleiste, Startmenü, Sperrbildschirm, Fenstereffekte, Benachrichtigungen | ja | nein |
 | Discord- und Store-Widgets, Web-, Szenen- und YouTube-Hintergründe | ja | nein |
 | Arbeitsspeicher (Beispiel, ein PC mit Video-Hintergrund) | rund 900 MB | rund 200 MB |
 
@@ -122,7 +122,6 @@ Performance ist ein eigenes, natives Programm (`Performance/FancyEngine2.exe`, n
 ## Performance
 
 - Startmenü und Suche teilen sich einen Index. Exakte Treffer, Präfixe und Wortanfänge haben Vorrang.
-- PC- und Tastatur-RGB teilen für bis zu 32 ms das letzte verkleinerte Bildschirmbild. Deaktivierte RGB-Worker warten auf ein Signal.
 - Die Taskleiste prüft den Rand je nach Mausbewegung und Randnähe alle 16 bis 100 ms. Benachrichtigungen nutzen Ereignisse mit einer regelmäßigen Kontrollabfrage und einem Fallback bei fehlender Unterstützung.
 - Im Akkubetrieb oder bei reduzierten Effekten kann der Szenenrenderer die Auflösung je Achse auf 75 % und die Bildrate auf 30 FPS begrenzen. Bereits importierte Szenen benötigen dafür eine aktuelle Konvertierung.
 - Automatische Updateprüfungen beginnen 20 Sekunden nach dem Start und wiederholen sich alle 2 Minuten.
@@ -161,7 +160,7 @@ Der Sperrbildschirm ist ein **Komfort-Schutz** und ersetzt nicht die Windows-Anm
 | `Core/` | Konfiguration, Ereignisse, Profile, Leistung und Animationen |
 | `Shell/` | Startmenü, Suche, Kontrollzentrum, Taskleiste, Fenster, Task-Manager und Einstellungsseiten |
 | `Desktop/` | Desktop-Ebene, Widgets, Designs und Wallpaper mit eigenem Szenenrenderer |
-| `Hardware/` | Audio, RGB, Monitore und Helligkeit |
+| `Hardware/` | Audio, Monitore und Helligkeit |
 | `Extensions/` | Automatisierungsregeln, interne Shell-Aktionen und KI-Anbindung |
 
 ## Prüfungen

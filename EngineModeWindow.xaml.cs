@@ -14,7 +14,7 @@ public partial class EngineModeWindow : Window
     static readonly (string Name, bool InPerformance)[] Parts =
     [
         ("Widgets", true), ("Dock", true), ("Desktop-Icons", true), ("Video-Hintergrund", true),
-        ("Taskleiste", false), ("Startmenü", false), ("RGB", false), ("Sperrbildschirm", false),
+        ("Taskleiste", false), ("Startmenü", false), ("Sperrbildschirm", false),
     ];
     static readonly Brush Text = Theme.Frozen(new SolidColorBrush(Color.FromRgb(0xEE, 0xF3, 0xF8)));
     static readonly Brush Muted = Theme.Frozen(new SolidColorBrush(Color.FromRgb(0x8C, 0x98, 0xA7)));
@@ -69,7 +69,7 @@ public partial class EngineModeWindow : Window
             });
         }
         Note.Text = performance
-            ? "Nur im Standard-Modus: Startmenü, RGB, PIN-Sperre, Fenstereffekte, Discord- und Store-Widgets sowie Web-, Szenen- und YouTube-Hintergründe. Die Taskleiste ist hier die von Windows."
+            ? "Nur im Standard-Modus: Startmenü, PIN-Sperre, Fenstereffekte, Discord- und Store-Widgets sowie Web-, Szenen- und YouTube-Hintergründe. Die Taskleiste ist hier die von Windows."
             : "Alle Funktionen stehen zur Verfügung.";
         GoText.Text = _selected == EngineModes.Current
             ? (performance ? "Bei Performance bleiben" : "Bei Standard bleiben")

@@ -25,7 +25,7 @@ namespace FancyEngine;
 /// - Bietet Streamable-HTTP (<c>POST http://127.0.0.1:47391/mcp</c>) + Stdio-Bridge (<c>FancyEngine.exe --mcp</c>)
 ///   für Claude Desktop, Claude Code, Antigravity CLI &amp; Antigravity IDE.
 /// - Ermöglicht KI-Agenten, den Desktop zu sehen (Screenshots), alles einzusehen, komplett einzurichten,
-///   Apps/Fenster zu verteilen, Glas-Popups/Fragen/Formulare anzuzeigen, RGB/Tastatur-RGB/Audio/Task-Manager zu steuern.
+///   Apps/Fenster zu verteilen, Glas-Popups/Fragen/Formulare anzuzeigen, Audio/Task-Manager zu steuern.
 /// </summary>
 public static class FancyMcpServer
 {
@@ -406,7 +406,7 @@ public static class FancyMcpServer
         ["instructions"] =
             "Du bist mit FancyEngine OS verbunden. Rufe zuerst fancyengine_overview (und bei Layout/Optik fancyengine_screenshot) auf, " +
             "um den aktuellen Desktop-Zustand zu sehen. Wenn der Nutzer Einrichtung wünscht oder FancyEngine neu ist, nutze fancyengine_ask / fancyengine_form " +
-            "für kurze Rückfragen und konfiguriere Desktop, Widgets, Apps, Fenster-Verteilung, Wallpaper, RGB & Tastatur-RGB komplett. " +
+            "für kurze Rückfragen und konfiguriere Desktop, Widgets, Apps, Fenster-Verteilung, Wallpaper komplett. " +
             "Prüfe visuelle Änderungen danach per fancyengine_screenshot und gib bei Start/Ende kurzer Aktionen gern ein dezentes fancyengine_popup."
     };
 
@@ -417,7 +417,7 @@ public static class FancyMcpServer
             new JsonObject
             {
                 ["name"] = "fancyengine",
-                ["description"] = "FancyEngine Desktop-OS steuern, einrichten, sehen (Screenshots), Apps/Fenster verteilen, Popups zeigen, Widgets, Wallpaper, PC-RGB, FUN68-Tastatur-RGB, Audio & Task-Manager verwalten.",
+                ["description"] = "FancyEngine Desktop-OS steuern, einrichten, sehen (Screenshots), Apps/Fenster verteilen, Popups zeigen, Widgets, Wallpaper, Audio & Task-Manager verwalten.",
                 ["arguments"] = new JsonArray
                 {
                     new JsonObject
@@ -454,7 +454,7 @@ public static class FancyMcpServer
     {
         ["resources"] = new JsonArray
         {
-            MakeResource("fancyengine://overview", "FancyEngine Übersicht", "Kompletter Live-Zustand von Desktop, Monitoren, Widgets, OS-Modulen, RGB & Tastaturen"),
+            MakeResource("fancyengine://overview", "FancyEngine Übersicht", "Kompletter Live-Zustand von Desktop, Monitoren, Widgets, OS-Modulen"),
             MakeResource("fancyengine://config", "FancyEngine Konfiguration", "Aktuelle ShellSettings als JSON (ohne PIN-Hash)"),
             MakeResource("fancyengine://windows", "Offene Windows-Fenster", "Liste aller sichtbaren Anwendungsfenster inkl. Position, Größe & Monitor"),
             MakeResource("fancyengine://system", "System & Prozesse", "Live CPU, RAM, Laufwerke, Top-Prozesse und erkannte Tastaturen")
@@ -504,7 +504,7 @@ public static class FancyMcpServer
     static readonly ToolDef[] ToolDefinitions =
     [
         new("fancyengine_overview",
-            "Liefert den kompletten Live-Überblick über FancyEngine OS: Monitore, OS-Module, aktive Widgets + Positionen, Dock, Desktop-Apps, Wallpaper, Theme, Audio, PC-RGB, Tastatur-RGB (inkl. FUN68 ISO HE), Task-Manager & Einrichtungsstatus. Immer zuerst aufrufen!",
+            "Liefert den kompletten Live-Überblick über FancyEngine OS: Monitore, OS-Module, aktive Widgets + Positionen, Dock, Desktop-Apps, Wallpaper, Theme, Audio, Task-Manager & Einrichtungsstatus. Immer zuerst aufrufen!",
             """{"type":"object","properties":{}}"""),
 
         new("fancyengine_screenshot",
@@ -532,7 +532,7 @@ public static class FancyMcpServer
             """{"type":"object","properties":{}}"""),
 
         new("fancyengine_system_stats",
-            "Liefert Live-Systemdaten: CPU %, RAM GB/%, Laufwerke, Top-Prozesse nach CPU/RAM sowie erkannte RGB-Tastaturen & PC-RGB-Controller.",
+            "Liefert Live-Systemdaten: CPU %, RAM GB/%, Laufwerke, Top-Prozesse nach CPU/RAM.",
             """{"type":"object","properties":{"topProcesses":{"type":"integer","description":"Anzahl Top-Prozesse (Standard 15)"}}}"""),
 
         new("fancyengine_apply_preset",
@@ -565,7 +565,7 @@ public static class FancyMcpServer
 
         new("fancyengine_os_modules",
             "Schaltet einzelne FancyEngine-OS-Module oder den kompletten OS-Modus ein/aus.",
-            """{"type":"object","properties":{"preset":{"type":"string","enum":["os_mode_on","windows_default"],"description":"Optionaler Komplett-Schalter"},"modules":{"type":"object","description":"Schlüssel: taskbar, startmenu, wallpaper, dock, widgets, titlebar, cursor, swipe, desktop_icons, notifications, boot, sound_boost, rgb, keyboard_rgb, taskmgr -> true/false"}}}"""),
+            """{"type":"object","properties":{"preset":{"type":"string","enum":["os_mode_on","windows_default"],"description":"Optionaler Komplett-Schalter"},"modules":{"type":"object","description":"Schlüssel: taskbar, startmenu, wallpaper, dock, widgets, titlebar, cursor, swipe, desktop_icons, notifications, boot, sound_boost, taskmgr -> true/false"}}}"""),
 
         new("fancyengine_launch_app",
             "Startet eine installierte App, Datei oder URL (sucht bei Bedarf automatisch nach dem App-Namen).",
@@ -577,7 +577,7 @@ public static class FancyMcpServer
 
         new("fancyengine_popup",
             "Zeigt ein minimalistisches FancyEngine-Glas-Popup oben rechts auf dem Desktop (klaut keinen Fokus) – ideal für Statusmeldungen, Fertig-Hinweise oder Warnungen.",
-            """{"type":"object","properties":{"title":{"type":"string"},"message":{"type":"string"},"kind":{"type":"string","enum":["info","success","warning","error"]},"durationSec":{"type":"number","description":"Anzeigedauer in Sekunden (Standard 6)"},"actionLabel":{"type":"string","description":"Optionaler Button-Text im Popup"},"actionPage":{"type":"string","description":"Optionaler Einstellungs-Tab beim Klick (home, os, desktop, wallpaper, rgb, keyboard, taskmgr, mcp)"}},"required":["title","message"]}"""),
+            """{"type":"object","properties":{"title":{"type":"string"},"message":{"type":"string"},"kind":{"type":"string","enum":["info","success","warning","error"]},"durationSec":{"type":"number","description":"Anzeigedauer in Sekunden (Standard 6)"},"actionLabel":{"type":"string","description":"Optionaler Button-Text im Popup"},"actionPage":{"type":"string","description":"Optionaler Einstellungs-Tab beim Klick (home, os, desktop, wallpaper, taskmgr, mcp)"}},"required":["title","message"]}"""),
 
         new("fancyengine_ask",
             "Zeigt dem Nutzer ein interaktives Glas-Popup mit 2–6 klickbaren Entscheidungs-Buttons direkt auf dem Desktop und liefert die geklickte Antwort zurück.",
@@ -587,21 +587,13 @@ public static class FancyMcpServer
             "Zeigt ein interaktives Glas-Formular auf dem Desktop (für mehrere Einstellungen auf einmal bei Ersteinrichtung/Konfiguration) und gibt die ausgefüllten Werte zurück.",
             """{"type":"object","properties":{"title":{"type":"string"},"subtitle":{"type":"string"},"fields":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"label":{"type":"string"},"type":{"type":"string","enum":["text","textarea","number","select","checkbox"]},"defaultValue":{"type":"string"},"options":{"type":"array","items":{"type":"string"}},"required":{"type":"boolean"}},"required":["name","label"]}},"timeoutSec":{"type":"integer"}},"required":["title","fields"]}"""),
 
-        new("fancyengine_set_pc_rgb",
-            "Steuert die PC-Beleuchtung (MSI Mystic Light HID): Modus, Farben, Verlauf-Preset, Helligkeit, Tempo, Live-Gaming-Auto-Switch.",
-            """{"type":"object","properties":{"enabled":{"type":"boolean"},"mode":{"type":"string","enum":["static","accent","gradient","breathing","rainbow","gaming","off"]},"color1":{"type":"string"},"color2":{"type":"string"},"preset":{"type":"string"},"brightness":{"type":"number"},"speed":{"type":"number"},"gamingAutoSwitch":{"type":"boolean"}}}"""),
-
-        new("fancyengine_set_keyboard_rgb",
-            "Steuert Tastatur-RGB (MonsGeek FUN68 ISO HE nativ + OpenRGB-Tastaturen): Modus, 20 Hardware-Effekte, Live-Gaming-Mode, Farben, Helligkeit, Tempo & individuelle Per-Key-Farben (z. B. {'w':'#00E5FF','a':'#00E5FF'}).",
-            """{"type":"object","properties":{"enabled":{"type":"boolean"},"mode":{"type":"string","enum":["perkey","gaming","static","gradient","hw_effect","breathing","rainbow","audio","accent","sync_pc","off"]},"hwEffect":{"type":"integer","description":"Hardware-Effekt-ID 1..24 (z. B. 4=Welle, 5=Ripple, 8=Reaktiv, 17=Aurora, 24=Feuerwerk)"},"hwDazzle":{"type":"boolean"},"color1":{"type":"string"},"color2":{"type":"string"},"preset":{"type":"string"},"brightness":{"type":"number"},"speed":{"type":"number"},"gamingAutoSwitch":{"type":"boolean"},"layout":{"type":"string","enum":["iso_de","iso_uk","ansi"]},"perKeyColors":{"type":"object","description":"KeyId -> #RRGGBB Map (esc, 1..0, q..p, a..l, w, s, d, space, enter_iso, up, down, left, right, ...)"},"uploadPerKey":{"type":"boolean","description":"Per-Key-Profil direkt auf die Tastatur übertragen"},"reprobe":{"type":"boolean","description":"Tastaturen neu scannen"}}}"""),
-
         new("fancyengine_set_audio",
             "Steuert Lautstärke, Stummschaltung, einzelne App-Lautstärken und den Sound-Booster.",
             """{"type":"object","properties":{"volumePercent":{"type":"number","description":"System-Ausgabelautstärke 0..100"},"appName":{"type":"string","description":"Optional: Lautstärke einer bestimmten App setzen (z. B. 'Spotify')"},"appVolumePercent":{"type":"number"},"appMute":{"type":"boolean"},"soundBoostEnabled":{"type":"boolean"},"soundBoostPercent":{"type":"number","description":"100..250"},"bassBoostDb":{"type":"number","description":"0..12"}}}"""),
 
         new("fancyengine_manage_process",
             "Steuert den FancyEngine Task-Manager und Windows-Prozesse: Task-Manager öffnen, Einstellungs-Seite öffnen, Prozess per PID/Name beenden oder Priorität ändern.",
-            """{"type":"object","properties":{"action":{"type":"string","enum":["open_taskmgr","open_settings","kill","kill_tree","set_priority"]},"page":{"type":"string","description":"Für open_settings: home, os, desktop, presets, dock, startmenu, wallpaper, look, cursor, rgb, keyboard, taskbar, taskmgr, volume, notify, mcp, system"},"pid":{"type":"integer"},"processName":{"type":"string"},"priority":{"type":"string","enum":["realtime","high","above_normal","normal","below_normal","idle"]}},"required":["action"]}"""),
+            """{"type":"object","properties":{"action":{"type":"string","enum":["open_taskmgr","open_settings","kill","kill_tree","set_priority"]},"page":{"type":"string","description":"Für open_settings: home, os, desktop, presets, dock, startmenu, wallpaper, look, cursor, taskbar, taskmgr, volume, notify, mcp, system"},"pid":{"type":"integer"},"processName":{"type":"string"},"priority":{"type":"string","enum":["realtime","high","above_normal","normal","below_normal","idle"]}},"required":["action"]}"""),
     ];
 
     static JsonObject BuildToolsListResult()
@@ -666,8 +658,6 @@ public static class FancyMcpServer
                 "fancyengine_ask" => await HandleAskAsync(args),
                 "fancyengine_form" => await HandleFormAsync(args),
 
-                "fancyengine_set_pc_rgb" => await RunOnUiAsync(() => HandleSetPcRgb(args)),
-                "fancyengine_set_keyboard_rgb" => await RunOnUiAsync(() => HandleSetKeyboardRgb(args)),
                 "fancyengine_set_audio" => await RunOnUiAsync(() => HandleSetAudio(args)),
                 "fancyengine_manage_process" => await RunOnUiAsync(() => HandleManageProcess(args)),
 
@@ -723,8 +713,6 @@ public static class FancyMcpServer
                 notifications = s.NotificationsEnabled,
                 bootAnimation = s.BootAnimation,
                 soundBoost = s.SoundBoostEnabled,
-                pcRgb = s.RgbEnabled,
-                keyboardRgb = s.KeyboardRgbEnabled,
                 customTaskManager = s.TaskManagerEnabled,
                 mcp = s.McpEnabled
             },
@@ -746,17 +734,6 @@ public static class FancyMcpServer
             dockItems = s.DockItems.Select(d => new { d.Name, d.Path }).ToArray(),
             desktopApps = s.DesktopApps.Select(a => new { a.Name, a.Path }).ToArray(),
             audio = new { output = VolumeEngine.OutputName(), volumePercent = Math.Round(VolumeEngine.GetOutput() * 100), s.SoundBoostEnabled, s.SoundBoostPercent, s.SoundBassBoostDb },
-            pcRgb = new { s.RgbEnabled, s.RgbMode, RgbEngine.HardwareFound, RgbEngine.DeviceLabel, RgbEngine.GamingActiveNow },
-            keyboardRgb = new
-            {
-                s.KeyboardRgbEnabled,
-                s.KeyboardRgbMode,
-                KeyboardRgbEngine.ActiveControllerReady,
-                KeyboardRgbEngine.PrimaryDeviceLabel,
-                KeyboardRgbEngine.NeedsResourcesToControl,
-                resourcesInstalled = KeyboardResourceManager.AllResourcesInstalled,
-                detectedKeyboards = KeyboardRgbEngine.DetectedKeyboards.Select(k => new { k.ProductName, k.Brand, k.ConnectionType, status = k.Status.ToString(), k.StatusNote, vid = $"0x{k.VendorId:X4}", pid = $"0x{k.ProductId:X4}", k.DeviceId }).ToArray()
-            },
             openWindowCount = EnumerateTopWindows(includeMinimized: false).Count
         }, JsonOut);
     }
@@ -903,9 +880,7 @@ public static class FancyMcpServer
             ramPercent = mem.dwMemoryLoad,
             processCount = procs.Length,
             drives,
-            topByRam = top,
-            pcRgb = new { RgbEngine.HardwareFound, RgbEngine.DeviceLabel },
-            keyboards = KeyboardRgbEngine.DetectedKeyboards.Select(k => new { k.ProductName, status = k.Status.ToString(), k.StatusNote }).ToArray()
+            topByRam = top
         }, JsonOut);
     }
 
@@ -1473,8 +1448,8 @@ public static class FancyMcpServer
             s.TaskbarEnabled = false; s.TaskbarCompletelyHidden = false; s.WallpaperEnabled = false;
             s.Widget("dock").Enabled = false; s.TitlebarEnabled = false; s.CustomCursorEnabled = false;
             s.WindowSwipeOwnEnabled = false; s.WindowSwipeExternalEnabled = false; s.HideDesktopIcons = false;
-            s.NotificationsEnabled = false; s.BootAnimation = false; s.RgbEnabled = false;
-            s.KeyboardRgbEnabled = false; s.TaskManagerEnabled = false;
+            s.NotificationsEnabled = false; s.BootAnimation = false;
+            s.TaskManagerEnabled = false;
         }
 
         if (args["modules"] is JsonObject mods)
@@ -1496,8 +1471,6 @@ public static class FancyMcpServer
                     case "notifications": s.NotificationsEnabled = v; break;
                     case "boot": s.BootAnimation = v; break;
                     case "sound_boost": s.SoundBoostEnabled = v; break;
-                    case "rgb": s.RgbEnabled = v; break;
-                    case "keyboard_rgb": s.KeyboardRgbEnabled = v; break;
                     case "taskmgr": s.TaskManagerEnabled = v; break;
                 }
             }
@@ -1746,61 +1719,6 @@ public static class FancyMcpServer
 
         var (submitted, values) = await McpPopups.ShowFormAsync(title, sub, fields, timeout);
         return MakeToolTextResult(JsonSerializer.Serialize(new { submitted, values }, JsonOut));
-    }
-
-    static JsonObject HandleSetPcRgb(JsonObject args)
-    {
-        if (!Config.Current.McpAllowSystemActions) return MakeToolTextResult("Systemaktionen per MCP sind deaktiviert.", isError: true);
-        var s = Config.Current;
-        if (GetBool(args, "enabled") is bool en) s.RgbEnabled = en;
-        if (GetStr(args, "mode") is string m) s.RgbMode = m;
-        if (GetStr(args, "color1") is string c1 && Theme.TryParse(c1, out _)) s.RgbColor1 = c1;
-        if (GetStr(args, "color2") is string c2 && Theme.TryParse(c2, out _)) s.RgbColor2 = c2;
-        if (GetStr(args, "preset") is string pr) s.RgbGradientPreset = pr;
-        if (GetDouble(args, "brightness") is double br) s.RgbBrightness = Math.Clamp(br, 0.05, 1.0);
-        if (GetDouble(args, "speed") is double sp) s.RgbSpeed = Math.Clamp(sp, 0.2, 3.0);
-        if (GetBool(args, "gamingAutoSwitch") is bool ga) s.RgbGamingAutoSwitch = ga;
-
-        Config.Save();
-        RgbEngine.Apply();
-        return MakeToolTextResult($"PC-RGB aktualisiert (Aktiv: {s.RgbEnabled}, Modus: {s.RgbMode}).");
-    }
-
-    static JsonObject HandleSetKeyboardRgb(JsonObject args)
-    {
-        if (!Config.Current.McpAllowSystemActions) return MakeToolTextResult("Systemaktionen per MCP sind deaktiviert.", isError: true);
-        var s = Config.Current;
-        if (GetBool(args, "reprobe") == true) KeyboardRgbEngine.Reprobe(true);
-        if (GetBool(args, "enabled") is bool en) s.KeyboardRgbEnabled = en;
-        if (GetStr(args, "mode") is string m) s.KeyboardRgbMode = m;
-        if (GetInt(args, "hwEffect") is int fx) s.KeyboardRgbHwEffect = Math.Clamp(fx, 1, 24);
-        if (GetBool(args, "hwDazzle") is bool dz) s.KeyboardRgbHwDazzle = dz;
-        if (GetStr(args, "color1") is string c1 && Theme.TryParse(c1, out _)) s.KeyboardRgbColor1 = c1;
-        if (GetStr(args, "color2") is string c2 && Theme.TryParse(c2, out _)) s.KeyboardRgbColor2 = c2;
-        if (GetStr(args, "preset") is string pr) s.KeyboardRgbGradientPreset = pr;
-        if (GetDouble(args, "brightness") is double br) s.KeyboardRgbBrightness = Math.Clamp(br, 0.05, 1.0);
-        if (GetDouble(args, "speed") is double sp) s.KeyboardRgbSpeed = Math.Clamp(sp, 0.2, 3.0);
-        if (GetBool(args, "gamingAutoSwitch") is bool ga) s.KeyboardRgbGamingAutoSwitch = ga;
-        if (GetStr(args, "layout") is string lay) s.KeyboardRgbLayout = lay;
-
-        bool hasPerKey = false;
-        if (args["perKeyColors"] is JsonObject pkObj)
-        {
-            s.KeyboardRgbPerKeyColors ??= new();
-            foreach (var kv in pkObj)
-            {
-                string hex = AsString(kv.Value) ?? "";
-                if (Theme.TryParse(hex, out _)) { s.KeyboardRgbPerKeyColors[kv.Key] = hex; hasPerKey = true; }
-            }
-        }
-
-        Config.Save();
-        if (hasPerKey || GetBool(args, "uploadPerKey") == true)
-            KeyboardRgbEngine.UploadPerKeyNow();
-        else
-            KeyboardRgbEngine.Apply();
-
-        return MakeToolTextResult($"Tastatur-RGB aktualisiert ({KeyboardRgbEngine.PrimaryDeviceLabel} · Modus: {s.KeyboardRgbMode}).");
     }
 
     static JsonObject HandleSetAudio(JsonObject args)

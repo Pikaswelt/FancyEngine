@@ -1288,7 +1288,6 @@ public partial class LauncherWindow : Window
         {
             "settings" or "einstellungen" => ("FancyEngine-Einstellungen öffnen", () => { HideLauncher(); App.Current.OpenSettings(); }),
             "discord" => ("Discord-Widget ein-/ausschalten", () => { HideLauncher(); ToggleDiscordWidget(); }),
-            "rgb" => ("PC-Beleuchtung (RGB) öffnen", () => { HideLauncher(); App.Current.OpenSettings(page: "rgb"); }),
             "lock" or "sperren" => ("PC jetzt sperren", () => { HideLauncher(); App.Current.Lock(); }),
             "sleep" or "standby" => ("Energie sparen (Standby)", () => { HideLauncher(); WF.Application.SetSuspendState(WF.PowerState.Suspend, false, false); }),
             "restart" or "neustart" => ("PC neu starten", () => Power("neu starten", "/r /t 0")),

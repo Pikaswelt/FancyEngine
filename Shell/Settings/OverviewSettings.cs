@@ -36,9 +36,6 @@ public partial class SettingsWindow
             ? "Schlichtes Dunkel"
             : (AppBackdrops.All.FirstOrDefault(b => string.Equals(b.FileName, s.AppBackdrop, StringComparison.OrdinalIgnoreCase))?.Title
                ?? System.IO.Path.GetFileNameWithoutExtension(s.AppBackdrop));
-        string rgbStatus = s.RgbEnabled
-            ? (RgbEngine.HardwareFound ? $"Aktiv ({s.RgbMode})" : "An (kein Gerät erkannt)")
-            : "Aus";
         string boostStatus = s.SoundBoostEnabled
             ? $"Sound-Booster: {s.SoundBoostPercent:0} %"
             : $"Ausgabe: {Math.Round(VolumeEngine.GetOutput() * 100):0} %";
@@ -58,7 +55,6 @@ public partial class SettingsWindow
         AddQuickBtn("Startmenü", () => ShowPage("startmenu"));
         AddQuickBtn("Windows-Suche", () => ShowPage("search"));
         AddQuickBtn("Fenster & Effekte", () => ShowPage("windows"));
-        AddQuickBtn("Tastatur-RGB", () => ShowPage("keyboard"));
         AddQuickBtn("Task-Manager", () => ShowPage("taskmgr"));
         AddQuickBtn("KI & MCP", () => ShowPage("mcp"));
         AddQuickBtn("Mauszeiger", () => ShowPage("cursor"));
@@ -191,10 +187,10 @@ public partial class SettingsWindow
             $"Schrift: {s.Font} · Akzent: {s.Accent}",
             "Design & Farben", () => ShowPage("look"), accentRow));
 
-        // 6) Lautstärke & PC-Beleuchtung
+        // 6) Lautstärke
         grid.Children.Add(OverviewTile(
-            "", "Audio & PC-Beleuchtung", boostStatus,
-            $"PC-RGB: {rgbStatus} · Ausgabe: {VolumeEngine.OutputName()}",
+            "", "Audio", boostStatus,
+            $"Ausgabe: {VolumeEngine.OutputName()}",
             "Lautstärke & Booster", () => ShowPage("volume")));
 
         p.Children.Add(grid);
@@ -560,8 +556,6 @@ public partial class SettingsWindow
             s.VolumeKeepMax = false;
             s.VolumeKeepMicMax = false;
             s.VolumeKeepMicBoost = false;
-            s.RgbEnabled = false;
-            s.KeyboardRgbEnabled = false;
             s.TaskManagerEnabled = false;
             s.McpEnabled = false;
             SetAppBackdrop(false);
@@ -757,24 +751,6 @@ public partial class SettingsWindow
                 if (v) s.SoundBoostEnabled = true;
                 else { s.SoundBoostEnabled = false; s.VolumeKeepMax = false; s.VolumeKeepMicMax = false; s.VolumeKeepMicBoost = false; }
             }));
-
-        gSystem.Children.Add(OsToggleCard(
-            "\uE790", "PC-Beleuchtung (RGB)",
-            () => s.RgbEnabled
-                ? (RgbEngine.HardwareFound ? $"Aktiv · Modus: {s.RgbMode}" : "An (kein RGB-Gerät erkannt)")
-                : "RGB-Steuerung aus",
-            "rgb", "PC-Beleuchtung",
-            () => s.RgbEnabled,
-            v => s.RgbEnabled = v));
-
-        gSystem.Children.Add(OsToggleCard(
-            "\uE765", "Tastatur-RGB (FUN68 & mehr)",
-            () => s.KeyboardRgbEnabled
-                ? (KeyboardRgbEngine.ActiveControllerReady ? $"Aktiv · {KeyboardRgbEngine.PrimaryDeviceLabel}" : KeyboardRgbEngine.PrimaryDeviceLabel)
-                : (KeyboardRgbEngine.HasSupportedKeyboard ? "Unterstützte Tastatur erkannt · Aus" : "Tastatur-RGB aus"),
-            "keyboard", "Tastatur-RGB",
-            () => s.KeyboardRgbEnabled,
-            v => { s.KeyboardRgbEnabled = v; KeyboardRgbEngine.Apply(); }));
 
         gSystem.Children.Add(OsToggleCard(
             "\uE9D9", "Custom Task-Manager",

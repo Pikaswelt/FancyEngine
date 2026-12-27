@@ -847,8 +847,8 @@ public static class AiEasySetup
             "Führe jetzt ein kurzes, sympathisches, interaktives Introducing & Desktop-Setup direkt über die FancyEngine-Glas-Popups auf Deutsch durch:\n" +
             "1. Rufe zuerst `fancyengine_overview`, `fancyengine_list_presets` und `fancyengine_screenshot` auf, um den aktuellen Desktop, Monitore, Tastaturen (z. B. FUN68 ISO HE) und offene Apps zu sehen.\n" +
             "2. Begrüße den Nutzer kurz per `fancyengine_popup` (kind='info', Titel 'Willkommen bei FancyEngine OS').\n" +
-            "3. Frage den Nutzer über `fancyengine_form` (oder 2 kurze `fancyengine_ask`-Schritte), wie sein Traum-Desktop aussehen soll: Design-Stil/Preset, welche Widgets an sein sollen, ob Custom-Task-Manager & Tastatur-/PC-RGB aktiviert werden sollen und welche Lieblings-Apps ins Dock gehören.\n" +
-            "4. Richte anhand der Antworten ALLES direkt ein (Preset/Akzentfarbe, Widgets sauber anordnen, Dock-Apps, Wallpaper, RGB/FUN68-Tastatur, OS-Module, ggf. offene Fenster schön verteilen).\n" +
+            "3. Frage den Nutzer über `fancyengine_form` (oder 2 kurze `fancyengine_ask`-Schritte), wie sein Traum-Desktop aussehen soll: Design-Stil/Preset, welche Widgets an sein sollen, ob der Custom-Task-Manager aktiviert werden soll und welche Lieblings-Apps ins Dock gehören.\n" +
+            "4. Richte anhand der Antworten ALLES direkt ein (Preset/Akzentfarbe, Widgets sauber anordnen, Dock-Apps, Wallpaper, OS-Module, ggf. offene Fenster schön verteilen).\n" +
             "5. Mache einen finalen `fancyengine_screenshot`, überprüfe ob alles sauber aussieht (keine Überlappungen), korrigiere bei Bedarf und verabschiede dich mit einem Erfolgs-Popup `fancyengine_popup` (kind='success').";
     }
 

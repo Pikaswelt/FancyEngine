@@ -331,7 +331,7 @@ public partial class SettingsWindow
             Row("Uhr in Kopfzeile", null, Toggle(cfg.ShowClock, v => cfg.ShowClock = v)),
             Row("Suchleiste anzeigen", "Durchsucht alle Apps sofort beim Tippen", Toggle(cfg.ShowSearch, v => cfg.ShowSearch = v), "\uE721"),
             Row("Live-Rechner in der Suche", "Tippe z. B. 128*4 → Ergebnis sofort kopierbar", Toggle(cfg.EnableCalculator, v => cfg.EnableCalculator = v)),
-            Row("Websuche & Befehle", "Suche per „g …“, „yt …“ oder Schnellbefehle (lock, discord, rgb, cmd …)", Toggle(cfg.EnableWebSearch, v => cfg.EnableWebSearch = v)),
+            Row("Websuche & Befehle", "Suche per „g …“, „yt …“ oder Schnellbefehle (lock, discord, cmd …)", Toggle(cfg.EnableWebSearch, v => cfg.EnableWebSearch = v)),
             Row("Schnellzugriff-Orte", "Ordner-Leiste (Desktop, Downloads, Dokumente, Einstellungen …)", Toggle(cfg.ShowQuickPlaces, v => cfg.ShowQuickPlaces = v), "\uE8B7"),
             Row("Angeheftete Apps anzeigen", "Eigene Favoriten-Apps oben im Startmenü", Toggle(cfg.ShowPinned, v => cfg.ShowPinned = v), "\uE718"),
             Row("Alle Apps anzeigen", "Durchsuchbare Liste aller installierten Programme & Store-Apps", Toggle(cfg.ShowAllApps, v => cfg.ShowAllApps = v), "\uE71D"),

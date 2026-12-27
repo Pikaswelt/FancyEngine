@@ -390,48 +390,6 @@ public sealed class ShellSettings
     /// <summary>Konfiguration pro Bildschirm (Schlüssel = Windows DeviceName, z. B. "\\.\DISPLAY1").</summary>
     public Dictionary<string, MonitorProfile> Monitors { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
-    // PC-Beleuchtung (MSI Mystic Light HID)
-    public bool RgbEnabled { get; set; }
-    /// <summary>static, accent, gradient, breathing, rainbow, gaming, off</summary>
-    public string RgbMode { get; set; } = "gradient";
-    public string RgbColor1 { get; set; } = "#BF5AF2";
-    public string RgbColor2 { get; set; } = "#38C6F4";
-    /// <summary>custom, cyberpunk, sakura, ocean, sunset, aurora, fire, rainbow</summary>
-    public string RgbGradientPreset { get; set; } = "cyberpunk";
-    public double RgbBrightness { get; set; } = 0.85;
-    public double RgbSpeed { get; set; } = 1.0;
-    /// <summary>Schaltet beim Starten eines Vollbild-Spiels automatisch auf Live-Gaming-RGB um.</summary>
-    public bool RgbGamingAutoSwitch { get; set; } = true;
-    public double RgbGamingSmoothness { get; set; } = 0.25;
-    public double RgbGamingSaturation { get; set; } = 1.45;
-
-    // Tastatur-RGB (MonsGeek FUN68 ISO HE + Akko/Royuan Nativ + OpenRGB Zusatz-Ressourcen)
-    public bool KeyboardRgbEnabled { get; set; }
-    /// <summary>perkey, gaming, static, gradient, hw_effect, breathing, rainbow, audio, accent, sync_pc, off</summary>
-    public string KeyboardRgbMode { get; set; } = "gaming";
-    /// <summary>Onboard-Hardware-Effekt-ID für MonsGeek/Akko (1=Constant, 2=Breathing, 3=Neon, 4=Wave, 5=Ripple, ...).</summary>
-    public int KeyboardRgbHwEffect { get; set; } = 4;
-    /// <summary>Regenbogen-/Dazzle-Farbzyklus für Hardware-Effekte (true=Dazzle, false=Eigene Farbe).</summary>
-    public bool KeyboardRgbHwDazzle { get; set; } = true;
-    public string KeyboardRgbColor1 { get; set; } = "#BF5AF2";
-    public string KeyboardRgbColor2 { get; set; } = "#38C6F4";
-    /// <summary>custom, cyberpunk, sakura, ocean, sunset, aurora, fire, rainbow</summary>
-    public string KeyboardRgbGradientPreset { get; set; } = "cyberpunk";
-    public double KeyboardRgbBrightness { get; set; } = 1.0;
-    public double KeyboardRgbSpeed { get; set; } = 1.0;
-    /// <summary>Schaltet beim Starten eines Vollbild-Spiels automatisch auf Live-Gaming-Mode um.</summary>
-    public bool KeyboardRgbGamingAutoSwitch { get; set; } = true;
-    public double KeyboardRgbGamingSmoothness { get; set; } = 0.22;
-    public double KeyboardRgbGamingSaturation { get; set; } = 1.55;
-    /// <summary>Visuelles Tastatur-Layout im Per-Key-Editor: iso_de, iso_uk, ansi</summary>
-    public string KeyboardRgbLayout { get; set; } = "iso_de";
-    /// <summary>Individuelle Tastenfarben im Per-Key-Editor (KeyId → #RRGGBB).</summary>
-    public Dictionary<string, string> KeyboardRgbPerKeyColors { get; set; } = new();
-    /// <summary>Aktive Pinselfarbe im Per-Key-Editor.</summary>
-    public string KeyboardRgbBrushColor { get; set; } = "#00E5FF";
-    /// <summary>Startet die heruntergeladene OpenRGB-Engine bei Bedarf automatisch im Hintergrund.</summary>
-    public bool KeyboardRgbOpenRgbAutoStart { get; set; } = true;
-
     /// <summary>Musik für Desktop, Ladebildschirm, Sperrbildschirm und Startmodus-Auswahl (alles aus, bis es jemand einschaltet).</summary>
     public MusicOptions Music { get; set; } = new();
 
@@ -469,7 +427,7 @@ public sealed class ShellSettings
     public bool McpAllowWindowControl { get; set; } = true;
     /// <summary>Erlaubt KI-Agenten Glas-Popups, Rückfragen mit Buttons und Formulare anzuzeigen.</summary>
     public bool McpAllowPopups { get; set; } = true;
-    /// <summary>Erlaubt KI-Agenten Hardware/System (RGB, Tastatur-RGB, Audio, Task-Manager, Presets) zu steuern.</summary>
+    /// <summary>Erlaubt KI-Agenten Hardware/System (Audio, Task-Manager, Presets) zu steuern.</summary>
     public bool McpAllowSystemActions { get; set; } = true;
 
     // Titelleisten aller Programme
@@ -843,7 +801,6 @@ public static class Config
             if (string.IsNullOrWhiteSpace(Current.MonitorLayoutMode))
                 Current.MonitorLayoutMode = "per-monitor";
             Current.DiscordQuickLinks ??= new();
-            Current.KeyboardRgbPerKeyColors ??= new();
             Current.Launcher ??= new();
             Current.Launcher.QuickPlaces ??= LauncherSettings.DefaultQuickPlaces();
             Current.Search ??= new();

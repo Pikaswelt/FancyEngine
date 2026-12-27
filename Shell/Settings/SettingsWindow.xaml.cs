@@ -40,8 +40,6 @@ public partial class SettingsWindow : Window
         ("cursor",    "\uE962", "Mauszeiger",         null,                 "cursor zeiger pfeil hand cur ani"),
 
         ("volume",    "",      "Lautstärke & Audio", "Audio & Hardware",   "sound booster equalizer apo bass mikrofon lautsprecher 600% sound ultimate"),
-        ("rgb",       "\uE790", "PC-Beleuchtung",     null,                 "rgb led mystic light msi gaming mode verlauf farben"),
-        ("keyboard",  "\uE765", "Tastatur-RGB",       null,                 "tastatur keyboard rgb beleuchtung farben per key"),
 
         ("taskmgr",   "\uE9D9", "Task-Manager",       "System & Sicherheit","prozesse cpu ram leistung taskmanager"),
         ("notify",    "",      "Benachrichtigungen", null,                 "mitteilungen toast banner nicht stören dnd"),
@@ -61,7 +59,6 @@ public partial class SettingsWindow : Window
     readonly DispatcherTimer _apply = new() { Interval = TimeSpan.FromMilliseconds(70) };
     readonly DispatcherTimer _save = new() { Interval = TimeSpan.FromMilliseconds(500) };
     readonly Dictionary<string, RadioButton> _nav = new();
-    System.Threading.CancellationTokenSource? _kbResCts;
     bool _easySetupBusy;
     string _page = "home";
     bool _showInactiveWidgets;
@@ -78,7 +75,6 @@ public partial class SettingsWindow : Window
         {
             try { _ytCts?.Cancel(); } catch { }
             try { _weCts?.Cancel(); } catch { }
-            try { _kbResCts?.Cancel(); } catch { }
             try { _storeCts?.Cancel(); } catch { }
             if (_apply.IsEnabled)
             {
@@ -223,8 +219,6 @@ public partial class SettingsWindow : Window
             "apps" => AppsPage(),
             "wallpaper" => WallpaperPage(),
             "weimport" => WallpaperEngineImportPage(),
-            "rgb" => RgbPage(),
-            "keyboard" => KeyboardRgbPage(),
             "taskbar" => TaskbarPage(),
             "taskmgr" => TaskManagerPage(),
             "notify" => NotifyPage(),
