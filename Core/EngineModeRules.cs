@@ -28,6 +28,13 @@ public static class EngineModeRules
         return runningFor < TimeSpan.FromSeconds(30) ? StartAction.Nothing : StartAction.Picker;
     }
 
+    /// <summary>Warum der Wechsel zu FancyEngine 2 nicht geht; null = er geht. <paramref name="exitCode"/> null = keine Antwort.</summary>
+    public static string? Blocker(bool available, int? exitCode) =>
+        !available ? "FancyEngine V2 fehlt in dieser Installation. Eine Neuinstallation stellt sie wieder her."
+        : exitCode is null ? "FancyEngine V2 antwortet nicht."
+        : exitCode != 0 ? $"FancyEngine V2 startet auf diesem PC nicht (Code {exitCode})."
+        : null;
+
     /// <summary>Speicherwert für die Anzeige und woher er stammt.</summary>
     public static (int Mb, string Source) Memory(string mode, string current, int liveMb, IReadOnlyDictionary<string, int>? saved)
     {

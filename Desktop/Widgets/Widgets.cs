@@ -780,26 +780,30 @@ public sealed class DockWidget : WidgetWindow
             b.ContextMenu = new ContextMenu { Items = { unpin, settings } };
             _items.Children.Add(b);
         }
+        void Tool(string icon, string title, Action run)
+        {
+            var button = new Button
+            {
+                Style = style, ToolTip = title,
+                Content = new TextBlock { Text = icon, FontSize = 18, FontFamily = (FontFamily)FindResource("IconFont"),
+                    Foreground = fallbackFg, TextAlignment = TextAlignment.Center, Width = 30, VerticalAlignment = VerticalAlignment.Center }
+            };
+            System.Windows.Automation.AutomationProperties.SetName(button, title);
+            button.Click += (_, _) => run();
+            _items.Children.Add(button);
+        }
+        // FancyEngine 2 gibt es nur für x64
+        bool canSwitch = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture == System.Runtime.InteropServices.Architecture.X64;
+        if (_items.Children.Count > 0 && (canSwitch || Config.Current.DockShowTools))
+            _items.Children.Add(new Rectangle { Width = 1, Margin = new Thickness(5, 8, 5, 8), Fill = _sep.Fill });
         if (Config.Current.DockShowTools)
         {
-            _items.Children.Add(new Rectangle { Width = 1, Margin = new Thickness(5, 8, 5, 8), Fill = _sep.Fill });
-            void Tool(string icon, string title, Action run)
-            {
-                var button = new Button
-                {
-                    Style = style, ToolTip = title,
-                    Content = new TextBlock { Text = icon, FontSize = 18, FontFamily = (FontFamily)FindResource("IconFont"),
-                        Foreground = fallbackFg, TextAlignment = TextAlignment.Center, Width = 30, VerticalAlignment = VerticalAlignment.Center }
-                };
-                System.Windows.Automation.AutomationProperties.SetName(button, title);
-                button.Click += (_, _) => run();
-                _items.Children.Add(button);
-            }
             Tool("\uE721", "Suchen", () => App.Current.ToggleSearch());
             Tool("\uE7C4", "Offene Fenster", () => App.Current.OpenSettings("windows-live"));
             Tool("\uE9D9", "Nutzungszeit", () => App.Current.OpenSettings("usage"));
             Tool("\uE713", "Kontrollzentrum", App.Current.ToggleControlCenter);
         }
+        if (canSwitch) Tool("\uE8AB", "Zwischen V1 und V2 wechseln", EngineModes.OpenSwitch);
         base.ApplyConfig();
     }
 

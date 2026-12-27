@@ -72,6 +72,8 @@ Check(Start("performance", true, minute) == StartAction.Picker, "Erneutes Öffne
 Check(Start("performance", true, minute, "--taskmgr") == StartAction.TaskManager, "Task-Manager ohne zweiten Desktop");
 Check(Start("performance", true, minute, "--update") == StartAction.Update && Start("standard", false, default, "--update") == StartAction.Standard, "Update-Fenster nur aus dem Performance-Modus");
 Check(Start("performance", true, minute, "--modes") == StartAction.Picker, "Vergleich aus dem Performance-Modus");
+Check(EngineModeRules.Blocker(true, 0) == null, "Wechsel nur nach erfolgreicher Probe");
+Check(EngineModeRules.Blocker(false, 0) != null && EngineModeRules.Blocker(true, 1) != null && EngineModeRules.Blocker(true, null) != null, "V2 fehlt, scheitert oder hängt: V1 bleibt");
 Check(EngineModeRules.Memory("standard", "performance", 200, new Dictionary<string, int> { ["standard"] = 850 }) == (850, "zuletzt gemessen"), "Gemerkter Speicher");
 Check(EngineModeRules.Memory("performance", "performance", 203, null) == (203, "gerade gemessen"), "Gemessener Speicher");
 Check(EngineModeRules.Memory("performance", "standard", 900, null) == (200, "typischer Wert"), "Richtwert");

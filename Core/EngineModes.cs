@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
 
@@ -141,12 +142,26 @@ public static class EngineModes
         }
     }
 
+    /// <summary>Startet FancyEngine 2 nur zur Probe ("--check"): kein Fenster, nichts wird gespeichert.</summary>
+    static string? ProbePerformance()
+    {
+        if (!Available) return EngineModeRules.Blocker(false, null);
+        using var p = Process.Start(new ProcessStartInfo(PerformanceExe, "--check") { UseShellExecute = false });
+        if (p == null) return EngineModeRules.Blocker(true, null);
+        if (p.WaitForExit(15000)) return EngineModeRules.Blocker(true, p.ExitCode);
+        try { p.Kill(); } catch { }
+        return EngineModeRules.Blocker(true, null);
+    }
+
+    static bool _switching;
+
     public static string Current => Solo != SoloTask.None ? EngineModeRules.Performance : EngineModeRules.Standard;
 
-    /// <summary>Wechselt den Modus. FancyEngine startet dafür kurz neu.</summary>
-    public static void Switch(string mode)
+    /// <summary>Wechselt den Modus. FancyEngine startet dafür kurz neu, aber erst wenn feststeht, dass der andere Modus läuft.</summary>
+    public static async void Switch(string mode)
     {
-        if (mode == Current || App.Current.IsLocked) return;
+        if (_switching || mode == Current || App.Current.IsLocked) return;
+        _switching = true;
         try
         {
             var exe = Environment.ProcessPath!;
@@ -156,7 +171,12 @@ public static class EngineModes
             }
             else
             {
-                if (!Available) return;
+                if (await Task.Run(ProbePerformance) is { } blocker)
+                {
+                    MessageBox.Show($"{blocker}\n\nFancyEngine V1 läuft weiter.", "FancyEngine", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+                if (App.Exiting || App.Current.IsLocked) return;
                 Config.Current.EngineMemory[Current] = MeasureMb(Current);
                 Config.Current.EngineMode = mode;
                 Config.Save();
@@ -171,6 +191,14 @@ public static class EngineModes
             Config.Save();
             MessageBox.Show($"Der Modus konnte nicht gewechselt werden.\n{ex.Message}", "FancyEngine", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
+        finally { _switching = false; }
+    }
+
+    /// <summary>Umschalter unten im Dock: öffnet die Auswahl zwischen V1 und V2.</summary>
+    public static void OpenSwitch()
+    {
+        if (Available) ShowPicker();
+        else MessageBox.Show(EngineModeRules.Blocker(false, null), "FancyEngine", MessageBoxButton.OK, MessageBoxImage.Warning);
     }
 
     static EngineModeWindow? _window;

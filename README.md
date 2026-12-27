@@ -107,7 +107,7 @@ Ein manuell gewähltes Profil hat Vorrang. **Standard** setzt die Profileffekte 
 
 ## Standard oder Performance (Beta, ab 0.6.34)
 
-FancyEngine gibt es in zwei Modi. Die Auswahl erscheint einmal nach dem Update und danach jederzeit per Rechtsklick auf das Symbol neben der Uhr. Beide Modi nutzen dieselben Einstellungen.
+FancyEngine gibt es in zwei Modi. Die Auswahl erscheint einmal nach dem Update und danach jederzeit über den Umschalter ganz rechts im Dock (in beiden Modi) oder per Rechtsklick auf das Symbol neben der Uhr. Standard ist V1, Performance ist V2. Beide Modi nutzen dieselben Einstellungen.
 
 | | Standard | Performance |
 |---|---|---|
